@@ -1884,16 +1884,24 @@ class MainActivity : ComponentActivity() {
                     readout.emptyRooms(query, now)
                 }
             },
+            scoreTermsLoader = {
+                val source = edu.swun.aci.app.data.GatewayScoreSource(
+                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                )
+                withContext(Dispatchers.IO) {
+                    source.fetchTerms()
+                }
+            },
             scoresLoaderAsync = { termId ->
-                val termName = displayTermName().ifBlank { "当前学期" }
+                val effectiveTermId = termId.ifBlank { displayTermName() }
+                val termName = effectiveTermId.ifBlank { "当前学期" }
                 val term = edu.swun.aci.campus.scores.ScoreTerm(
-                    id = termId.ifBlank { termName },
+                    id = effectiveTermId,
                     name = termName,
                 )
                 val readout = edu.swun.aci.campus.scores.ScoresReadout(
-                    source = edu.swun.aci.campus.scores.SessionScoreSource(
-                        session = edu.swun.aci.app.web.JwxtCampusSession(),
-                        path = "/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005",
+                    source = edu.swun.aci.app.data.GatewayScoreSource(
+                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
                     ),
                     cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
                 )

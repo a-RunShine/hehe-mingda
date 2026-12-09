@@ -80,11 +80,12 @@ fun ScoresScreen(
     onAction: (ScoresActionKind) -> Unit,
     onBack: () -> Unit,
     loadAsync: (suspend (String) -> Readout<ScoreBoard>)? = null,
+    reloadSignal: Int = 0,
 ) {
     var blurred by rememberSaveable { mutableStateOf(false) }
-    var asyncReadout by remember(selectedTermId, loadAsync) { mutableStateOf<Readout<ScoreBoard>?>(null) }
-    val syncReadout = remember(selectedTermId, load) { load(selectedTermId) }
-    androidx.compose.runtime.LaunchedEffect(selectedTermId, loadAsync) {
+    var asyncReadout by remember(loadAsync, reloadSignal) { mutableStateOf<Readout<ScoreBoard>?>(null) }
+    val syncReadout = remember(selectedTermId, load, reloadSignal) { load(selectedTermId) }
+    androidx.compose.runtime.LaunchedEffect(selectedTermId, loadAsync, reloadSignal) {
         if (loadAsync != null) {
             asyncReadout = loadAsync(selectedTermId)
         }

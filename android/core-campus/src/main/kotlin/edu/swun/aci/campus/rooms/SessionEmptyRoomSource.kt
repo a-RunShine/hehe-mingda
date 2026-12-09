@@ -52,6 +52,7 @@ class SessionEmptyRoomSource(
         val weekMask = (1L shl (week - 1)).toString()
         val dayOfWeek = query.date.dayOfWeek.value.toString()
         val slotMask = slotBitmask(query.slot).toString()
+        val (xnm, xqm) = academicYearAndTerm(query.date)
 
         val allRecords = mutableListOf<EmptyRoomRecord>()
         var page = 1
@@ -59,6 +60,8 @@ class SessionEmptyRoomSource(
             val fields = linkedMapOf(
                 "fwzt" to "cx",
                 "xqh_id" to campusId,
+                "xnm" to xnm,
+                "xqm" to xqm,
                 "zcd" to weekMask,
                 "xqj" to dayOfWeek,
                 "jcd" to slotMask,
@@ -151,8 +154,8 @@ class SessionEmptyRoomSource(
         const val DEFAULT_MAX_PAGES: Int = 10
 
         val DEFAULT_CAMPUS_CODES: Map<Campus, String> = mapOf(
-            Campus.AIRPORT to "1",
-            Campus.WUHOU to "2",
+            Campus.AIRPORT to "2",
+            Campus.WUHOU to "1",
             Campus.TAIPINGYUAN to "3",
         )
 
@@ -163,5 +166,12 @@ class SessionEmptyRoomSource(
             }
             return mask
         }
+
+        private fun academicYearAndTerm(date: LocalDate): Pair<String, String> =
+            if (date.monthValue >= 8) {
+                date.year.toString() to "3"
+            } else {
+                (date.year - 1).toString() to "12"
+            }
     }
 }

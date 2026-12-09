@@ -156,6 +156,7 @@ data class SlotChoice(
     val label: String,
     val range: SlotRange,
     val isBand: Boolean,
+    val index: Int = 0,
 )
 
 /**
@@ -178,12 +179,13 @@ object EmptyRoomsFilters {
     private fun row(band: Int): List<SlotChoice> {
         val pairStart = band * 2
         return listOf(
-            SlotChoice(halfDayLabel(band), SlotRange.halfDays[band], isBand = true),
-            SlotChoice(pairLabel(SlotRange.pairs[pairStart]), SlotRange.pairs[pairStart], isBand = false),
+            SlotChoice(halfDayLabel(band), SlotRange.halfDays[band], isBand = true, index = band),
+            SlotChoice(pairLabel(SlotRange.pairs[pairStart]), SlotRange.pairs[pairStart], isBand = false, index = pairStart),
             SlotChoice(
                 pairLabel(SlotRange.pairs[pairStart + 1]),
                 SlotRange.pairs[pairStart + 1],
                 isBand = false,
+                index = pairStart + 1,
             ),
         )
     }

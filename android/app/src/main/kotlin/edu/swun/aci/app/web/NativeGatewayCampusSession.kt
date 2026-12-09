@@ -80,6 +80,7 @@ class NativeGatewayCampusSession(
         }
 
         val first = performCall(request, token)
+        runCatching { android.util.Log.i("NativeSession", "call path=${request.path} type=${first.javaClass.simpleName}") }
         // 会话失效说明落盘的 token 已过期：清掉它，对幂等请求强制重桥接一次再重试。
         if (first !is SiteResponse.SessionExpired || !request.idempotent) return first
         return retryWithFreshToken(request, first)

@@ -168,6 +168,10 @@ class EmptyRoomsPresentationTest {
         assertEquals((1..12).toList(), pairs.flatMap { (it.range.first..it.range.last).toList() })
         assertEquals("上午 1–4 节", bands[0].label)
         assertEquals("1–2 节", pairs[0].label)
+        assertEquals(listOf(0, 1, 2), bands.map { it.index })
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), pairs.map { it.index })
+        pairs.forEach { assertEquals(SlotRange.pairs[it.index], it.range) }
+        bands.forEach { assertEquals(SlotRange.halfDays[it.index], it.range) }
     }
 
     @Test

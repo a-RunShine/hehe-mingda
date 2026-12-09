@@ -50,27 +50,40 @@ class CampusSsoBridgeTest {
     }
 
     @Test
-    fun `ensureNativeGatewayToken exchanges CAS ticket for mobileToken`() = runBlocking {
+    fun `ensureNativeGatewayToken exchanges mobile_code for appToken`() = runBlocking {
         val cookieStore = linkedMapOf(
-            CampusSsoBridge.CAS_COOKIE_URL to ("CASTGC=" + "TGT-TEST-456"),
+            "https://authserver.swun.edu.cn/authserver/login" to ("CASTGC=" + "TGT-TEST-456"),
         )
         var savedToken: String? = null
+        var seenFormBody: String? = null
         val bridge = CampusSsoBridge(
             cookieProvider = { url -> cookieStore[url] },
             tokenProvider = { savedToken },
             tokenSaver = { savedToken = it },
             httpExecutor = { step ->
                 when {
+                    step.url.startsWith("https://authserver.swun.edu.cn/authserver/mobile/auth") ->
+                        CampusSsoBridge.HttpResult(
+                            statusCode = 302,
+                            location = "https://authserver.swun.edu.cn/authserver/login?service=callback&login_type=mobileLogin",
+                        )
                     step.url.startsWith("https://authserver.swun.edu.cn/authserver/login") ->
                         CampusSsoBridge.HttpResult(
                             statusCode = 302,
-                            location = "https://app.swun.edu.cn/wma/wma_login.html?ticket=ST-NATIVE-99",
+                            location = "https://authserver.swun.edu.cn/authserver/mobile/callback?appId=953598782195335168&ticket=ST-99",
                         )
-                    step.url == CampusSsoBridge.NATIVE_LOGIN_URL ->
+                    step.url.startsWith("https://authserver.swun.edu.cn/authserver/mobile/callback") ->
+                        CampusSsoBridge.HttpResult(
+                            statusCode = 302,
+                            location = "https://authserver.swun.edu.cn/authserver/mobile/default.html#mobile_code=MC-NATIVE-99",
+                        )
+                    step.url == CampusSsoBridge.NATIVE_LOGIN_URL -> {
+                        seenFormBody = step.body
                         CampusSsoBridge.HttpResult(
                             statusCode = 200,
-                            body = """{"code":0,"data":{"mobileToken":"NATIVE-TOKEN-777"}}""",
+                            body = """{"errorCode":"0","mobileToken":"MOBILE-ONLY","appToken":"NATIVE-TOKEN-777"}""",
                         )
+                    }
                     else -> CampusSsoBridge.HttpResult(statusCode = 404)
                 }
             },
@@ -83,6 +96,7 @@ class CampusSsoBridgeTest {
         )
         val readiness = session.ensure(CampusSite.NATIVE_GATEWAY)
         assertEquals(SiteReadiness.Ready, readiness)
+        assertEquals("mobileCode=MC-NATIVE-99", seenFormBody)
         assertEquals("NATIVE-TOKEN-777", savedToken)
     }
 
@@ -161,15 +175,15 @@ class CampusSsoBridgeTest {
             httpExecutor = { step ->
                 httpCalls++
                 when {
-                    step.url.startsWith("https://authserver.swun.edu.cn/authserver/login") ->
+                    step.url.startsWith("https://authserver.swun.edu.cn/authserver/mobile/auth") ->
                         CampusSsoBridge.HttpResult(
                             statusCode = 302,
-                            location = "https://app.swun.edu.cn/wma/wma_login.html?ticket=ST-NATIVE-100",
+                            location = "https://authserver.swun.edu.cn/authserver/mobile/default.html#mobile_code=MC-100",
                         )
                     step.url == CampusSsoBridge.NATIVE_LOGIN_URL ->
                         CampusSsoBridge.HttpResult(
                             statusCode = 200,
-                            body = """{"code":0,"data":{"mobileToken":"FRESH-NATIVE-TOKEN2"}}""",
+                            body = """{"errorCode":"0","appToken":"FRESH-NATIVE-TOKEN2"}""",
                         )
                     else -> CampusSsoBridge.HttpResult(statusCode = 404)
                 }

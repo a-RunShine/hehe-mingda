@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -325,6 +326,7 @@ fun AppRoot(
         Readout.Missing(ReadoutReason.NO_DATA)
     },
     scoresLoaderAsync: (suspend (String) -> Readout<edu.swun.aci.campus.scores.ScoreBoard>)? = null,
+    scoreTermsLoader: (suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm>)? = null,
     calendarBuildAsync: (suspend (edu.swun.aci.campus.calendar.CalendarQuery) ->
         Readout<edu.swun.aci.campus.calendar.CalendarBoard>)? = null,
 ) {
@@ -372,6 +374,18 @@ fun AppRoot(
         syncing = state.syncing,
     )
     val loginMounted = fullScreen is FullScreenSpec.Login
+    var wasLoginMounted by remember { mutableStateOf(false) }
+    var roomsReloadKey by remember { mutableIntStateOf(0) }
+    var scoresReloadSignal by remember { mutableIntStateOf(0) }
+    var calendarReloadSignal by remember { mutableIntStateOf(0) }
+    LaunchedEffect(loginMounted, state.loggedIn) {
+        if (wasLoginMounted && !loginMounted && state.loggedIn) {
+            roomsReloadKey++
+            scoresReloadSignal++
+            calendarReloadSignal++
+        }
+        wasLoginMounted = loginMounted
+    }
     LaunchedEffect(loginMounted, splashVisible) {
         if (!splashVisible && !loginMounted) handoffActive = false
     }
@@ -758,26 +772,53 @@ fun AppRoot(
 
                 if (roomsOpen && state.loggedIn) {
                     BackHandler { roomsOpen = false }
-                    EmptyRoomsPage(
-                        load = roomsLoader,
-                        onBack = { roomsOpen = false },
-                        snackbars = snackbars,
-                        onVerify = {
-                            actions.onOpenLogin()
-                            false
-                        },
-                    )
+                    key(roomsReloadKey) {
+                        EmptyRoomsPage(
+                            load = roomsLoader,
+                            onBack = { roomsOpen = false },
+                            snackbars = snackbars,
+                            onVerify = {
+                                actions.onOpenLogin()
+                                false
+                            },
+                        )
+                    }
                 }
 
                 if (scoresOpen && state.loggedIn) {
                     BackHandler { scoresOpen = false }
+                    var scoreTerms by remember { mutableStateOf<List<edu.swun.aci.campus.scores.ScoreTerm>>(emptyList()) }
+                    var selectedTermId by remember { mutableStateOf("") }
+                    LaunchedEffect(scoresOpen, scoresReloadSignal, scoreTermsLoader) {
+                        if (scoreTermsLoader != null) {
+                            val loaded = scoreTermsLoader()
+                            if (loaded.isNotEmpty()) {
+                                scoreTerms = loaded
+                                if (selectedTermId.isBlank() || loaded.none { it.id == selectedTermId }) {
+                                    selectedTermId = loaded.first().id
+                                }
+                            }
+                        }
+                    }
                     ScoresScreen(
-                        terms = emptyList(),
-                        selectedTermId = "",
+                        terms = scoreTerms,
+                        selectedTermId = selectedTermId,
                         load = scoresLoader,
                         loadAsync = scoresLoaderAsync,
-                        onSelectTerm = {},
-                        onAction = {},
+                        reloadSignal = scoresReloadSignal,
+                        onSelectTerm = { term -> selectedTermId = term.id },
+                        onAction = { kind ->
+                            when (kind) {
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.VERIFY ->
+                                    actions.onOpenLogin()
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REFRESH,
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.SYNC,
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.RETRY ->
+                                    scoresReloadSignal++
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REMIND ->
+                                    snackbars.show("已记录出分提醒，后续更新后会提示查看")
+                            }
+                        },
                         onBack = { scoresOpen = false },
                     )
                 }
@@ -788,13 +829,23 @@ fun AppRoot(
                         today = java.time.LocalDate.now(),
                         build = calendarBuild,
                         buildAsync = calendarBuildAsync,
+                        reloadSignal = calendarReloadSignal,
                         onBack = { calendarOpen = false },
                         onGoToSchedule = { target ->
                             calendarOpen = false
                             actions.onWeekChange(target.week)
                             actions.onSelectTab(MainTab.SCHEDULE)
                         },
-                        onAction = {},
+                        onAction = { kind ->
+                            when (kind) {
+                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.VERIFY ->
+                                    actions.onOpenLogin()
+                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.REFRESH,
+                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.SYNC,
+                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.RETRY ->
+                                    calendarReloadSignal++
+                            }
+                        },
                     )
                 }
             }

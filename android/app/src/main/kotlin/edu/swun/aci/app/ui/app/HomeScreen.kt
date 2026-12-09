@@ -584,7 +584,7 @@ private fun CampusDock(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .height(64.dp)
+            .height(72.dp)
             .cardShadowLayered(14.dp)
             .clip(shape)
             .background(AppColors.Card)
@@ -592,6 +592,13 @@ private fun CampusDock(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEach { item ->
+            val iconPath = when (item.id) {
+                DockId.BUS -> LineIcons.BUS
+                DockId.ROOMS -> LineIcons.DOOR
+                DockId.SCORES -> LineIcons.CHART
+                DockId.CALENDAR -> LineIcons.CAL
+                DockId.CARD -> LineIcons.CARD
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -614,17 +621,16 @@ private fun CampusDock(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(26.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (item.enabled) AppColors.Sel else AppColors.Page),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        item.label.take(1),
+                    LineSvgIcon(
+                        pathData = iconPath,
                         color = if (item.enabled) AppColors.Ink2 else AppColors.Ink5,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = NoPadTextStyle,
+                        size = 16.dp,
+                        strokeWidth = 1.6.dp,
                     )
                 }
                 Spacer(Modifier.height(3.dp))

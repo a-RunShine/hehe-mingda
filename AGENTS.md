@@ -26,3 +26,4 @@ python scripts/install_hooks.py      # 一次性安装本地 pre-commit / pre-pu
 - 契约样本与测试数据必须脱敏后方可提交，由 `scripts/check_public_secrets.py` 与 `CODING_STANDARDS.md` 守门。
 - 所有改动通过分支与 Pull Request 合入 `main`，合并前须通过 `android-ci` 全部检查。
 - 界面颜色与状态语义以 `DESIGN_STANDARDS.md` 为准；守门与代码审查标准以 `CODING_STANDARDS.md` 为准。
+- 领域术语以 `GLOSSARY.md` 为准；架构决策见 `docs/adr/`；代码导航见 `docs/agents/android-code-map.md`；PR 正文格式见 `docs/agents/pr-template.md`；楼栋坐标与图标母版见 `docs/shared-assets/`。

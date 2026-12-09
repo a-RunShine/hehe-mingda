@@ -68,44 +68,38 @@ class CampusSsoBridge(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** 利用 CAS `CASTGC` 自动换取 `jwxt.swun.edu.cn` 的 `JSESSIONID`。 */
-    suspend fun ensureJwxtSession(): Boolean {
-        val existing = cookieProvider(JWXT_COOKIE_URL).orEmpty()
-        if (existing.contains("JSESSIONID=", ignoreCase = true)) return true
+    /**
+     * 利用 CAS `CASTGC` 自动换取 `jwxt.swun.edu.cn` 的 `JSESSIONID`。
+     *
+     * @param forceRefresh 为 `true` 时忽略已落盘的 `JSESSIONID`，按 `CASTGC` 重新换取一次。
+     *   会话过期后由 [JwxtCampusSession] 在收到 `SessionExpired` 时调用，避免「拿着过期
+     *   凭据永远不再重建」。
+     */
+    suspend fun ensureJwxtSession(forceRefresh: Boolean = false): Boolean {
+        if (!forceRefresh) {
+            val existing = cookieProvider(JWXT_COOKIE_URL).orEmpty()
+            if (existing.contains("JSESSIONID=", ignoreCase = true)) return true
+        }
 
         val casCookie = cookieProvider(CAS_COOKIE_URL).orEmpty()
         if (!casCookie.contains("CASTGC=", ignoreCase = true)) return false
 
         return try {
-            val jar = linkedMapOf<String, LinkedHashMap<String, String>>()
-            seedCookieHeader(jar, CAS_HOST, casCookie)
-
-            var currentUrl = JWXT_CAS_ENTRY_URL
             var obtainedJsession = false
-            for (hop in 0 until MAX_REDIRECTS) {
-                val host = runCatching { URL(currentUrl).host.lowercase() }.getOrNull() ?: break
-                val headers = buildMap {
-                    cookieHeaderFor(jar, host)?.let { put("Cookie", it) }
-                }
-                val result = httpExecutor(HttpStep(url = currentUrl, method = "GET", headers = headers))
-                for (rawSetCookie in result.setCookies) {
-                    val pair = rawSetCookie.substringBefore(';').trim()
-                    if (pair.isNotEmpty()) {
-                        addCookiePair(jar, host, pair)
-                        if (host.endsWith("jwxt.swun.edu.cn")) {
+            followRedirects(
+                entryUrl = JWXT_CAS_ENTRY_URL,
+                casCookie = casCookie,
+                onHop = { hop ->
+                    if (hop.host.endsWith("jwxt.swun.edu.cn")) {
+                        for (pair in hop.cookiePairs) {
                             cookieSetter(JWXT_COOKIE_URL, pair)
                             if (pair.startsWith("JSESSIONID=", ignoreCase = true)) {
                                 obtainedJsession = true
                             }
                         }
                     }
-                }
-                if (result.statusCode in 300..399 && !result.location.isNullOrBlank()) {
-                    currentUrl = URL(URL(currentUrl), result.location).toString()
-                    continue
-                }
-                break
-            }
+                },
+            )
             obtainedJsession || cookieProvider(JWXT_COOKIE_URL).orEmpty().contains("JSESSIONID=", ignoreCase = true)
         } catch (c: CancellationException) {
             throw c
@@ -114,51 +108,35 @@ class CampusSsoBridge(
         }
     }
 
-    /** 利用 CAS `CASTGC` 换取 `app.swun.edu.cn` ticket，并调用原生网关登录接口写入 `token`。 */
-    suspend fun ensureNativeGatewayToken(): Boolean {
-        val existing = tokenProvider()?.trim().orEmpty()
-        if (existing.isNotEmpty()) return true
+    /**
+     * 利用 CAS `CASTGC` 换取 `app.swun.edu.cn` ticket，并调用原生网关登录接口写入 `token`。
+     *
+     * @param forceRefresh 为 `true` 时忽略已落盘的 `token`，重新走一遍 CAS 登录换取。
+     */
+    suspend fun ensureNativeGatewayToken(forceRefresh: Boolean = false): Boolean {
+        if (!forceRefresh) {
+            val existing = tokenProvider()?.trim().orEmpty()
+            if (existing.isNotEmpty()) return true
+        }
 
         val casCookie = cookieProvider(CAS_COOKIE_URL).orEmpty()
         if (!casCookie.contains("CASTGC=", ignoreCase = true)) return false
 
         return try {
-            val jar = linkedMapOf<String, LinkedHashMap<String, String>>()
-            seedCookieHeader(jar, CAS_HOST, casCookie)
-
-            var currentUrl = NATIVE_CAS_ENTRY_URL
-            var ticket: String? = extractTicket(currentUrl)
-            for (hop in 0 until MAX_REDIRECTS) {
-                if (ticket != null) break
-                val host = runCatching { URL(currentUrl).host.lowercase() }.getOrNull() ?: break
-                val headers = buildMap {
-                    cookieHeaderFor(jar, host)?.let { put("Cookie", it) }
-                }
-                val result = httpExecutor(HttpStep(url = currentUrl, method = "GET", headers = headers))
-                for (rawSetCookie in result.setCookies) {
-                    val pair = rawSetCookie.substringBefore(';').trim()
-                    if (pair.isNotEmpty()) addCookiePair(jar, host, pair)
-                }
-                if (result.statusCode in 300..399 && !result.location.isNullOrBlank()) {
-                    val nextUrl = URL(URL(currentUrl), result.location).toString()
-                    ticket = extractTicket(nextUrl)
-                    currentUrl = nextUrl
-                    continue
-                }
-                break
+            var ticket: String? = extractTicket(NATIVE_CAS_ENTRY_URL)
+            if (ticket == null) {
+                followRedirects(
+                    entryUrl = NATIVE_CAS_ENTRY_URL,
+                    casCookie = casCookie,
+                    onHop = { hop -> ticket = ticket ?: hop.nextUrl?.let(::extractTicket) },
+                    stopWhen = { ticket != null },
+                )
             }
             if (ticket.isNullOrBlank()) return false
 
             val paramJson = buildJsonObject { put("ticket", ticket) }.toString()
             val timeMs = nowMillis()
-            val sign = NativeGatewayCampusSession.computeSign(param = paramJson, time = timeMs)
-            val envelope = buildJsonObject {
-                put("appKey", NativeGatewayCampusSession.APP_KEY)
-                put("param", paramJson)
-                put("time", timeMs)
-                put("secure", NativeGatewayCampusSession.SECURE_FLAG)
-                put("sign", sign)
-            }.toString()
+            val envelope = NativeGatewayCampusSession.signedEnvelope(param = paramJson, time = timeMs)
 
             val loginResult = httpExecutor(
                 HttpStep(
@@ -204,6 +182,61 @@ class CampusSsoBridge(
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** 一跳重定向的结果：请求 URL、所属 host、响应、可落盘的 Cookie 键值对、下一跳 URL。 */
+    private data class Hop(
+        val url: String,
+        val host: String,
+        val result: HttpResult,
+        val cookiePairs: List<String>,
+        val nextUrl: String?,
+    )
+
+    /**
+     * 从 [entryUrl] 开始跟随 3xx 重定向，维护一份进程内 CookieJar（第一跳先种入 CAS Cookie）。
+     *
+     * 两个 `ensure*` 方法原先是两份逐行相同的循环，差别只在「拿到响应后做什么」，
+     * 抽到这里后由 [onHop] 承接：JWXT 把 jwxt 域的 Set-Cookie 同步给 `CookieManager`，
+     * 原生网关从重定向 URL 里抽 ticket。[stopWhen] 让调用方在拿到需要的东西后提前收手。
+     */
+    private suspend fun followRedirects(
+        entryUrl: String,
+        casCookie: String,
+        onHop: (Hop) -> Unit = {},
+        stopWhen: (Hop) -> Boolean = { false },
+    ): List<Hop> {
+        val jar = linkedMapOf<String, LinkedHashMap<String, String>>()
+        seedCookieHeader(jar, CAS_HOST, casCookie)
+
+        val hops = mutableListOf<Hop>()
+        var currentUrl = entryUrl
+        for (hop in 0 until MAX_REDIRECTS) {
+            val host = runCatching { URL(currentUrl).host.lowercase() }.getOrNull() ?: break
+            val headers = buildMap {
+                cookieHeaderFor(jar, host)?.let { put("Cookie", it) }
+            }
+            val result = httpExecutor(HttpStep(url = currentUrl, method = "GET", headers = headers))
+            val pairs = mutableListOf<String>()
+            for (rawSetCookie in result.setCookies) {
+                val pair = rawSetCookie.substringBefore(';').trim()
+                if (pair.isNotEmpty()) {
+                    addCookiePair(jar, host, pair)
+                    pairs += pair
+                }
+            }
+            val nextUrl = if (result.statusCode in 300..399 && !result.location.isNullOrBlank()) {
+                URL(URL(currentUrl), result.location).toString()
+            } else {
+                null
+            }
+            val hopResult = Hop(currentUrl, host, result, pairs, nextUrl)
+            hops += hopResult
+            onHop(hopResult)
+            if (nextUrl == null || stopWhen(hopResult)) break
+            currentUrl = nextUrl
+        }
+        return hops
+    }
 
     private fun seedCookieHeader(
         jar: MutableMap<String, LinkedHashMap<String, String>>,

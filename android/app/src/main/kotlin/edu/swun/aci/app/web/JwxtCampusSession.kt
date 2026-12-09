@@ -1,6 +1,7 @@
 package edu.swun.aci.app.web
 
 import android.webkit.CookieManager
+import edu.swun.aci.signer.AuthSessionCookies
 import edu.swun.aci.signer.RedactedSummary
 import edu.swun.aci.signer.session.CampusSession
 import edu.swun.aci.signer.session.CampusSite
@@ -31,7 +32,10 @@ class JwxtCampusSession(
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
     },
     private val baseUrl: String = JWXT_BASE_URL,
-    private val ssoBridge: suspend () -> Boolean = { CampusSsoBridge().ensureJwxtSession() },
+    private val ssoBridge: suspend (forceRefresh: Boolean) -> Boolean = { forceRefresh ->
+        CampusSsoBridge().ensureJwxtSession(forceRefresh)
+    },
+    private val cookieClearer: () -> Unit = { clearJwxtSession() },
 ) : CampusSession {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -45,7 +49,7 @@ class JwxtCampusSession(
         }
         var cookie = cookieProvider(JWXT_COOKIE_URL).orEmpty()
         if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
-            ssoBridge()
+            ssoBridge(false)
             cookie = cookieProvider(JWXT_COOKIE_URL).orEmpty()
         }
         if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
@@ -66,6 +70,39 @@ class JwxtCampusSession(
             return SiteResponse.SessionExpired("教务会话已空")
         }
 
+        val first = performCall(request, cookie)
+        // 会话失效说明落盘的 JSESSIONID 已过期：清掉它，对幂等请求强制重桥接一次再重试。
+        if (first !is SiteResponse.SessionExpired || !request.idempotent) return first
+        return retryWithFreshCookie(request, first)
+    }
+
+    /**
+     * 清掉过期 Cookie、强制重桥接一次并重试。
+     *
+     * 桥接失败或重试后仍失效时保留首次的 `SessionExpired`，让上层照常展示「会话过期」。
+     */
+    private suspend fun retryWithFreshCookie(
+        request: SiteRequest,
+        first: SiteResponse.SessionExpired,
+    ): SiteResponse {
+        cookieClearer()
+        val bridged = try {
+            ssoBridge(true)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
+        }
+        if (!bridged) return first
+        val refreshed = cookieProvider(JWXT_COOKIE_URL).orEmpty()
+        if (refreshed.isBlank()) return first
+        return performCall(request, refreshed)
+    }
+
+    /** 清理 JWXT 会话 Cookie（登出或会话确认失效时由上层调用）。 */
+    fun clearSession() = cookieClearer()
+
+    private suspend fun performCall(request: SiteRequest, cookie: String): SiteResponse {
         return withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null
             try {
@@ -140,5 +177,25 @@ class JwxtCampusSession(
     companion object {
         private const val JWXT_BASE_URL = "https://jwxt.swun.edu.cn"
         private const val JWXT_COOKIE_URL = "https://jwxt.swun.edu.cn/jwglxt/"
+
+        /**
+         * 只清白名单里的业务会话 Cookie（`JSESSIONID` 等），不碰瑞数通行证。
+         *
+         * 与 [AuthSessionCookies.mayClear] 共用同一份名单：`CookieManager.removeAllCookies()`
+         * 会连通行证一起清掉，空 profile 会被网关直接拦成死局。
+         */
+        fun clearJwxtSession() {
+            runCatching {
+                val cookieManager = CookieManager.getInstance()
+                val cookies = cookieManager.getCookie(JWXT_COOKIE_URL).orEmpty()
+                cookies.split(';').map { it.trim() }.filter { it.contains('=') }.forEach { pair ->
+                    val name = pair.substringBefore('=').trim()
+                    if (AuthSessionCookies.mayClear(name)) {
+                        cookieManager.setCookie(JWXT_COOKIE_URL, "$name=; Max-Age=0")
+                    }
+                }
+                cookieManager.flush()
+            }
+        }
     }
 }

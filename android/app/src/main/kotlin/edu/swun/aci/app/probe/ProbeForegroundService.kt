@@ -74,6 +74,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 一条启动命令。早间同步与课表窗口由精确闹钟驱动，探活与自动重登由用户或恢复链驱动，
@@ -359,6 +360,15 @@ class ProbeForegroundService : Service() {
     /** 队列的**唯一**消费者协程；它退出即代表服务该收口。 */
     private var runningJob: Job? = null
 
+    /**
+     * 协调协程的**代际号**（#342 H2）。
+     *
+     * 窗口心跳停滞需要重启时，先把代际 +1 再取消旧协调协程：旧协程收口时据此判断
+     * 自己已被取代，从而**绝不清空共享 `activeServiceMode`、也绝不 `stopSelf`** ——
+     * 否则它会把同一时刻刚拉起的新窗口一起反杀。只有仍等于当前代际的协程才允许收口停服务。
+     */
+    private var coordinatorGeneration = 0
+
     /** 按到达顺序排队的命令（全部在主线程访问，无需再加锁）。 */
     private val commands = ArrayDeque<ServiceCommand>()
 
@@ -453,9 +463,13 @@ class ProbeForegroundService : Service() {
      */
     private fun ensureCoordinator() {
         if (runningJob?.isActive == true) return
+        // 启动这一刻记下代际：之后若被窗口重启 +1，本协程收口时就知道自己已过期（#342 H2）。
+        val generation = coordinatorGeneration
         runningJob = scope.launch {
             try {
                 while (true) {
+                    // 本协程已被窗口重启取代：停止消费，队列交给新协调协程（#342 H2）。
+                    if (generation != coordinatorGeneration) break
                     val command = commands.removeFirstOrNull() ?: break
                     refreshQueuedScheduledFlag()
                     runningMode = command.mode
@@ -493,19 +507,32 @@ class ProbeForegroundService : Service() {
                                 "」时抛出异常（${e.javaClass.simpleName}），后续排队命令仍会继续执行。",
                         )
                     } finally {
-                        runningMode = null
-                        runningCommand = null
-                        activeServiceMode = null
+                        // 过期协程不清共享状态：新窗口可能已经由重启流程拉起，
+                        // 这里清空 activeServiceMode 会让它被误判成「没在跑」（#342 H2）。
+                        if (generation == coordinatorGeneration) {
+                            runningMode = null
+                            runningCommand = null
+                            activeServiceMode = null
+                        }
                     }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } finally {
-                // 外层 finally：正常排空与 onTimeout 取消都在这里统一收口，绝不漏释放。
-                runningMode = null
-                runningCommand = null
-                activeServiceMode = null
-                stopSelfCleanly()
+                when (ServiceRuntimeLogic.decideCoordinatorExit(generation, coordinatorGeneration)) {
+                    ServiceRuntimeLogic.CoordinatorExitAction.CLEAN_STOP -> {
+                        // 当前代：正常排空与 onTimeout 取消都在这里统一收口，绝不漏释放。
+                        runningMode = null
+                        runningCommand = null
+                        activeServiceMode = null
+                        stopSelfCleanly()
+                    }
+                    ServiceRuntimeLogic.CoordinatorExitAction.DEFER_TO_RESTART -> {
+                        // 已被窗口重启取代：重启流程会在本协程收口后重新拉起新窗口，
+                        // 这里绝不能复位新窗口状态或 stopSelf，否则会把它一起停掉（#342 H2）。
+                        Log.i(TAG, "旧窗口协程收口：代际已过期，交给重启流程拉起新窗口")
+                    }
+                }
             }
         }
     }
@@ -1043,8 +1070,10 @@ class ProbeForegroundService : Service() {
     private suspend fun handleLiveWatchdogCheck() {
         val config = try {
             stateStore.loadConfig()
-        } catch (_: CorruptionException) {
-            return
+        } catch (e: CorruptionException) {
+            // 与 runWindowWatchdog 保持一致：窗口正在跑、配置却读不出来，正是最该上报的时刻，
+            // 不能静默当成「无决策」（CODING_STANDARDS §3）。
+            return reportCorruption("窗口看门狗（读配置）", e)
         }
         val now = clock.currentLocalDateTime()
         val snapshot = loadActiveSnapshotForWindow(config, now, notifyOnExpired = false)
@@ -1090,14 +1119,55 @@ class ProbeForegroundService : Service() {
                     this,
                     "窗口看门狗检测到心跳停滞，正在重启窗口值守（收口 ${ClockText.hhmm(decision.stopAt)}）",
                 )
-                runningJob?.cancel()
-                start(
-                    this,
-                    MODE_COURSE_WINDOW,
-                    week = decision.week,
-                    stopAtIso = decision.stopAt.toString(),
+                // 不能在同一帧里 cancel 完立刻 start：旧协程的 finally 会在新窗口起来后
+                // 清空 activeServiceMode / stopSelf，反杀刚拉起的窗口（#342 H2）。
+                restartCourseWindow(week = decision.week, stopAt = decision.stopAt)
+            }
+        }
+    }
+
+    /**
+     * 心跳停滞时干净地重启窗口值守（#342 H2）。
+     *
+     * 顺序是硬的：
+     *  1. 先把代际 +1 —— 旧协调协程的 `finally` 据此知道自己是过期的一代；
+     *  2. 取消旧协程并**等它真正收口**（`runWindow` 的 NonCancellable 收尾要关会话、
+     *     销毁 WebView；不等它跑完就拉起新窗口，会让旧协程的 `probe.destroy()` 打到新窗口）；
+     *  3. 收口后（或等待超时后）再重新入队一条窗口命令。
+     *
+     * 旧协程若卡在不可取消段、等待超时，照常入队即可：它收口时代际已过期，
+     * 不会复位新窗口状态或 `stopSelf`，两者不会互相清除。
+     */
+    private suspend fun restartCourseWindow(week: Int, stopAt: LocalDateTime) {
+        val old = runningJob
+        if (old != null && old.isActive) {
+            coordinatorGeneration += 1
+            old.cancel()
+            val joined = withTimeoutOrNull(WINDOW_RESTART_CLOSE_TIMEOUT_MS) { old.join() }
+            if (joined == null) {
+                Log.w(TAG, "旧窗口协程在 ${WINDOW_RESTART_CLOSE_TIMEOUT_MS}ms 内未收口，仍入队新窗口（其收口不会 stopSelf）")
+            }
+        }
+        try {
+            start(
+                this,
+                MODE_COURSE_WINDOW,
+                week = week,
+                stopAtIso = stopAt.toString(),
+            )
+        } catch (e: Exception) {
+            // 入队失败不能再让服务停在一个「有前台通知、却没有协调协程」的悬空态。
+            Log.e(TAG, "重启窗口失败：${e.javaClass.simpleName}")
+            RecentRunLogStore.append(this, "重启窗口失败：${e.javaClass.simpleName}")
+            recordLedger {
+                RuntimeLedgerRecorder.onServiceStartRefused(
+                    store = it,
+                    mode = MODE_COURSE_WINDOW,
+                    reason = e.javaClass.simpleName,
+                    nowEpochMillis = System.currentTimeMillis(),
                 )
             }
+            stopSelfCleanly()
         }
     }
 
@@ -1849,6 +1919,14 @@ class ProbeForegroundService : Service() {
 
         /** 探活轮次的唤醒锁上限（4 轮 × 15 秒远小于它，只是兜底）。 */
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
+
+        /**
+         * 窗口重启时等旧协程收口的上限（#342 H2）。
+         *
+         * 旧收口要关会话、销毁 WebView，正常远小于它；超时只说明旧协程卡在不可取消段，
+         * 此时照常入队新窗口（旧协程收口时代际已过期，不会再 stopSelf）。
+         */
+        private const val WINDOW_RESTART_CLOSE_TIMEOUT_MS = 15_000L
 
         /**
          * 由闹钟接收器调用。始终走 `startForegroundService`（Android 8+）。

@@ -4,7 +4,6 @@ import android.content.Context
 import edu.swun.aci.app.web.RecentRunLogStore
 import edu.swun.aci.app.data.DataStoreStateStore
 import edu.swun.aci.app.ui.app.buildDeviceInfoSummary
-import edu.swun.aci.signer.RoomRule
 import edu.swun.aci.signer.SignerConfig
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -77,20 +76,13 @@ object IssueReportCollector {
         )
     }
 
+    /**
+     * 地点判定复用 [RoomRegistry.verdict]（全仓唯一实现）：不在这里另起一套子串匹配，
+     * 免得同一间教室在签到判定与上报文字里得到不同坐标。
+     */
     private fun resolveCoordsForRoom(config: SignerConfig, roomName: String?): String? {
         if (roomName.isNullOrBlank()) return null
-        val binding = config.manualBindings.firstOrNull {
-            roomName.contains(it.key, ignoreCase = true)
-        }
-        if (binding != null) {
-            return "${binding.latitude}, ${binding.longitude}"
-        }
-        val roomRule = config.rooms
-            .filterIsInstance<RoomRule.Configured>()
-            .firstOrNull { roomName.contains(it.jasmc, ignoreCase = true) }
-        if (roomRule != null) {
-            return "${roomRule.latitude}, ${roomRule.longitude}"
-        }
-        return null
+        val coords = config.roomRegistry().verdict(roomName, allowFallback = false).coords ?: return null
+        return "${coords.latitude}, ${coords.longitude}"
     }
 }

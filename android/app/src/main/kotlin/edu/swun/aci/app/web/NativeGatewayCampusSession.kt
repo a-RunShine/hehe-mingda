@@ -34,7 +34,8 @@ class NativeGatewayCampusSession(
     private val tokenProvider: () -> String?,
     private val baseUrl: String = GATEWAY_BASE_URL,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
-    private val ssoBridge: suspend () -> Boolean = { false },
+    private val ssoBridge: suspend (forceRefresh: Boolean) -> Boolean = { _ -> false },
+    private val tokenClearer: () -> Unit = {},
 ) : CampusSession {
 
     constructor(context: Context) : this(
@@ -42,7 +43,8 @@ class NativeGatewayCampusSession(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_TOKEN, null)
         },
-        ssoBridge = { CampusSsoBridge(context).ensureNativeGatewayToken() },
+        ssoBridge = { forceRefresh -> CampusSsoBridge(context).ensureNativeGatewayToken(forceRefresh) },
+        tokenClearer = { clearToken(context) },
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -56,7 +58,7 @@ class NativeGatewayCampusSession(
         }
         var token = tokenProvider()?.trim().orEmpty()
         if (token.isEmpty()) {
-            ssoBridge()
+            ssoBridge(false)
             token = tokenProvider()?.trim().orEmpty()
         }
         if (token.isEmpty()) {
@@ -77,6 +79,39 @@ class NativeGatewayCampusSession(
             return SiteResponse.SessionExpired("原生网关会话为空")
         }
 
+        val first = performCall(request, token)
+        // 会话失效说明落盘的 token 已过期：清掉它，对幂等请求强制重桥接一次再重试。
+        if (first !is SiteResponse.SessionExpired || !request.idempotent) return first
+        return retryWithFreshToken(request, first)
+    }
+
+    /**
+     * 清掉过期 token、强制重桥接一次并重试。
+     *
+     * 桥接失败或重试后仍失效时保留首次的 `SessionExpired`，不把「重建失败」伪装成别的原因。
+     */
+    private suspend fun retryWithFreshToken(
+        request: SiteRequest,
+        first: SiteResponse.SessionExpired,
+    ): SiteResponse {
+        tokenClearer()
+        val bridged = try {
+            ssoBridge(true)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
+        }
+        if (!bridged) return first
+        val refreshed = tokenProvider()?.trim().orEmpty()
+        if (refreshed.isEmpty()) return first
+        return performCall(request, refreshed)
+    }
+
+    /** 清理本机保存的原生网关 token（登出或会话确认失效时由上层调用）。 */
+    fun clearSession() = tokenClearer()
+
+    private suspend fun performCall(request: SiteRequest, token: String): SiteResponse {
         val paramJson = when (val reqBody = request.body) {
             RequestBody.None -> "{}"
             is RequestBody.Json -> reqBody.text.ifBlank { "{}" }
@@ -85,14 +120,7 @@ class NativeGatewayCampusSession(
             }.toString()
         }
         val timeMs = nowMillis()
-        val sign = computeSign(appKey = APP_KEY, param = paramJson, secure = SECURE_FLAG, time = timeMs)
-        val envelope = buildJsonObject {
-            put("appKey", APP_KEY)
-            put("param", paramJson)
-            put("time", timeMs)
-            put("secure", SECURE_FLAG)
-            put("sign", sign)
-        }.toString()
+        val envelope = signedEnvelope(param = paramJson, time = timeMs)
 
         return withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null
@@ -162,6 +190,26 @@ class NativeGatewayCampusSession(
             val raw = "appKey=$appKey&param=$param&secure=$secure&time=$time"
             val digest = MessageDigest.getInstance("MD5").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * 构造原生网关的签名信封。建桥处与 [performCall] 共用同一份字段顺序，
+         * 避免两边各写一份后悄悄漂移。
+         */
+        fun signedEnvelope(param: String, time: Long): String = buildJsonObject {
+            put("appKey", APP_KEY)
+            put("param", param)
+            put("time", time)
+            put("secure", SECURE_FLAG)
+            put("sign", computeSign(param = param, time = time))
+        }.toString()
+
+        /** 清理本机保存的原生网关 token（登出时由上层调用）。 */
+        fun clearToken(context: Context) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_TOKEN)
+                .apply()
         }
     }
 }

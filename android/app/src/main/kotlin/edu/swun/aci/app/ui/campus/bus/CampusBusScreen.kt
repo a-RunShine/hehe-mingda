@@ -81,8 +81,9 @@ fun interface BusBoardLoader {
 
 object BusBoardLoaders {
     /**
-     * 原生网关适配器还没接线（`getBusTimes.do` 的非空 `busTimeList` 字段结构尚未抓到）。
-     * 这里明确返回 Missing，绝不返回一份编造的时刻表。
+     * 原生网关适配器已接线（`getBusTimes.do` 的 `data.busTimeList` 会进入解析），
+     * 但元素字段（startTime / lineName / busType）仍是按推测映射，真实结构与取值待真机核对。
+     * 解析不出时明确返回 Missing，绝不返回一份编造的时刻表。
      */
     val notConnected: BusBoardLoader = BusBoardLoader { Readout.Missing(ReadoutReason.NO_DATA) }
 

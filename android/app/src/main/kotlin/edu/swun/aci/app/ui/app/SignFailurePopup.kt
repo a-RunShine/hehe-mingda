@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,6 +17,17 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
 import edu.swun.aci.app.ui.app.popup.PopupEntry
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
+
+/**
+ * 从失败卡上报问题时的课堂上下文（#346）。
+ *
+ * 带上真实失败记录，GitHub Issue 的标题/摘要才不会一律是通用的「运行反馈」。
+ */
+data class SignFailureReportContext(
+    val courseName: String,
+    val reason: String,
+    val roomName: String,
+)
 
 /**
  * 签到失败浮窗的唯一对象标识（#222 / #223）。
@@ -65,10 +77,13 @@ internal fun signFailureRequest(
     entry: PopupEntry,
     onAction: (SignFailureAction, String?) -> Unit,
     listDiff: SignFailureListDiff = SignFailureListDiff.baseline(projection.list.rows),
-    onReportIssue: (() -> Unit)? = null,
+    onReportIssue: ((SignFailureReportContext) -> Unit)? = null,
 ): FloatingCardRequest? {
     val list = projection.list
+    val reportIssue = onReportIssue
     if (list.rows.size > 1) {
+        // 列表里「上报问题」带最紧急的那条；没有标注紧急度时取第一行。
+        val primary = projection.home.mostUrgent ?: list.rows.firstOrNull()
         return FloatingCardRequest(
             objectId = SIGN_FAILURE_CARD_ID,
             kicker = list.kicker,
@@ -78,21 +93,14 @@ internal fun signFailureRequest(
                     SignFailureListBody(list, listDiff) { row ->
                         row.primaryAction?.let { onAction(it, row.roomName) }
                     }
-                    if (onReportIssue != null) {
-                        Box(
-                            Modifier
-                                .padding(horizontal = 22.dp)
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onReportIssue() },
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                "上报问题",
-                                color = AppColors.PrimaryInk,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                    if (reportIssue != null && primary != null) {
+                        ReportIssueLink {
+                            reportIssue(
+                                SignFailureReportContext(
+                                    courseName = primary.courseName,
+                                    reason = primary.reasonText,
+                                    roomName = primary.roomName,
+                                ),
                             )
                         }
                     }
@@ -123,21 +131,14 @@ internal fun signFailureRequest(
         body = {
             Column {
                 SignFailureCardBody(dialog)
-                if (onReportIssue != null) {
-                    Box(
-                        Modifier
-                            .padding(horizontal = 22.dp)
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onReportIssue() },
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            "上报问题",
-                            color = AppColors.PrimaryInk,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                if (reportIssue != null) {
+                    ReportIssueLink {
+                        reportIssue(
+                            SignFailureReportContext(
+                                courseName = dialog.courseName,
+                                reason = dialog.reasonText,
+                                roomName = dialog.roomName,
+                            ),
                         )
                     }
                 }
@@ -157,4 +158,25 @@ internal fun signFailureRequest(
             { onAction(action, dialog.roomName) }
         },
     )
+}
+
+/** 单条与多条列表共用同一条「上报问题」入口（#346 / 评审 J4）。 */
+@Composable
+private fun ReportIssueLink(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(horizontal = 22.dp)
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            "上报问题",
+            color = AppColors.PrimaryInk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+        )
+    }
 }

@@ -68,6 +68,14 @@ fun IssueReportDialog(
     var previewText by remember(baseInput) {
         mutableStateOf(IssueReportBuilder.buildPreviewText(baseInput.copy(includeLocationInfo = false)))
     }
+    // 已载入但尚未提交的暂存文件：保留到「打开 GitHub Issue」「分享文件」或手动删除后再清理。
+    var loadedPending by remember(baseInput) { mutableStateOf<File?>(null) }
+    fun clearLoadedPending() {
+        val pending = loadedPending ?: return
+        runCatching { pending.delete() }
+        pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
+        loadedPending = null
+    }
 
     val request = DialogRequest(
         objectId = "issue-report-dialog",
@@ -105,9 +113,12 @@ fun IssueReportDialog(
                                     val loaded = runCatching { latest.readText(Charsets.UTF_8) }.getOrNull()
                                     if (loaded != null) {
                                         previewText = loaded
-                                        runCatching { latest.delete() }
-                                        pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
-                                        onMessage("已载入离线暂存报告")
+                                        // 暂存的是保存当时的完整预览：文本里有定位行就把勾选框回填成已勾选，
+                                        // 避免「勾选框显示默认关闭、文本其实带着坐标」。
+                                        includeLocation = loaded.contains("- 教室:") ||
+                                            loaded.contains("- 坐标:")
+                                        loadedPending = latest
+                                        onMessage("已载入离线暂存报告，提交或分享后才会清理该文件")
                                     }
                                 },
                             )
@@ -118,6 +129,7 @@ fun IssueReportDialog(
                                 modifier = Modifier.clickable {
                                     val latest = pendingFiles.firstOrNull() ?: return@clickable
                                     runCatching { latest.delete() }
+                                    if (loadedPending == latest) loadedPending = null
                                     pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
                                 },
                             )
@@ -211,7 +223,14 @@ fun IssueReportDialog(
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                 }
-                                context.startActivity(Intent.createChooser(intent, "分享脱敏诊断日志"))
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(intent, "分享脱敏诊断日志"))
+                                }.onSuccess {
+                                    // 分享已真正拉起：此时才清理载入过的暂存文件。
+                                    clearLoadedPending()
+                                }.onFailure {
+                                    onMessage("无法启动分享，载入的暂存报告仍保留")
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -244,12 +263,17 @@ fun IssueReportDialog(
                                 val text = IssueReportBuilder.scrubReportText(previewText)
                                 clipboard.setText(AnnotatedString(text))
                                 if (!isNetworkAvailable(context)) {
-                                    val pendingDir = File(context.filesDir, "pending-issue-reports")
-                                    IssueReportBuilder.savePendingReport(
+                                    val saved = IssueReportBuilder.savePendingReport(
                                         pendingDir,
                                         text,
                                         System.currentTimeMillis(),
                                     )
+                                    // 载入后的内容已按当前文本重新落盘，删掉旧副本避免同一份报告存两遍。
+                                    loadedPending?.takeIf { it != saved }?.let {
+                                        runCatching { it.delete() }
+                                    }
+                                    loadedPending = null
+                                    pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
                                     onMessage("当前无网络，脱敏报告已暂存本地，恢复网络后可再提交。")
                                     onDismiss()
                                     return@clickable
@@ -264,8 +288,11 @@ fun IssueReportDialog(
                                         Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                     )
+                                }.onSuccess {
+                                    // 浏览器已拉起：只在此时清理载入过的暂存文件。
+                                    clearLoadedPending()
                                 }.onFailure {
-                                    onMessage("无法打开浏览器，脱敏内容已复制到剪贴板")
+                                    onMessage("无法打开浏览器，脱敏内容已复制到剪贴板；载入的暂存报告仍保留")
                                 }
                                 onDismiss()
                             },

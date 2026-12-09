@@ -2,6 +2,7 @@ package edu.swun.aci.campus.rooms
 
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.signer.RedactedSummary
 import edu.swun.aci.signer.session.CampusSession
 import edu.swun.aci.signer.session.CampusSite
 import edu.swun.aci.signer.session.HumanReason
@@ -50,7 +51,7 @@ class SessionEmptyRoomSourceTest {
             callCount++
             if (callCount == 1) SiteResponse.Ok(200, page1, null) else SiteResponse.Ok(200, page2, null)
         }
-        val source = SessionEmptyRoomSource(session, showCount = 2)
+        val source = SessionEmptyRoomSource(session, scrub = RedactedSummary::scrub, showCount = 2)
         val readout = CachedEmptyRoomsReadout(source, MemoryEmptyRoomCache())
         val now = Instant.parse("2026-12-09T02:00:00Z")
 
@@ -64,7 +65,10 @@ class SessionEmptyRoomSourceTest {
     @Test
     fun `empty items returns Fresh empty board instead of Missing`() = runBlocking {
         val emptyJson = Json.parseToJsonElement("""{"totalPage":1,"items":[]}""").jsonObject
-        val source = SessionEmptyRoomSource(FakeSession { SiteResponse.Ok(200, emptyJson, null) })
+        val source = SessionEmptyRoomSource(
+            FakeSession { SiteResponse.Ok(200, emptyJson, null) },
+            scrub = RedactedSummary::scrub,
+        )
         val readout = CachedEmptyRoomsReadout(source, MemoryEmptyRoomCache())
         val result = readout.emptyRooms(query, Instant.parse("2026-12-09T02:00:00Z"))
         assertTrue(result is Readout.Fresh)
@@ -74,14 +78,20 @@ class SessionEmptyRoomSourceTest {
     @Test
     fun `no credential maps to NotSynced and session expired maps to Failed SESSION`() = runBlocking {
         val notSyncedReadout = CachedEmptyRoomsReadout(
-            SessionEmptyRoomSource(FakeSession(SiteReadiness.NeedsHuman(HumanReason.NO_CREDENTIAL, "none"))),
+            SessionEmptyRoomSource(
+                FakeSession(SiteReadiness.NeedsHuman(HumanReason.NO_CREDENTIAL, "none")),
+                scrub = RedactedSummary::scrub,
+            ),
             MemoryEmptyRoomCache(),
         )
         val missing = notSyncedReadout.emptyRooms(query, Instant.parse("2026-12-09T02:00:00Z"))
         assertEquals(Readout.Missing<EmptyRoomBoard>(ReadoutReason.NO_DATA), missing)
 
         val expiredReadout = CachedEmptyRoomsReadout(
-            SessionEmptyRoomSource(FakeSession { SiteResponse.SessionExpired("expired") }),
+            SessionEmptyRoomSource(
+                FakeSession { SiteResponse.SessionExpired("expired") },
+                scrub = RedactedSummary::scrub,
+            ),
             MemoryEmptyRoomCache(),
         )
         val failed = expiredReadout.emptyRooms(query, Instant.parse("2026-12-09T02:00:00Z"))
@@ -98,6 +108,7 @@ class SessionEmptyRoomSourceTest {
             FakeSession {
                 if (shouldFail) SiteResponse.TransportFailed("timeout") else SiteResponse.Ok(200, pageJson, null)
             },
+            scrub = RedactedSummary::scrub,
         )
         val cache = MemoryEmptyRoomCache()
         val readout = CachedEmptyRoomsReadout(source, cache)
@@ -117,17 +128,22 @@ class SessionEmptyRoomSourceTest {
     }
 
     @Test
-    fun `redaction guard delegates error detail to injected scrubber`() = runBlocking {
-        val leaked = "Cookie: JSESSIONID=" + "ABC123SECRET; Authorization: Bearer " + "TOPSECRET999"
+    fun `redaction guard erases real session credentials with production scrubber`() = runBlocking {
+        val leaked = "Cookie: JSESSIONID=" + "ABC123SECRET" +
+            "; Authorization: Bearer " + "TOPSECRET999" +
+            "; totpSecret=" + "JBSWY3DPEHPK3PXP"
         val source = SessionEmptyRoomSource(
             session = FakeSession { SiteResponse.TransportFailed(leaked) },
-            scrub = { "<SCRUBBED>" },
+            scrub = RedactedSummary::scrub,
         )
         val fetch = source.fetch(query)
         assertTrue(fetch is EmptyRoomFetch.TransportFailed)
         val detail = (fetch as EmptyRoomFetch.TransportFailed).detail
         assertFalse(detail.contains("ABC123SECRET"))
         assertFalse(detail.contains("TOPSECRET999"))
-        assertEquals("<SCRUBBED>", detail)
+        assertFalse(detail.contains("JBSWY3DPEHPK3PXP"))
+        assertTrue(detail.contains(RedactedSummary.SESSION_PLACEHOLDER))
+        assertTrue(detail.contains(RedactedSummary.TOKEN_PLACEHOLDER))
+        assertTrue(detail.contains(RedactedSummary.TOTP_PLACEHOLDER))
     }
 }

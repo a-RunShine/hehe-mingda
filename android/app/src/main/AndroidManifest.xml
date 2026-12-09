@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 网络：登录页与同源 fetch 探针 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 通知（Android 13+ 运行时权限）：三档通知都要它 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- 精确闹钟：Android 13+ 默认不授予，必须引导用户到系统设置里打开 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!-- 忽略电池优化（引导用户把本应用加白，否则锁屏后会被厂商 ROM 冻结） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- 开机完成后只重注册闹钟，**不**直接拉起前台服务（Android 15 限制） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- 前台服务 + specialUse 类型 + 唤醒锁 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="民大,Hehe"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SwunAci">
+
+        <!-- singleTop：点通知深链回到已打开的主界面时复用同一个实例并走 onNewIntent，
+             而不是再压一个新 Activity 覆盖在上面（那样状态与日志都会“丢”一次）。
+             configChanges 带 uiMode：系统深浅切换由 AppThemeHost 就地重组（保留当前标签
+             与二级页），不让系统重建 Activity；窗口底色与系统栏由同一个副作用刷新。 -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 前台服务：specialUse 是 Android 14+ 唯一「按闹钟醒来、限时值守」且无 6 小时
+             累计上限的合规路径（dataSync 在 API 35 有 6 小时硬上限）。 -->
+        <service
+            android:name=".probe.ProbeForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按课表精确闹钟唤醒后，在锁屏状态下用离屏 WebView 做限时签到探活" />
+        </service>
+
+        <!-- 精确闹钟到点 -> 拉起前台服务。不 exported：只有 AlarmManager 会投递。 -->
+        <receiver
+            android:name=".probe.ProbeAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 开机完成：只重注册闹钟，绝不在广播里直接 startForegroundService() -->
+        <receiver
+            android:name=".probe.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".widget.SignSmallWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_2x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_swun_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SignMediumWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_4x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_swun_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PlainSmallWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_plain_2x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_swun_plain_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PlainMediumWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_plain_4x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_swun_plain_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WidgetTickReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -1,0 +1,530 @@
+{
+  "schemaVersion": 1,
+  "description": "片区匹配 / 兜底 / 未知 jasmc 自动归组 / GCJ-02<->WGS-84 纠偏的共享契约向量",
+  "regionSource": "jasmc",
+  "jasdmShapePattern": "^[A-Z]{2,}\\d{2,}$",
+  "syntheticConfig": {
+    "regions": [
+      {
+        "id": "NORTH",
+        "name": "北片区",
+        "match": [
+          "N"
+        ],
+        "latitude": 30.11,
+        "longitude": 103.11,
+        "accuracy": 30,
+        "verified": true
+      },
+      {
+        "id": "NORTHEAST",
+        "name": "东北片区",
+        "match": [
+          "NE-"
+        ],
+        "latitude": 30.22,
+        "longitude": 103.22,
+        "accuracy": 30,
+        "verified": false
+      },
+      {
+        "id": "SOUTH",
+        "name": "南片区",
+        "match": [
+          "S-",
+          "S堂"
+        ],
+        "latitude": 30.33,
+        "longitude": 103.33,
+        "accuracy": 25,
+        "verified": true
+      },
+      {
+        "id": "EAST_WEST",
+        "name": "东西片区",
+        "match": [
+          "E-",
+          "W-"
+        ],
+        "latitude": 30.44,
+        "longitude": 103.44,
+        "accuracy": 30,
+        "verified": false
+      }
+    ],
+    "fallback": {
+      "enabled": true,
+      "latitude": 30.99,
+      "longitude": 103.99,
+      "accuracy": 30
+    }
+  },
+  "syntheticMatchCases": [
+    {
+      "name": "exact_prefix",
+      "location": "N-101",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "NORTH"
+      },
+      "note": "前缀命中"
+    },
+    {
+      "name": "case_insensitive",
+      "location": "n-101",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "NORTH"
+      },
+      "note": "匹配不区分大小写"
+    },
+    {
+      "name": "longest_prefix_wins",
+      "location": "NE-203",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "NORTHEAST"
+      },
+      "note": "多个模式命中时取最长者：NE- 抢在 N 之前"
+    },
+    {
+      "name": "single_letter_prefix_other",
+      "location": "N9-101",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "NORTH"
+      },
+      "note": "仍以 N 开头 -> NORTH"
+    },
+    {
+      "name": "cjk_venue_name",
+      "location": "S堂",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "SOUTH"
+      },
+      "note": "非 ASCII 场馆名同样走前缀匹配"
+    },
+    {
+      "name": "cjk_venue_miss",
+      "location": "体育馆",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "未命中任何片区 -> null（由兜底决定）"
+    },
+    {
+      "name": "no_match",
+      "location": "ZZ-101",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "前缀不匹配"
+    },
+    {
+      "name": "empty_location",
+      "location": "",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "空地点 -> null"
+    },
+    {
+      "name": "whitespace_location",
+      "location": "   ",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "只有空白 -> null"
+    },
+    {
+      "name": "jasdm_shape_rejected",
+      "location": "ASLM0222",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "教室代码形态 ^[A-Z]{2,}\\d{2,}$ 显式拒绝，不参与片区匹配"
+    },
+    {
+      "name": "jasdm_shape_rejected_even_with_prefix",
+      "location": "NJK0012",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "即使以配置里的单字母前缀 N 开头也必须拒绝：形态这一层先判掉"
+    },
+    {
+      "name": "jasdm_shape_rejected_ne",
+      "location": "NEJK0012",
+      "source": "jasmc",
+      "expected": {
+        "regionId": null
+      },
+      "note": "同上，NE 前缀也不许碰运气"
+    },
+    {
+      "name": "trimmed",
+      "location": "  N-101  ",
+      "source": "jasmc",
+      "expected": {
+        "regionId": "NORTH"
+      },
+      "note": "两端空白被裁掉"
+    }
+  ],
+  "fallbackCases": [
+    {
+      "name": "matched_region_wins",
+      "location": "N-101",
+      "allowFallback": true,
+      "fallbackEnabled": true,
+      "expected": {
+        "regionId": "NORTH",
+        "latitude": 30.11,
+        "longitude": 103.11,
+        "accuracy": 30
+      },
+      "note": "命中片区时不看兜底"
+    },
+    {
+      "name": "fallback_enabled",
+      "location": "体育馆",
+      "allowFallback": true,
+      "fallbackEnabled": true,
+      "expected": {
+        "regionId": "fallback",
+        "latitude": 30.99,
+        "longitude": 103.99,
+        "accuracy": 30
+      },
+      "note": "未命中且兜底启用 -> 兜底坐标"
+    },
+    {
+      "name": "fallback_disabled_by_flag",
+      "location": "体育馆",
+      "allowFallback": false,
+      "fallbackEnabled": true,
+      "expected": {
+        "regionId": null,
+        "latitude": null,
+        "longitude": null,
+        "accuracy": null
+      },
+      "note": "allowFallback=false（fallbackDisabled）-> 显式拒绝，不给坐标"
+    },
+    {
+      "name": "fallback_disabled_by_config",
+      "location": "体育馆",
+      "allowFallback": true,
+      "fallbackEnabled": false,
+      "expected": {
+        "regionId": null,
+        "latitude": null,
+        "longitude": null,
+        "accuracy": null
+      },
+      "note": "配置 fallback.enabled=false -> 同样显式拒绝"
+    }
+  ],
+  "builtinRegionCases": [
+    {
+      "name": "builtin_BX-109",
+      "location": "BX-109",
+      "expected": {
+        "regionId": "BW_BX"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_BW-201",
+      "location": "BW-201",
+      "expected": {
+        "regionId": "BW_BX"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_BS-355",
+      "location": "BS-355",
+      "expected": {
+        "regionId": "BS"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_M-222",
+      "location": "M-222",
+      "expected": {
+        "regionId": "M_H"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_H-101",
+      "location": "H-101",
+      "expected": {
+        "regionId": "M_H"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_群言堂",
+      "location": "群言堂",
+      "expected": {
+        "regionId": "QYT_THT"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_同辉堂",
+      "location": "同辉堂",
+      "expected": {
+        "regionId": "QYT_THT"
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_TY-101",
+      "location": "TY-101",
+      "expected": {
+        "regionId": null
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_体育馆",
+      "location": "体育馆",
+      "expected": {
+        "regionId": null
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    },
+    {
+      "name": "builtin_ASLM0222",
+      "location": "ASLM0222",
+      "expected": {
+        "regionId": null
+      },
+      "note": "内置 4 片区（BW_BX/BS/M_H/QYT_THT）匹配；未配地点为 null"
+    }
+  ],
+  "autoScanCases": [
+    {
+      "name": "mixed_known_and_unknown",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "BX-109",
+            "kbid": "KB1"
+          },
+          {
+            "jasmc": "TY-101",
+            "kbid": "KB2"
+          },
+          {
+            "jasmc": "TY-203",
+            "kbid": "KB3"
+          },
+          {
+            "jasmc": "体育馆",
+            "kbid": "KB4"
+          },
+          {
+            "jasmc": "ASLM0222",
+            "kbid": "KB5"
+          },
+          {
+            "jasmc": "  ",
+            "kbid": "KB6"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRegions": [
+          "TY",
+          "体育馆"
+        ]
+      },
+      "note": "两个 TY 教室合并成一个待配片区；jasdm 形态与空白地点不参与"
+    },
+    {
+      "name": "only_known",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "BS-355",
+            "kbid": "KB1"
+          }
+        ],
+        "changeSchedule": [
+          {
+            "jasmc": "群言堂",
+            "kbid": "KB2"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRegions": []
+      },
+      "note": "全部命中内置片区 -> 不需要待配片区"
+    },
+    {
+      "name": "dedupe_across_schedules",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "XJ-101",
+            "kbid": "KB1"
+          },
+          {
+            "jasmc": "XJ-102",
+            "kbid": "KB2"
+          }
+        ],
+        "changeSchedule": [
+          {
+            "jasmc": "XJ-201",
+            "kbid": "KB3"
+          },
+          {
+            "jasmc": "体育馆",
+            "kbid": "KB4"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRegions": [
+          "XJ",
+          "体育馆"
+        ]
+      },
+      "note": "theorySchedule 与 changeSchedule 一起扫、跨表去重、按字典序排序"
+    },
+    {
+      "name": "empty_schedule",
+      "schedule": {
+        "theorySchedule": [],
+        "changeSchedule": []
+      },
+      "expected": {
+        "pendingRegions": []
+      },
+      "note": "空课表 -> 空待配列表"
+    },
+    {
+      "name": "missing_keys",
+      "schedule": {},
+      "expected": {
+        "pendingRegions": []
+      },
+      "note": "两张表都缺失 -> 空待配列表"
+    }
+  ],
+  "coordTransform": {
+    "constants": {
+      "A": 6378245.0,
+      "EE": 0.006693421622965943
+    },
+    "outOfChinaBounds": {
+      "lngMin": 72.004,
+      "lngMax": 137.8347,
+      "latMin": 0.8293,
+      "latMax": 55.8271
+    },
+    "note": "系数字面量与 0.1.0 原型（prototype-0.1.0 标签）的 index.html:1018-1055 完全一致；下面是它算出的参考值（由同一份 JS 实现产出）。",
+    "cases": [
+      {
+        "name": "campus_bx_reference",
+        "lat": 30.56815,
+        "lng": 103.96942,
+        "expectedGcjToWgs": {
+          "lat": 30.5708587911127,
+          "lng": 103.96722545979667
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.5654412088873,
+          "lng": 103.97161454020333
+        },
+        "expectedOffsetMeters": 367.24408024737096
+      },
+      {
+        "name": "campus_bs_reference",
+        "lat": 30.56782,
+        "lng": 103.97128,
+        "expectedGcjToWgs": {
+          "lat": 30.57052392724014,
+          "lng": 103.969079400179
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.565116072759864,
+          "lng": 103.97348059982099
+        },
+        "expectedOffsetMeters": 367.1336656234003
+      },
+      {
+        "name": "campus_qyt_reference",
+        "lat": 30.56472,
+        "lng": 103.96987,
+        "expectedGcjToWgs": {
+          "lat": 30.567428800781734,
+          "lng": 103.96767414418024
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.56201119921827,
+          "lng": 103.97206585581976
+        },
+        "expectedOffsetMeters": 367.3212931957931
+      },
+      {
+        "name": "campus_m_reference",
+        "lat": 30.56484,
+        "lng": 103.96865,
+        "expectedGcjToWgs": {
+          "lat": 30.567551993783315,
+          "lng": 103.96645808582238
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.562128006216685,
+          "lng": 103.97084191417761
+        },
+        "expectedOffsetMeters": 367.39663887336326
+      },
+      {
+        "name": "outside_china_tokyo",
+        "lat": 35.6812,
+        "lng": 139.7671,
+        "expectedGcjToWgs": {
+          "lat": 35.6812,
+          "lng": 139.7671
+        },
+        "expectedWgsToGcj": {
+          "lat": 35.6812,
+          "lng": 139.7671
+        },
+        "expectedOffsetMeters": 0.0
+      },
+      {
+        "name": "outside_china_equator",
+        "lat": 0.5,
+        "lng": 100.0,
+        "expectedGcjToWgs": {
+          "lat": 0.5,
+          "lng": 100.0
+        },
+        "expectedWgsToGcj": {
+          "lat": 0.5,
+          "lng": 100.0
+        },
+        "expectedOffsetMeters": 0.0
+      }
+    ],
+    "offsetToleranceMeters": 0.05,
+    "coordinateToleranceDegrees": 1e-09
+  }
+}

@@ -1,0 +1,86 @@
+name: android-ci
+
+# 公开仓库的 CI：跑公开版源码守门、四个模块的 JVM 单测，并产出一个可安装的
+# debug APK。公开树没有 Python 侧的 cloud/ 与 tools/，所以这里只跑 tests/ 下的
+# 结构守门与 Android Gradle 测试。
+#
+# 不提交 Gradle wrapper jar：由 gradle/actions/setup-gradle 固定版本，便于审计。
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install test deps
+        working-directory: .
+        run: python -m pip install -r requirements.txt
+
+      - name: 公开测试（源码结构守门）
+        working-directory: .
+        run: python -m pytest tests -q
+
+      - name: 契约测试（:core-signer）
+        run: gradle :core-signer:test --stacktrace
+
+      - name: 校园模块单测（:core-campus）
+        run: gradle :core-campus:test --stacktrace
+
+      - name: 打卡模块单测（:core-clockin）
+        run: gradle :core-clockin:test --stacktrace
+
+      - name: 平台适配器单测（:app）
+        run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: 编译 debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: 确认 APK 已产出
+        run: test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: 上传 APK
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: hehe-mingda-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3

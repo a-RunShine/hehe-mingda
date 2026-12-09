@@ -1,0 +1,296 @@
+package edu.swun.aci.app.clockin
+
+import android.content.Context
+import edu.swun.aci.clockin.ClockInGateway
+import edu.swun.aci.clockin.ClockInHumanReason
+import edu.swun.aci.clockin.ClockInPoint
+import edu.swun.aci.clockin.ClockInRecord
+import edu.swun.aci.clockin.ClockInStatusFacts
+import edu.swun.aci.clockin.ClockInTriggerResult
+import edu.swun.aci.clockin.ClockInWindow
+import edu.swun.aci.signer.session.HumanReason
+import edu.swun.aci.signer.session.SiteReadiness
+import edu.swun.aci.app.web.ProbeReply
+import java.time.LocalDate
+import java.time.LocalTime
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * `ClockInGateway` 的 Android 适配器：在 gyglxt 页面上下文里查时段 / 状态 / 触发 / 核验。
+ *
+ * 这里**不拼 AES 密文**，也不存 token：脚本把页面自己的 `CryptoJS`、`localStorage.token`
+ * 与 `listAll` 下发的 `interfaceParam` 用起来（见 [GyglxtScripts]）。适配器只负责
+ * 「发脚本 → 解析回包 → 映射成模块的值」。
+ *
+ * **验证边界**：本适配器没有在真机业务会话下跑通过。`getClockTimeRange` 等接口的字段名
+ * 在接口图谱里仍是未知（只有接口名），所以解析器按「字段名含 start/end、布尔名含
+ * needclock/isclock」做保守提取；提取不到就返回 null / 让模块转 `WINDOW_NOT_PUBLISHED`
+ * 或 `Failed`，**不猜一个时间**。
+ */
+class AndroidClockInGateway(context: Context) : ClockInGateway {
+
+    private val session = GyglxtPageSession(context.applicationContext)
+
+    override suspend fun readiness(): SiteReadiness = when (val loaded = session.ensureLoaded()) {
+        GyglxtPageSession.LoadResult.Ready -> SiteReadiness.Ready
+        GyglxtPageSession.LoadResult.NeedsLogin -> SiteReadiness.NeedsHuman(
+            HumanReason.SESSION_EXPIRED,
+            "登录过期，需要完成一次校园登录",
+        )
+        is GyglxtPageSession.LoadResult.Failed -> SiteReadiness.NeedsHuman(
+            HumanReason.PAGE_CONTRACT_BROKEN,
+            loaded.detail,
+        )
+    }
+
+    override suspend fun window(today: LocalDate): ClockInWindow? {
+        val reply = session.evaluate(GyglxtScripts::window)
+        val payload = payloadOf(reply)
+            ?: throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段查询超时或页面已刷新")
+        val code = codeOf(payload)
+            ?: throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段回包缺少业务 code")
+        if (code != 0) {
+            throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段查询返回 code=$code")
+        }
+        // code == 0 但解析不到时段 = 服务端明确说今天没有时段（周末 / 节假日）。
+        return parseWindow(payload)
+    }
+
+    override suspend fun status(): ClockInStatusFacts {
+        val reply = session.evaluate(GyglxtScripts::status)
+        val payload = payloadOf(reply) ?: throw IllegalStateException("晚打卡状态查询超时")
+        if (codeOf(payload)?.let { it != 0 } == true) {
+            throw IllegalStateException("晚打卡状态查询失败")
+        }
+        return parseStatus(payload) ?: throw IllegalStateException("晚打卡状态字段不可识别")
+    }
+
+    override suspend fun triggerCheckIn(point: ClockInPoint): ClockInTriggerResult {
+        val reply = session.evaluate { rid -> GyglxtScripts.trigger(rid, point) }
+        val payload = payloadOf(reply)
+            ?: return ClockInTriggerResult.TransportFailed("提交脚本超时或页面已刷新")
+        val error = payload.optString("error").takeIf { it.isNotBlank() }
+        if (error != null) {
+            val detail = payload.optString("detail").ifBlank { error }
+            return if (error.contains("page_contract_broken")) {
+                ClockInTriggerResult.Rejected(ClockInHumanReason.PAGE_CONTRACT_BROKEN, detail)
+            } else {
+                ClockInTriggerResult.TransportFailed(detail)
+            }
+        }
+        val httpStatus = payload.optInt("status", 200)
+        if (httpStatus == 401) {
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.SESSION_EXPIRED,
+                "提交返回 401，需要重新登录",
+            )
+        }
+        if (httpStatus == 403 || httpStatus == 412) {
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.SHIELD_BLOCKED,
+                "提交被盾牌拦截（HTTP $httpStatus）",
+            )
+        }
+        if (httpStatus >= 400) {
+            return ClockInTriggerResult.TransportFailed("提交返回 HTTP $httpStatus")
+        }
+        val code = codeOf(payload) ?: return ClockInTriggerResult.TransportFailed("回包缺少业务 code")
+        return if (code == 0) {
+            ClockInTriggerResult.Accepted
+        } else {
+            ClockInTriggerResult.BusinessRejected(code, messageOf(payload))
+        }
+    }
+
+    override suspend fun verifyRecord(today: LocalDate): ClockInRecord? {
+        val reply = session.evaluate(GyglxtScripts::verify)
+        val payload = payloadOf(reply) ?: return null
+        val status = payload.optJSONObject("status")
+        val facts = status?.let { parseStatus(it) }
+        if (facts?.isClock == true) {
+            return ClockInRecord(clockAt = null, pointName = null)
+        }
+        val real = payload.optJSONObject("real")
+        val code = real?.let { codeOf(it) }
+        val hasRecord = real != null && code == 0 && containsClockRecord(real)
+        return if (hasRecord) ClockInRecord(clockAt = null, pointName = null) else null
+    }
+
+    suspend fun release() = session.release()
+
+    // ------------------------------------------------------------ 解析
+
+    private fun payloadOf(reply: ProbeReply): JSONObject? = when (reply) {
+        is ProbeReply.Payload -> runCatching { JSONObject(reply.json) }.getOrNull()
+        ProbeReply.Cancelled -> null
+        is ProbeReply.Redirected -> null
+        is ProbeReply.Timeout -> null
+    }
+
+    /** 业务 code：优先顶层，其次 `data.code`，最后递归找第一个数字 code。 */
+    private fun codeOf(payload: JSONObject): Int? {
+        findInt(payload, "code")?.let { return it }
+        payload.optJSONObject("json")?.let { inner ->
+            findInt(inner, "code")?.let { return it }
+        }
+        payload.optJSONObject("real")?.let { inner ->
+            findInt(inner, "code")?.let { return it }
+        }
+        return null
+    }
+
+    private fun messageOf(payload: JSONObject): String {
+        findString(payload, "msg")?.let { return it }
+        findString(payload, "message")?.let { return it }
+        return "业务返回非 0"
+    }
+
+    private fun parseStatus(payload: JSONObject): ClockInStatusFacts? {
+        val body = payload.optJSONObject("json") ?: payload
+        val need = findBoolean(body, "isneedclock") ?: findBoolean(body, "needclock")
+        val done = findBoolean(body, "isclock") ?: findBoolean(body, "clocked")
+        if (need == null || done == null) return null
+        return ClockInStatusFacts(isNeedClock = need, isClock = done)
+    }
+
+    private fun parseWindow(payload: JSONObject): ClockInWindow? {
+        val body = payload.optJSONObject("json") ?: payload
+        val start = findTimeByKey(body, listOf("start", "begin"))
+        val end = findTimeByKey(body, listOf("end", "stop", "finish"))
+        if (start != null && end != null) return ClockInWindow(start, end)
+        // 字段名不可识别时，退而求其次：把回包里所有 HH:mm(:ss) 取最早与最晚。
+        val times = mutableListOf<LocalTime>()
+        collectTimes(body, times)
+        if (times.size < 2) return null
+        val startFallback = times.minOrNull() ?: return null
+        val endFallback = times.maxOrNull() ?: return null
+        if (!endFallback.isAfter(startFallback)) return null
+        return ClockInWindow(startFallback, endFallback)
+    }
+
+    private fun containsClockRecord(json: JSONObject): Boolean {
+        val data = json.opt("data")
+        return when (data) {
+            is JSONArray -> data.length() > 0
+            is JSONObject -> data.length() > 0
+            is String -> data.isNotBlank()
+            null -> false
+            else -> true
+        }
+    }
+
+    private fun findInt(json: JSONObject, key: String): Int? {
+        for (name in json.keys()) {
+            if (name.equals(key, ignoreCase = true)) {
+                val value = json.opt(name)
+                return when (value) {
+                    is Int -> value
+                    is Long -> value.toInt()
+                    is Number -> value.toInt()
+                    is String -> value.toIntOrNull()
+                    else -> null
+                }
+            }
+        }
+        for (name in json.keys()) {
+            when (val value = json.opt(name)) {
+                is JSONObject -> findInt(value, key)?.let { return it }
+                is JSONArray -> for (i in 0 until value.length()) {
+                    (value.opt(i) as? JSONObject)?.let { findInt(it, key)?.let { found -> return found } }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun findString(json: JSONObject, key: String): String? {
+        for (name in json.keys()) {
+            if (name.equals(key, ignoreCase = true)) {
+                val text = json.optString(name)
+                if (text.isNotBlank()) return text
+            }
+        }
+        for (name in json.keys()) {
+            when (val value = json.opt(name)) {
+                is JSONObject -> findString(value, key)?.let { return it }
+                is JSONArray -> for (i in 0 until value.length()) {
+                    (value.opt(i) as? JSONObject)?.let { findString(it, key)?.let { found -> return found } }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun findBoolean(json: JSONObject, normalizedKey: String): Boolean? {
+        for (name in json.keys()) {
+            val normalized = name.lowercase().replace("_", "")
+            if (normalized == normalizedKey) {
+                return when (val value = json.opt(name)) {
+                    is Boolean -> value
+                    is Number -> value.toInt() != 0
+                    is String -> value.equals("true", ignoreCase = true) || value == "1"
+                    else -> null
+                }
+            }
+        }
+        for (name in json.keys()) {
+            when (val value = json.opt(name)) {
+                is JSONObject -> findBoolean(value, normalizedKey)?.let { return it }
+                is JSONArray -> for (i in 0 until value.length()) {
+                    (value.opt(i) as? JSONObject)?.let { findBoolean(it, normalizedKey)?.let { found -> return found } }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun findTimeByKey(json: JSONObject, keyParts: List<String>): LocalTime? {
+        for (name in json.keys()) {
+            val normalized = name.lowercase()
+            if (keyParts.none { normalized.contains(it) }) continue
+            val text = json.optString(name)
+            parseTime(text)?.let { return it }
+        }
+        for (name in json.keys()) {
+            when (val value = json.opt(name)) {
+                is JSONObject -> findTimeByKey(value, keyParts)?.let { return it }
+                is JSONArray -> for (i in 0 until value.length()) {
+                    (value.opt(i) as? JSONObject)?.let { findTimeByKey(it, keyParts)?.let { found -> return found } }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun collectTimes(json: JSONObject, out: MutableList<LocalTime>) {
+        for (name in json.keys()) {
+            when (val value = json.opt(name)) {
+                is String -> parseTime(value)?.let { out.add(it) }
+                is JSONObject -> collectTimes(value, out)
+                is JSONArray -> for (i in 0 until value.length()) {
+                    val item = value.opt(i)
+                    if (item is String) parseTime(item)?.let { out.add(it) }
+                    if (item is JSONObject) collectTimes(item, out)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun parseTime(raw: String): LocalTime? {
+        val match = TIME.find(raw) ?: return null
+        val hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues[2].toIntOrNull() ?: return null
+        if (hour > 23 || minute > 59) return null
+        return LocalTime.of(hour, minute)
+    }
+
+    private companion object {
+        val TIME = Regex("(\\d{1,2}):(\\d{2})")
+    }
+}

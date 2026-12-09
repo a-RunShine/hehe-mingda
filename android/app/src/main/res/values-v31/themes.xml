@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ 系统 splash：全透明占位图标 + 与冷启动渐变顶端同色的底。
+         系统只能把图标居中放大。启动页图标在内容区 40.5%，留着系统图标会从正中跳过去。
+         真正的图标由 ColdStartLayer 从设计位淡入。
+         这一份会整份替换 values/themes.xml 里的同名 style，所以窗口底色要再写一次。 -->
+    <style name="Theme.SwunAci" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_window_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/swun_splash_blank</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_window_background</item>
+    </style>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 组件选择器里的名字与说明：一句话说清「它替你做哪件事」，不写功能清单 -->
+    <string name="widget_2x2_label">签到 · 这一节</string>
+    <string name="widget_4x2_label">签到 · 这一节＋今日</string>
+    <string name="widget_2x2_description">这一节要不要我签：状态、倒计时、课程与教室。点开进应用。</string>
+    <string name="widget_4x2_description">左侧同上，右侧列今天每节课的签到结果。</string>
+    <string name="widget_plain_2x2_label">课表 · 这一节</string>
+    <string name="widget_plain_4x2_label">课表 · 这一节＋今日</string>
+    <string name="widget_plain_2x2_description">现在这节课、还剩多久、在哪；课间告诉你下一节还有几分钟。</string>
+    <string name="widget_plain_4x2_description">左侧同上，右侧是今天完整的课程表。</string>
+    <string name="widget_talkback_fallback">民大,Hehe 桌面组件。打开应用查看今天的课。</string>
+</resources>

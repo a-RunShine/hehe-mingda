@@ -1,0 +1,1466 @@
+package edu.swun.aci.app.ui.app
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.PathParser
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import edu.swun.aci.app.ui.glass.GlassElevation
+import edu.swun.aci.app.ui.glass.GlassRenderMode
+import edu.swun.aci.app.ui.glass.glassRenderMode
+import edu.swun.aci.app.ui.glass.liquidGlassSurface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
+import edu.swun.aci.app.data.AcceptanceLog
+import edu.swun.aci.app.ui.DutyStatusCardModel
+import edu.swun.aci.app.ui.campus.calendar.CalendarScreen
+import edu.swun.aci.app.ui.campus.rooms.EmptyRoomsPage
+import edu.swun.aci.app.ui.campus.scores.ScoresScreen
+import edu.swun.aci.app.ui.clockin.lateCheckInSheetRequest
+import edu.swun.aci.campus.Readout
+import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.campus.rooms.EmptyRoomBoard
+import edu.swun.aci.campus.rooms.EmptyRoomQuery
+import edu.swun.aci.app.ui.PioneerTab
+import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
+import edu.swun.aci.app.ui.app.popup.FullScreenRequest
+import edu.swun.aci.app.ui.app.popup.LocalPopupController
+import edu.swun.aci.app.ui.app.popup.PopupController
+import edu.swun.aci.app.ui.app.popup.PopupEntry
+import edu.swun.aci.app.ui.app.popup.PopupHost
+import edu.swun.aci.app.ui.app.popup.SnackbarController
+import edu.swun.aci.app.ui.app.popup.SnackbarHost
+import edu.swun.aci.app.ui.app.popup.PopupTrigger
+import edu.swun.aci.app.ui.app.guide.FunctionGuidePresenter
+import edu.swun.aci.app.ui.app.guide.FunctionGuideStore
+import edu.swun.aci.app.ui.app.guide.GuideAnchorRegistry
+import edu.swun.aci.app.ui.app.guide.GuideFacts
+import edu.swun.aci.app.ui.app.guide.GuideNavigator
+import edu.swun.aci.app.ui.app.guide.GuidePlan
+import edu.swun.aci.app.ui.app.guide.GuideStep
+import edu.swun.aci.app.ui.app.guide.InMemoryGuideKeyValue
+import edu.swun.aci.app.ui.app.guide.LocalGuideAnchorRegistry
+import edu.swun.aci.signer.InsightEngine
+import edu.swun.aci.signer.SemesterSchedule
+import java.time.Instant
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class MainTab(val label: String) {
+    HOME("首页"),
+    SCHEDULE("课表"),
+    ME("我的"),
+}
+
+/** 三页壳需要的全部只读状态：由 MainActivity 组装，这里不碰任何系统服务。 */
+data class AppUiState(
+    val onboarded: Boolean,
+    val loggedIn: Boolean,
+    val username: String,
+    /** 教务返回的姓名与班级（只给「我的」身份条，取不到就是空串）。 */
+    val studentName: String,
+    val studentClass: String,
+    val syncing: Boolean,
+    val loginError: String?,
+    /** 登录失败的完整映射（#126）：标题 / 正文 / 下一步 / 种类，登录页据此分色分区。 */
+    val loginFailureTitle: String? = null,
+    val loginFailureHint: String? = null,
+    val loginFailureKind: edu.swun.aci.signer.LoginFailureKind? = null,
+    /** 登录页按钮上的过程文案：登录中 / 正在拉取本学期课表。空则用默认。 */
+    val loginPhase: String? = null,
+    val home: HomeState,
+    val semester: SemesterSchedule?,
+    val currentWeek: Int,
+    val viewWeek: Int,
+    val maxWeek: Int,
+    val todayIndex: Int,
+    val termName: String,
+    val lastSyncText: String,
+    val versionName: String,
+    val buildDate: String,
+    /** 「我的 · 权限检查」用：三项系统授权（通知 / 精确闹钟 / 电池白名单）已允许几项。 */
+    val permGranted: Int,
+    val duty: DutyStatusCardModel?,
+    /** 「课表配置 · 显示周末」：关掉后课表页只剩 5 列。 */
+    val showWeekend: Boolean = true,
+    /** 「洞察配置 · 统计天数」（5 / 7）。 */
+    val insightDays: Int = 7,
+    /** 「洞察配置 · 课程标签与学分」的单门覆盖。 */
+    val courseOverrides: Map<String, InsightEngine.CourseLabelOverride> = emptyMap(),
+    /** 「我的 › 教学楼位置」的状态值来源：还没扫过 / 扫过的匹配与未匹配计数。 */
+    val rooms: MeRoomsFact = MeRoomsFact.Unknown,
+    /** 「我的 · 桌面小组件」：四个形态各放了几个、这台设备能不能直接发起固定。 */
+    val widgetInventory: edu.swun.aci.app.widget.WidgetInventory =
+        edu.swun.aci.app.widget.WidgetInventory.of(emptyList(), emptyList(), false),
+    /** 刚请求成功、系统还没回报的形态：入口行与弹层共用这一份乐观值。 */
+    val widgetPending: Set<edu.swun.aci.app.widget.WidgetForm> = emptySet(),
+    /** 功能引导：是否播放过一次（与「使用须知」的 onboarded 是两件事）。 */
+    val guideSeen: Boolean = false,
+    /** 功能引导：登录提交成功时写下的待播放标记。 */
+    val guidePending: Boolean = false,
+    /** 功能引导：已完成的步骤。 */
+    val guideCompleted: Set<GuideStep> = emptySet(),
+    /** 外观设置（浅色 / 深色 / 跟随系统）：根部与「我的 → 外观」共用同一份。 */
+    val appearance: Appearance = Appearance.SYSTEM,
+    /** 通知点击 / 「去验证」动作要求打开晚打卡详情（#355 / #356）。 */
+    val lateCheckInOpen: Boolean = false,
+)
+
+/** 三页壳向外抛的动作；副作用全在 MainActivity（与 Slice 0 的分层一致）。 */
+interface AppActions {
+    fun onOpenOnboard()
+    fun onAcceptOnboard()
+    fun onOpenLogin()
+    fun onCloseOverlay()
+    fun onSubmitLogin(username: String, password: String)
+    fun onOpenJwc()
+    fun onSelectTab(tab: MainTab)
+    fun onWeekChange(week: Int)
+    fun onToggleDuty(enabled: Boolean)
+
+    /** 首页晚打卡半卡的独立开关（#355 / #356）：只切换晚打卡，不碰课堂值守。 */
+    fun onToggleClockIn(enabled: Boolean) {}
+
+    /** 晚打卡详情已经由根部打开：调用方清掉 [AppUiState.lateCheckInOpen]，避免重复弹。 */
+    fun onLateCheckInOpened() {}
+
+    fun onFixBlocker()
+
+    /** 首页右上角警告槽和待处理清单的一条动作（#163）。 */
+    fun onHomeWarning(entry: HomeWarningEntry) {}
+
+    /** 首页同步失败的「去处理」（#126）：按失败种类决定去登录页 / 官方页 / 只提示。 */
+    fun onFixSyncFailure()
+    fun onOpenPioneer(tab: PioneerTab)
+    fun onSaveBasics(maxWeek: Int, annualFee: Int)
+    fun onLogout()
+
+    /** 「我的 → 关于 → 重新看功能引导」：从第一步重播四步，不写完成记录。 */
+    fun onReplayGuide() {}
+
+    /**
+     * 课表里点一门课：弹出「课程档案」抽屉（周次 / 时间 / 教室 / 教师 / 出勤）。
+     *
+     * [triggerFocus] 是那个课块的焦点句柄：弹层关闭后焦点回到它，读屏用户不会
+     * 被丢回页面顶部。
+     */
+    fun onOpenCourse(
+        course: edu.swun.aci.signer.CourseScheduleItem,
+        triggerFocus: FocusRequester? = null,
+    )
+
+    /** 首页点今日课表一行：弹出「这一节的签到进度」抽屉。 */
+    fun onOpenTodayCourse(course: TodayCourse)
+
+    /** 首页地点提醒：进「我的 › 教学楼位置」并预选该地点（#152 / #162）。 */
+    fun onOpenRoomPicker(roomName: String?) {}
+
+    /** hero 卡内「立即开始值守」（#153）：窗内失守时立刻拉起本段值守，不跳出三页壳。 */
+    fun onStartWindowDuty() {}
+
+    /** 首页「本地课表已过期」卡的「去同步」：触发一次联网同步（#154）。 */
+    fun onRefreshSemester() {}
+
+    /** 签到失败卡片实际展示后标记 `prompted`，重启 App 不重复弹同一条（#222）。 */
+    fun onSignFailurePrompted(activityId: String) {}
+
+    /** 签到失败卡片「去设置」：进「我的 › 守候设置」调整允许的签到方式（#223）。 */
+    fun onOpenSignSettings() {}
+
+    /** 「我的 · 桌面小组件」某一行点了「添加」；返回系统是否接受了这次固定请求。 */
+    fun onPinWidget(form: edu.swun.aci.app.widget.WidgetForm): Boolean = false
+
+    /** 「我的 → 外观」选了浅色 / 深色 / 跟随系统：写偏好并让根部重组。 */
+    fun onSelectAppearance(appearance: Appearance) {}
+}
+
+/**
+ * Slice 1 的三页壳。
+ *
+ * 未验证 = 独立登录页（不经过门页，也不进空的首页）；
+ * 首登引导勾选后直接进入登录页；已验证用户从「我的」重开登录页时才盖一层。
+ */
+@Composable
+fun AppRoot(
+    state: AppUiState,
+    tab: MainTab,
+    overlay: Overlay,
+    actions: AppActions,
+    meSubContent: @Composable (MeSub, (MeSub) -> Unit, () -> Unit) -> Unit,
+    pendingSub: MeSub? = null,
+    onPendingSubConsumed: () -> Unit = {},
+    coldStart: Boolean = false,
+    /** 调用方（如 MainActivity）需要自己提请求时传入同一个实例；为空则由根部自建。 */
+    popupController: PopupController? = null,
+    /**
+     * 功能引导的持久化。正式 App 由 MainActivity 注入与登录提交共用的实例；
+     * 为空时用内存实现（预览 / 截图夹具），只影响本次组合。
+     */
+    guideStore: FunctionGuideStore? = null,
+    /**
+     * 功能引导的导航实现。正式 App 由 MainActivity 注入「切标签 + 推二级页」的
+     * 真实实现；预览 / 截图默认不导航，只画气泡。
+     */
+    guideNavigator: GuideNavigator = GuideNavigator.None,
+    /**
+     * 「我的 → 关于 → 重新看功能引导」每点一次加一。由 MainActivity 持有，
+     * 根部只把它转给引导呈现层触发一次重播。
+     */
+    guideReplayRequest: Int = 0,
+    /**
+     * 轻提示的唯一入口。Activity 的 `showToast` 在组合之外调用它，因此由
+     * MainActivity 持有实例并传进来；为空时根部自建一个（仅用于预览 / 测试）。
+     */
+    snackbarController: SnackbarController? = null,
+    /**
+     * 点签到失败通知进来的待办（#224）：失败事实读完后自动展开失败浮窗。
+     *
+     * 系统通知没有可见起点，所以用 [PopupEntry.NOTIFICATION]（普通淡入）。
+     */
+    pendingSignFailureOpen: Boolean = false,
+    /**
+     * 这次待办是谁触发的（#264 评审 P1-1）：验收脚本只认 `popup_opened trigger=debug`，
+     * 不能把自动弹窗或通知深链的打开算成 `open_popup` 指令的效果。
+     */
+    pendingSignFailureOpenSource: SignFailurePopupSource = SignFailurePopupSource.NOTIFICATION,
+    /** 待办已处理（展开或提示「已补签成功」），调用方清掉标志，避免反复触发。 */
+    onSignFailureOpenConsumed: () -> Unit = {},
+    /**
+     * 空闲教室的只读取数入口（#351）。默认是「还没同步」：没有真实来源时
+     * 页面必须诚实空态，不能编造教室。真实装配由后续接线传入同一签名。
+     */
+    roomsLoader: suspend (EmptyRoomQuery, Instant) -> Readout<EmptyRoomBoard> = { _, _ ->
+        Readout.Missing(ReadoutReason.NO_DATA)
+    },
+    /**
+     * 成绩 / 校历的取数缝（#353 / #354）。真实适配器接进来之前，调用方必须显式传
+     * 「未连接」（[Readout.Missing] + [ReadoutReason.NO_DATA]），页面显示诚实空态。
+     */
+    scoresLoader: (String) -> Readout<edu.swun.aci.campus.scores.ScoreBoard> = {
+        Readout.Missing(ReadoutReason.NO_DATA)
+    },
+    calendarBuild: (edu.swun.aci.campus.calendar.CalendarQuery) ->
+        Readout<edu.swun.aci.campus.calendar.CalendarBoard> = {
+        Readout.Missing(ReadoutReason.NO_DATA)
+    },
+) {
+    // 「我的」的二级页：整屏滑入，盖住底栏（原型 subpage z-index 25 > pillnav 20）。
+    // 叠成栈是为了「课表配置 → 洞察配置」这层三级页（原型 .subpage2 z-index 26）。
+    val meSubStack = remember { mutableStateListOf<MeSub>() }
+    // 空闲教室二级页（#351）：课表右上角胶囊与首页图标坞（#356）共用同一个打开动作。
+    var roomsOpen by remember { mutableStateOf(false) }
+    // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
+    var scoresOpen by remember { mutableStateOf(false) }
+    var calendarOpen by remember { mutableStateOf(false) }
+    // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
+    var homeWarningSheetOpen by remember { mutableStateOf(false) }
+    // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
+    LaunchedEffect(tab) {
+        if (tab != MainTab.HOME) homeWarningSheetOpen = false
+    }
+    // 「我的 · 桌面小组件」弹层：和待处理清单同一层级，切页收起。
+    val widgetInventory = state.widgetInventory.withPending(state.widgetPending)
+    var meWidgetSheetOpen by remember { mutableStateOf(false) }
+    // 预览状态由根部持有：返回键统一在 AppRoot 处理，不在页面里自挂 BackHandler。
+    var meWidgetPreview by remember { mutableStateOf<edu.swun.aci.app.widget.WidgetForm?>(null) }
+    LaunchedEffect(tab) {
+        if (tab != MainTab.ME) {
+            meWidgetSheetOpen = false
+            meWidgetPreview = null
+            // 二级页只属于「我的」：功能引导在值守步收尾时用 INTRO 的落点把用户带回
+            // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
+            meSubStack.clear()
+        }
+    }
+    BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
+        if (meWidgetPreview != null) meWidgetPreview = null else meWidgetSheetOpen = false
+    }
+    // 冷启动只吃第一次组合时传入的值。MainActivity 随后把播放标记消费掉，
+    // 这里记住自己的盖层，避免参数变 false 时动画被掐断，也避免重建后再播一遍。
+    var splashVisible by remember { mutableStateOf(coldStart) }
+    var handoffActive by remember { mutableStateOf(false) }
+    var loginLogoBounds by remember { mutableStateOf<Rect?>(null) }
+    // 登录 / 首次引导都走同一个全屏页变体；这里只决定「当前该不该有、能不能关」。
+    val fullScreen = FullScreenPlanner.plan(
+        onboarded = state.onboarded,
+        loggedIn = state.loggedIn,
+        overlay = overlay,
+        syncing = state.syncing,
+    )
+    val loginMounted = fullScreen is FullScreenSpec.Login
+    LaunchedEffect(loginMounted, splashVisible) {
+        if (!splashVisible && !loginMounted) handoffActive = false
+    }
+    val reveal = when {
+        handoffActive -> LoginReveal.Revealed
+        splashVisible -> LoginReveal.Hidden
+        else -> LoginReveal.Normal
+    }
+    LaunchedEffect(pendingSub) {
+        val sub = pendingSub ?: return@LaunchedEffect
+        meSubStack.clear()
+        meSubStack.add(sub)
+        onPendingSubConsumed()
+    }
+    val popups = remember { popupController ?: PopupController() }
+    val snackbars = remember { snackbarController ?: SnackbarController() }
+    // 功能引导的锚点表：页面只挂 Modifier.guideAnchor，聚光灯层按步骤读窗口坐标。
+    val guideAnchors = remember { GuideAnchorRegistry() }
+    // 功能引导的存储与会话：正式实例由 MainActivity 注入，预览 / 截图用内存实现。
+    val functionGuideStore = remember(guideStore) {
+        guideStore ?: FunctionGuideStore(InMemoryGuideKeyValue())
+    }
+    // 引导计划上提到根部：首页要读残留小字，点击后又要让会话续上。
+    var guidePlan by remember { mutableStateOf(GuidePlan.Hidden) }
+    var guideResumeRequest by remember { mutableIntStateOf(0) }
+    // AppRoot 只负责把状态事实装成 GuideFacts；该不该弹、弹到哪一步由会话决定。
+    val guideFacts = GuideFacts(
+        loggedIn = state.loggedIn,
+        seen = state.guideSeen,
+        pending = state.guidePending,
+        completedSteps = state.guideCompleted,
+        // 扫描未知（课表没同步）是 null，不等于「全部匹配」；会话不会把它算完成。
+        locationUnmatched = when (val rooms = state.rooms) {
+            is MeRoomsFact.Scanned -> rooms.unmatched
+            MeRoomsFact.Unknown -> null
+        },
+        // 权限三项的真值直接来自 AppUiState，引导不另写一套判断。
+        permGranted = state.permGranted,
+        // 值守总开关只看已落盘的真实状态；用户亲手打开后会话自动前进。
+        dutyEnabled = state.home.dutyEnabled,
+    )
+
+    // 签到失败投影（#223）：首页 hero 与课表行各自读同一份事实，浮窗的打开与
+    // 打开期间的内容更新都在这里统一处理，切换页面也不会留下不更新的卡片。
+    val signFailureNow by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val signFailure = remember(state.home.signFailures, signFailureNow, state.home.duty?.blocked) {
+        SignFailureProjector.project(
+            SignFailureFacts(
+                failures = state.home.signFailures,
+                nowEpochMillis = signFailureNow,
+                dutyBlocked = state.home.duty?.blocked == true,
+                isForeground = true,
+            ),
+        )
+    }
+    val dispatchSignFailure: (SignFailureAction, String?) -> Unit = remember(actions) {
+        { action, roomName ->
+            when (action) {
+                SignFailureAction.OPEN_JWC -> actions.onOpenJwc()
+                SignFailureAction.OPEN_ROOM_PICKER -> actions.onOpenRoomPicker(roomName)
+                SignFailureAction.OPEN_SETTINGS -> actions.onOpenSignSettings()
+                SignFailureAction.RETRY_DUTY -> actions.onStartWindowDuty()
+                SignFailureAction.DISMISS -> Unit
+            }
+        }
+    }
+    // 失败列表插入动画的基线（#240）：这张卡片上次展示的行。新行靠它识别，
+    // 卡片关掉后清空，下次打开不重播开卡动画。
+    val signFailureRowsBaseline = remember { mutableStateOf<List<SignFailureRow>>(emptyList()) }
+    val showSignFailureEntry: (PopupTrigger?, PopupEntry, SignFailurePopupSource) -> Unit =
+        { trigger, entry, source ->
+            // 打开时以当前列表为基线：已经积累的多条直接作为一张列表出现，不自己一行行展开。
+            val rows = signFailure.list.rows
+            signFailureRowsBaseline.value = rows
+            signFailureRequest(
+                projection = signFailure,
+                trigger = trigger,
+                entry = entry,
+                onAction = dispatchSignFailure,
+                listDiff = SignFailureListDiff.baseline(rows),
+            )?.let { request ->
+                popups.show(request)
+                // #264：事件跟触发来源一起发，验收脚本只认 trigger=debug 证明是指令打开的。
+                AcceptanceLog.event("popup_opened", "trigger=" + source.wire)
+            }
+        }
+    val showSignFailures: (PopupTrigger) -> Unit = { trigger ->
+        showSignFailureEntry(trigger, PopupEntry.VISIBLE_TRIGGER, SignFailurePopupSource.USER)
+    }
+    // 通知深链（#224）/ debug 指令（#264）：失败事实读完后展开；全部已解决/过期只提示「已补签成功」。
+    LaunchedEffect(pendingSignFailureOpen, state.home.signFailuresLoaded) {
+        if (!pendingSignFailureOpen || !state.home.signFailuresLoaded) return@LaunchedEffect
+        val source = pendingSignFailureOpenSource
+        onSignFailureOpenConsumed()
+        if (signFailure.list.rows.isEmpty()) {
+            snackbars.show(signFailure.list.resolvedMessage)
+        } else {
+            showSignFailureEntry(null, PopupEntry.NOTIFICATION, source)
+        }
+    }
+    val signFailureCardOpen = popups.current?.objectId == SIGN_FAILURE_CARD_ID
+    val signFailureSignature = signFailure.list.rows.map {
+        it.activityId + ":" + it.reason.wire + ":" + it.occurredAtEpochMillis + ":" +
+            it.expiresAtEpochMillis + ":" + it.detail
+    }
+    // 卡片实际展示后才记 prompted（而不是在队列里就记）：一次列表展示把每一行都记上。
+    // 本地集合同时挡住「刚关窗、落盘还没读回」这段窗口里的重复自动弹窗。
+    val promptedFailures = remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 自动弹窗（#225 第 6 条）：新失败主动弹；已弹过的失败重启后不重复弹；
+    // 大卡被阻塞时暂缓，阻塞解除后同一份事实重新参与。
+    val signFailurePromptable = remember(
+        state.home.signFailures,
+        signFailureNow,
+        state.home.duty?.blocked,
+        state.home.signFailuresLoaded,
+        state.loggedIn,
+        promptedFailures.value,
+    ) {
+        if (!state.home.signFailuresLoaded || !state.loggedIn) {
+            emptyList()
+        } else {
+            SignFailurePromptPolicy
+                .pendingActivityIds(
+                    failures = state.home.signFailures,
+                    nowEpochMillis = signFailureNow,
+                    dutyBlocked = state.home.duty?.blocked == true,
+                )
+                .filterNot { it in promptedFailures.value }
+        }
+    }
+    LaunchedEffect(signFailurePromptable, signFailureCardOpen, pendingSignFailureOpen, state.loggedIn) {
+        if (!state.loggedIn) return@LaunchedEffect
+        if (signFailurePromptable.isEmpty()) return@LaunchedEffect
+        if (signFailureCardOpen || pendingSignFailureOpen) return@LaunchedEffect
+        if (signFailure.list.rows.isEmpty()) return@LaunchedEffect
+        // 自动弹窗没有可见起点：按系统通知入口普通淡入（#231），不硬找一个形变起点。
+        showSignFailureEntry(null, PopupEntry.NOTIFICATION, SignFailurePopupSource.AUTO)
+    }
+    // 卡片开着时跟着事实走：某条补签成功或过期就从列表里消失；全部消失时
+    // 只有「真的补签成功」才提示「已补签成功」，活动到期 / 跨天过滤只静默关窗。
+    // 用户自己点关闭不会走到这里（那时 current 已经不是它）。
+    LaunchedEffect(signFailureCardOpen, signFailureSignature) {
+        // 基线是这张卡片上一次展示的行；用它判断行变空是不是「补签成功」。
+        val resolvedSinceShown = SignFailureResolutionNoticePolicy.resolvedSince(
+            previousActivityIds = signFailureRowsBaseline.value.map { it.activityId }.toSet(),
+            facts = state.home.signFailures,
+        )
+        when (
+            SignFailureListPolicy.transition(
+                open = signFailureCardOpen,
+                rows = signFailure.list.rows,
+                resolvedSinceShown = resolvedSinceShown,
+            )
+        ) {
+            SignFailureListTransition.IGNORE -> Unit
+            SignFailureListTransition.ALL_RESOLVED -> {
+                popups.dismiss(SIGN_FAILURE_CARD_ID)
+                snackbars.show(signFailure.list.resolvedMessage)
+            }
+            // 活动过期 / 到期过滤：同一件事在卡片没开着的路径上也不提示，这里保持静默。
+            SignFailureListTransition.ALL_EXPIRED -> popups.dismiss(SIGN_FAILURE_CARD_ID)
+            SignFailureListTransition.UPDATE -> {
+                val current = popups.current as? FloatingCardRequest ?: return@LaunchedEffect
+                // 与这张卡片上次展示的行对比（#240）：中间插入的新行展开、原行脉冲，
+                // 而不是整张卡片重新进场。对比后把当前行记为下一次的基线。
+                val rows = signFailure.list.rows
+                val diff = SignFailureListDiffPolicy.diff(signFailureRowsBaseline.value, rows)
+                signFailureRowsBaseline.value = rows
+                signFailureRequest(
+                    projection = signFailure,
+                    // 保留原触发点：卡片关闭时还要靠它把隐藏的触发控件恢复出来。
+                    trigger = current.trigger,
+                    entry = PopupEntry.VISIBLE_TRIGGER,
+                    onAction = dispatchSignFailure,
+                    listDiff = diff,
+                )?.let { popups.updateSameObject(it) }
+            }
+        }
+    }
+    // 卡片关掉后清空基线：下次打开走 showSignFailures 的「全部算本来就在」。
+    LaunchedEffect(signFailureCardOpen) {
+        if (!signFailureCardOpen) signFailureRowsBaseline.value = emptyList()
+    }
+    LaunchedEffect(signFailureCardOpen, signFailureSignature) {
+        if (!signFailureCardOpen) return@LaunchedEffect
+        val fresh = signFailure.list.rows.map { it.activityId }.filterNot { it in promptedFailures.value }
+        if (fresh.isEmpty()) return@LaunchedEffect
+        promptedFailures.value = promptedFailures.value + fresh
+        fresh.forEach { actions.onSignFailurePrompted(it) }
+    }
+    // 补签成功收口（#225 第 1 条）：卡片没开着时，上一次还能看到的失败变成 RESOLVED，
+    // 短暂提示「已补签成功」。活动到期 / 跨天清空不算补签成功，不提示。
+    // 卡片开着时由上面的列表收口负责提示，这里跳过，避免同一次收口弹两条。
+    var previousVisibleFailureIds by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(state.home.signFailuresLoaded, signFailureSignature, signFailureCardOpen, state.loggedIn) {
+        if (!state.home.signFailuresLoaded || !state.loggedIn) return@LaunchedEffect
+        val currentIds = signFailure.list.rows.map { it.activityId }.toSet()
+        val previous = previousVisibleFailureIds
+        previousVisibleFailureIds = currentIds
+        if (previous == null || signFailureCardOpen) return@LaunchedEffect
+        if (SignFailureResolutionNoticePolicy.resolvedSince(previous, state.home.signFailures)) {
+            snackbars.show(signFailure.list.resolvedMessage)
+        }
+    }
+
+    // 通知点击 / 「去验证」动作：落点必须是同一张晚打卡详情弹层，而不是只打开 App 当前页。
+    LaunchedEffect(state.lateCheckInOpen) {
+        if (!state.lateCheckInOpen) return@LaunchedEffect
+        popups.show(lateCheckInSheetRequest())
+        actions.onLateCheckInOpened()
+    }
+
+    // 已登录后从「我的 · 教务账号」重开登录页，关闭时把焦点还给这一行。
+    val accountEntryFocus = remember { FocusRequester() }
+    CompositionLocalProvider(
+        LocalPopupController provides popups,
+        LocalGuideAnchorRegistry provides guideAnchors,
+    ) {
+        // 引导只跨会话这一个缝：这里交给会话判断该不该弹，由它把聚光灯请求送进宿主。
+        FunctionGuidePresenter(
+            facts = guideFacts,
+            store = functionGuideStore,
+            navigator = guideNavigator,
+            resumeRequest = guideResumeRequest,
+            replayRequest = guideReplayRequest,
+            onPlan = { guidePlan = it },
+        )
+        Box(Modifier.fillMaxSize().background(AppColors.Page)) {
+            // 全屏页打开期间背后的页面从读屏树里移除；宿主自己不在这一层里。
+            val fullScreenOpen = popups.current is FullScreenRequest
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (fullScreenOpen) Modifier.semantics { hideFromAccessibility() } else Modifier,
+                    ),
+            ) {
+                when {
+                    // 登录 / 引导由根部宿主按全屏页承载，这里只留底色，避免背后再叠一层页面。
+                    !state.onboarded || !state.loggedIn -> Box(Modifier.fillMaxSize())
+                    else -> {
+                        // 液态玻璃底栏压在内容上：内容层登记为折射源，滚动内容从玻璃下穿过。
+                        // 冷启动盖在首页上时这一层已经在画，淡出时不再补位移，折射源不用重挂。
+                        val contentBackdrop = rememberLayerBackdrop()
+                        Box(Modifier.fillMaxSize()) {
+                            Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
+                            when (tab) {
+                                MainTab.HOME -> HomeScreen(
+                                    state = state.home,
+                                    username = state.username,
+                                    onToggleDuty = actions::onToggleDuty,
+                                    onOpenSchedule = { actions.onSelectTab(MainTab.SCHEDULE) },
+                                    onOpenTodayCourse = actions::onOpenTodayCourse,
+                                    onHomeWarning = actions::onHomeWarning,
+                                    onWarningSheetChange = { homeWarningSheetOpen = it },
+                                    onOpenSignFailures = showSignFailures,
+                                    onToggleClockIn = actions::onToggleClockIn,
+                                    onOpenClockInVerify = actions::onOpenLogin,
+                                    onOpenBus = { meSubStack.clear(); meSubStack.add(MeSub.BUS) },
+                                    onOpenEmptyRooms = { roomsOpen = true },
+                                    onOpenScores = { scoresOpen = true },
+                                    onOpenCalendar = { calendarOpen = true },
+                                    onDockCardStub = {
+                                        snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
+                                    },
+                                    guideResidual = guidePlan.residual,
+                                    onResumeGuide = { guideResumeRequest++ },
+                                )
+                                MainTab.SCHEDULE -> ScheduleScreen(
+                                    semester = state.semester,
+                                    week = state.viewWeek,
+                                    maxWeek = state.maxWeek,
+                                    todayIndex = state.todayIndex,
+                                    currentWeek = state.currentWeek,
+                                    syncing = state.syncing,
+                                    termName = state.termName,
+                                    days = if (state.showWeekend) 7 else 5,
+                                    failureRows = signFailure.list.rows,
+                                    onOpenSignFailures = showSignFailures,
+                                    onWeekChange = actions::onWeekChange,
+                                    onJumpToday = { actions.onWeekChange(state.currentWeek) },
+                                    onOpenCourse = actions::onOpenCourse,
+                                    onOpenEmptyRooms = { roomsOpen = true },
+                                )
+                                MainTab.ME -> MeScreen(
+                                    username = state.username,
+                                    studentName = state.studentName,
+                                    studentClass = state.studentClass,
+                                    syncing = state.syncing,
+                                    lastSyncText = state.lastSyncText,
+                                    termName = state.termName,
+                                    maxWeek = state.maxWeek,
+                                    versionName = state.versionName,
+                                    buildDate = state.buildDate,
+                                    permGranted = state.permGranted,
+                                    rooms = state.rooms,
+                                    widgetCount = widgetInventory.total,
+                                    dutyEnabled = state.home.dutyEnabled,
+                                    appearance = state.appearance,
+                                    onAccount = actions::onOpenLogin,
+                                    accountFocus = accountEntryFocus,
+                                    onOpenGuard = { meSubStack.clear(); meSubStack.add(MeSub.GUARD) },
+                                    onOpenPerms = { meSubStack.clear(); meSubStack.add(MeSub.PERMS) },
+                                    onOpenSim = { meSubStack.clear(); meSubStack.add(MeSub.SIM) },
+                                    onOpenRooms = { meSubStack.clear(); meSubStack.add(MeSub.ROOMS) },
+                                    onOpenSemesterInsight = {
+                                        meSubStack.clear(); meSubStack.add(MeSub.SEMESTER_INSIGHT)
+                                    },
+                                    onOpenTConfig = { meSubStack.clear(); meSubStack.add(MeSub.TCONFIG) },
+                                    onOpenLog = { meSubStack.clear(); meSubStack.add(MeSub.LOG) },
+                                    onOpenWidgets = { meWidgetSheetOpen = true },
+                                    onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
+                                    onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
+                                )
+                            }
+                            }
+                            BottomBar(
+                                selected = tab,
+                                onSelect = actions::onSelectTab,
+                                backdrop = contentBackdrop,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                            // 待处理清单是弹窗系统的底部弹层（#241）：由根部宿主用独立窗口承载，
+                            // 不再在页面里自画遮罩；这里只负责「首页、多条时才请求」。
+                            if (tab == MainTab.HOME && homeWarningSheetOpen &&
+                                state.home.homeWarnings.display.mode == HomeWarningSlotMode.MULTIPLE
+                            ) {
+                                HomeWarningSheet(
+                                    projection = state.home.homeWarnings,
+                                    onDismiss = { homeWarningSheetOpen = false },
+                                    onEntry = actions::onHomeWarning,
+                                )
+                            }
+                            if (tab == MainTab.ME) {
+                                MeWidgetSheet(
+                                    open = meWidgetSheetOpen,
+                                    inventory = widgetInventory,
+                                    previewing = meWidgetPreview,
+                                    onPreviewChange = { meWidgetPreview = it },
+                                    onPin = actions::onPinWidget,
+                                    onDismiss = {
+                                        meWidgetSheetOpen = false
+                                        meWidgetPreview = null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (meSubStack.isNotEmpty() && state.loggedIn) {
+                    val sub = meSubStack.last()
+                    val parent = meSubStack.getOrNull(meSubStack.size - 2)
+                    BackHandler {
+                        if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
+                    }
+                    MeSubPage(
+                        sub = sub,
+                        // 校车从首页图标坞进入，返回目标就是首页；其余二级页仍回「我的」。
+                        backLabel = parent?.title
+                            ?: if (sub == MeSub.BUS) "首页" else "我的",
+                        onBack = {
+                            if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
+                        },
+                        content = { meSubContent(sub, { next -> meSubStack.add(next) }, {
+                            meSubStack.clear()
+                            actions.onSelectTab(MainTab.HOME)
+                        }) },
+                    )
+                }
+
+                if (roomsOpen && state.loggedIn) {
+                    BackHandler { roomsOpen = false }
+                    EmptyRoomsPage(
+                        load = roomsLoader,
+                        onBack = { roomsOpen = false },
+                        snackbars = snackbars,
+                        onVerify = {
+                            actions.onOpenLogin()
+                            false
+                        },
+                    )
+                }
+
+                if (scoresOpen && state.loggedIn) {
+                    BackHandler { scoresOpen = false }
+                    ScoresScreen(
+                        terms = emptyList(),
+                        selectedTermId = "",
+                        load = scoresLoader,
+                        onSelectTerm = {},
+                        onAction = {},
+                        onBack = { scoresOpen = false },
+                    )
+                }
+
+                if (calendarOpen && state.loggedIn) {
+                    BackHandler { calendarOpen = false }
+                    CalendarScreen(
+                        today = java.time.LocalDate.now(),
+                        build = calendarBuild,
+                        onBack = { calendarOpen = false },
+                        onGoToSchedule = { target ->
+                            calendarOpen = false
+                            actions.onWeekChange(target.week)
+                            actions.onSelectTab(MainTab.SCHEDULE)
+                        },
+                        onAction = {},
+                    )
+                }
+            }
+
+            // 登录 / 首次引导由根部这一份宿主按全屏页承载，进出动效与返回键统一。
+            FullScreenPresenter(
+                popups = popups,
+                spec = fullScreen,
+                close = actions::onCloseOverlay,
+                returnFocus = accountEntryFocus,
+            ) { active ->
+                when (active) {
+                    is FullScreenSpec.Onboard -> OnboardScreen(
+                        onBack = if (active.canClose) actions::onCloseOverlay else null,
+                        onLogin = if (active.canClose) actions::onOpenLogin else actions::onAcceptOnboard,
+                        alreadyLoggedIn = state.loggedIn,
+                    )
+                    is FullScreenSpec.Login -> LoginEntryLayer(
+                        state = state,
+                        actions = actions,
+                        onBack = if (active.canClose) actions::onCloseOverlay else null,
+                        reveal = reveal,
+                        onLogoBounds = { loginLogoBounds = it },
+                    )
+                }
+            }
+            // 宿主挂在 App 根部，所有页面共用同一个模态入口与同一套遮罩 / 焦点 / 排队。
+            // 冷启动揭幕期间全屏页直接落位：登录页的 Logo 位要先量准，再交给飞行图标。
+            AppPopupHost(popups, animateFullScreenEnter = !splashVisible)
+            // 冷启动盖在登录页之上，直到 Logo 飞完、揭幕结束；必须晚于宿主绘制。
+            if (splashVisible) {
+                BackHandler(enabled = true) {}
+                ColdStartLayer(
+                    targetAt = {
+                        ColdStartPolicy.route(
+                            onboarded = state.onboarded,
+                            admitsHome = state.loggedIn,
+                        )
+                    },
+                    loginLogoAt = { loginLogoBounds },
+                    onLoginRevealed = { handoffActive = true },
+                    onFinished = { splashVisible = false },
+                )
+            }
+            // 轻提示不抢模态；弹窗是独立窗口，始终盖在它上面。
+            SnackbarHost(snackbars)
+        }
+    }
+}
+
+@Composable
+private fun LoginEntryLayer(
+    state: AppUiState,
+    actions: AppActions,
+    onBack: (() -> Unit)?,
+    reveal: LoginReveal,
+    onLogoBounds: (Rect) -> Unit,
+) {
+    LoginEntryScreen(
+        initialUsername = state.username,
+        errorMessage = state.loginError,
+        submitting = state.syncing,
+        onSubmit = actions::onSubmitLogin,
+        onOpenJwc = actions::onOpenJwc,
+        failureKind = state.loginFailureKind,
+        failureTitle = state.loginFailureTitle,
+        failureHint = state.loginFailureHint,
+        busyLabel = state.loginPhase,
+        onBack = onBack,
+        reveal = reveal,
+        onLogoBounds = onLogoBounds,
+    )
+}
+
+enum class Overlay { NONE, ONBOARD, LOGIN }
+
+/**
+ * 全屏页当前该承载什么。
+ *
+ * 登录与首次引导是同一个全屏页变体的两个消费者，差别只在「能不能退出」：
+ * 首登引导和未登录时的登录页必须走完，已登录后从「我的」或深链重开的
+ * 引导 / 登录页可以关。纯数据 + 纯函数，JVM 单测直接断言。
+ */
+internal sealed interface FullScreenSpec {
+    val objectId: String
+    val title: String
+    val canClose: Boolean
+    val busy: Boolean
+
+    data class Onboard(override val canClose: Boolean) : FullScreenSpec {
+        override val objectId: String = "full-screen:onboard"
+        override val title: String = "使用须知"
+        override val busy: Boolean = false
+    }
+
+    data class Login(
+        override val canClose: Boolean,
+        override val busy: Boolean,
+    ) : FullScreenSpec {
+        override val objectId: String = "full-screen:login"
+        override val title: String = "登录"
+    }
+}
+
+internal object FullScreenPlanner {
+
+    fun plan(
+        onboarded: Boolean,
+        loggedIn: Boolean,
+        overlay: Overlay,
+        syncing: Boolean,
+    ): FullScreenSpec? = when {
+        // 首登必须走完引导：没有退路，也不让登录页把它顶掉。
+        !onboarded && overlay == Overlay.NONE -> FullScreenSpec.Onboard(canClose = false)
+        // 还没验证登录：登录页就是当前页面，返回键不退出。
+        !loggedIn -> FullScreenSpec.Login(canClose = false, busy = syncing)
+        // 已登录后从「我的」或深链重开的引导页 / 登录页：可以关闭。
+        overlay == Overlay.ONBOARD -> FullScreenSpec.Onboard(canClose = true)
+        overlay == Overlay.LOGIN -> FullScreenSpec.Login(canClose = true, busy = syncing)
+        else -> null
+    }
+}
+
+/**
+ * 把「当前该有哪个全屏页」同步给根部控制器。
+ *
+ * 这个 composable 不画东西：真正的渲染在 [PopupHost] 里。切换登录 / 引导时先关旧的、
+ * 再开新的，宿主会按统一动效先把旧页退场，再让新页进场。内容槽通过
+ * `rememberUpdatedState` 拿最新状态，避免登录页在 form 输入时拿着首帧的旧回调。
+ */
+@Composable
+private fun FullScreenPresenter(
+    popups: PopupController,
+    spec: FullScreenSpec?,
+    close: () -> Unit,
+    returnFocus: FocusRequester,
+    content: @Composable (FullScreenSpec) -> Unit,
+) {
+    val latestClose = rememberUpdatedState(close)
+    val latestContent = rememberUpdatedState(content)
+    var shown by remember { mutableStateOf<FullScreenSpec?>(null) }
+
+    LaunchedEffect(spec) {
+        val next = spec
+        val previous = shown
+        if (next == null) {
+            if (previous != null) popups.dismiss(previous.objectId)
+            shown = null
+            return@LaunchedEffect
+        }
+        if (previous != null && previous.objectId != next.objectId) {
+            popups.dismiss(previous.objectId)
+        }
+        popups.show(
+            FullScreenRequest(
+                objectId = next.objectId,
+                title = next.title,
+                content = { latestContent.value(next) },
+                onClose = if (next.canClose) latestClose.value else null,
+                busy = next.busy,
+                // 关闭后焦点回到「我的 · 教务账号」；首登 / 未登录时背后没有这一行，
+                // 请求失败会被宿主的 runCatching 吞掉。
+                trigger = if (next.canClose && next is FullScreenSpec.Login) {
+                    PopupTrigger(returnFocus = returnFocus)
+                } else {
+                    null
+                },
+            ),
+        )
+        shown = next
+    }
+}
+
+/** 顶缘、底缘各一道内高光。静态底栏与药丸共用，颜色由 [AppColors.Glass] 给。 */
+private fun DrawScope.drawInsetHighlight(bandPx: Float, top: Color, bottom: Color) {
+    val h = size.height
+    drawRect(
+        Brush.verticalGradient(
+            listOf(top, Color.Transparent),
+            startY = 0f,
+            endY = bandPx,
+        ),
+        size = Size(size.width, bandPx),
+    )
+    drawRect(
+        Brush.verticalGradient(
+            listOf(Color.Transparent, bottom),
+            startY = h - bandPx,
+            endY = h,
+        ),
+        topLeft = Offset(0f, h - bandPx),
+        size = Size(size.width, bandPx),
+    )
+}
+
+/**
+ * 液态玻璃药丸底栏，逐项照原型 `.pillnav`（`index.html` L366–402）与
+ * `gnavPaint / gnavTick`（L2668–2703）：
+ *
+ *  - `.gbar` 玻璃底板：白 42% + 白 55% 描边 + 外投影 `0 10 28 -14 / 10%`，
+ *    顶缘 1px 白 95%、底缘 1px 白 55% 的**内高光**（不是四条边一样粗的描边）；
+ *  - `.gveil`：左右方向的白色渐变（0 → 14% 在 12% → 14% 在 88% → 0）；
+ *  - `.gglint`：顶部 2px 白 15%→0 的高光，左右各留 16；
+ *  - `.ghl`：跟着药丸中心走的椭圆高光（140×56，白 22%→0），透明度 = 按压度；
+ *  - `.gpill`：**白 5%** + 白 60% 描边 + 上下内高光 —— 几乎是透明的玻璃片，
+ *    选中感来自 tint 层与描边，不是一整块白；
+ *  - 物理：弹簧刚度 320 / 阻尼 28（ζ≈0.78），按压每帧逼近 25%；
+ *  - 形变：`sq=clamp(vel·0.075)`、`sx=(1+0.08p)/(1-sq)`、
+ *    `sy=(1+0.08p)(1-clamp(vel·0.025))`，**药丸与 tint 一起被挤压**，整条再放大 `1+0.015p`。
+ *
+ * API 33+ 的底板和药丸走 [glassRenderMode] 的实时折射；API 26–32 退回下面这套静态白玻璃。
+ */
+@Composable
+internal fun BottomBar(
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+) {
+    val nav = remember { PillNavState(selected.ordinal.toFloat()) }
+    val density = LocalDensity.current
+    val glass = AppColors.Glass
+    val liquid = glassRenderMode(Build.VERSION.SDK_INT) == GlassRenderMode.LIQUID
+    val barBackdrop = rememberLayerBackdrop()
+    val pillBackdrop = rememberCombinedBackdrop(backdrop, barBackdrop)
+
+    // 外部切页（首页点「全部」、返回键等）也要把药丸送过去
+    LaunchedEffect(selected) {
+        val want = selected.ordinal.toFloat()
+        if (nav.target != want) nav.to(want)
+    }
+    // 一次 kick 跑一段 60fps 物理，静止后自己停，不常驻 rAF
+    LaunchedEffect(nav.kick) { runPillFrames(nav) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 10.dp)
+            .height(64.dp),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val tabW = (maxWidth - 8.dp) / 3
+            val tabPx = with(density) { tabW.toPx() }
+            val barPx = with(density) { maxWidth.toPx() }
+            val shape = RoundedCornerShape(999.dp)
+            val insetTop = with(density) { 1.dp.toPx() }
+            val pillH = with(density) { 56.dp.toPx() }
+            val pillTop = with(density) { 4.dp.toPx() }
+            val v = nav.v
+            val press = nav.press
+
+            // .gwrap：整条按press微放大
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val k = 1f + 0.015f * press
+                        scaleX = k
+                        scaleY = k
+                    },
+            ) {
+                // ---- .gbar 玻璃底板 ----
+                if (liquid) {
+                    // API 33+：实时 blur + vibrancy + SDF 折射。白遮罩只提亮，不盖死底下的结构。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .layerBackdrop(barBackdrop)
+                            .liquidGlassSurface(
+                                backdrop = backdrop,
+                                elevation = GlassElevation.Chrome,
+                                chromatic = true,
+                                edgeColor = glass.liquidEdge,
+                                onSurface = {
+                                    drawRect(
+                                        Brush.horizontalGradient(
+                                            0f to Color.Transparent,
+                                            0.12f to glass.liquidVeil,
+                                            0.88f to glass.liquidVeil,
+                                            1f to Color.Transparent,
+                                        ),
+                                    )
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            listOf(glass.liquidGlint, Color.Transparent),
+                                            startY = 0f,
+                                            endY = 2.dp.toPx(),
+                                        ),
+                                        size = Size(size.width, 2.dp.toPx()),
+                                    )
+                                },
+                            ),
+                    )
+                } else {
+                    // API 26–32：没有 RuntimeShader，退回静态白玻璃。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = shape,
+                                clip = false,
+                                ambientColor = Color.Transparent,
+                                spotColor = glass.barShadow,
+                            )
+                            .clip(shape)
+                            .background(glass.barFill)
+                            .border(1.dp, glass.barEdge, shape)
+                            .drawBehind {
+                                drawInsetHighlight(
+                                    insetTop,
+                                    top = glass.barInsetTop,
+                                    bottom = glass.barInsetBottom,
+                                )
+                            },
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clip(shape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0f to Color.Transparent,
+                                        0.12f to glass.barVeil,
+                                        0.88f to glass.barVeil,
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(2.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(glass.barGlint, Color.Transparent),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                // ---- .ghl 跟随药丸的按压高光 ----
+                Canvas(Modifier.fillMaxSize()) {
+                    if (press > 0.01f) {
+                        val cx = 4.dp.toPx() + v * tabPx + tabPx / 2f
+                        val cy = 32.dp.toPx()
+                        val r = 140.dp.toPx()
+                        withTransform({ scale(1f, 56f / 140f, pivot = Offset(cx, cy)) }) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0f to glass.pressHighlight,
+                                        0.7f to Color.Transparent,
+                                        1f to Color.Transparent,
+                                    ),
+                                    center = Offset(cx, cy),
+                                    radius = r,
+                                ),
+                                radius = r,
+                                center = Offset(cx, cy),
+                                // 色板里是高光的满档透明度，按压度在这里乘上去；
+                                // 对半透明色再 `.copy(alpha)` 会覆盖原透明度，被守门拦。
+                                alpha = press,
+                            )
+                        }
+                    }
+                }
+
+                // ---- 底层：三格全灰 ----
+                NavRow(
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                    tint = false,
+                    onPressChange = { pressed ->
+                        nav.pressTarget = if (pressed) 1f else 0f
+                        nav.kick++
+                    },
+                    onSelect = onSelect,
+                )
+
+                // ---- 药丸本体 ----
+                Box(
+                    Modifier
+                        // 水平位置放进布局偏移，drawBackdrop 才能按药丸真实坐标取样。
+                        // graphicsLayer 的 translationX 只改绘制，取样仍停在第 0 格。
+                        .offset {
+                            IntOffset(
+                                x = (4.dp.toPx() + nav.v * tabPx).roundToInt(),
+                                y = 4.dp.roundToPx(),
+                            )
+                        }
+                        .width(tabW)
+                        .height(56.dp)
+                        .graphicsLayer {
+                            val seg = nav.vel / 60f
+                            val sq = (seg * 0.075f).coerceIn(-0.2f, 0.2f)
+                            scaleX = (1f + 0.08f * nav.press) / (1f - sq)
+                            scaleY = (1f + 0.08f * nav.press) *
+                                (1f - (seg * 0.025f).coerceIn(-0.2f, 0.2f))
+                        }
+                        .then(
+                            if (liquid) {
+                                Modifier
+                                    .drawBackdrop(
+                                        backdrop = pillBackdrop,
+                                        shape = { Capsule() },
+                                        effects = {
+                                            blur(2.dp.toPx())
+                                            val lensPx = 8.dp.toPx() + 16.dp.toPx() * nav.press
+                                            lens(lensPx, lensPx * 1.25f, chromaticAberration = true)
+                                        },
+                                        highlight = { Highlight.Default.copy(alpha = 0.35f + 0.45f * nav.press) },
+                                        shadow = { Shadow(alpha = 0.12f) },
+                                        onDrawSurface = {
+                                            drawRect(glass.liquidPillFill)
+                                            drawInsetHighlight(
+                                                insetTop,
+                                                top = glass.pillInsetTop,
+                                                bottom = glass.pillInsetBottom,
+                                            )
+                                        },
+                                    )
+                                    .border(1.dp, glass.liquidPillEdge, shape)
+                            } else {
+                                Modifier
+                                    .shadow(
+                                        elevation = 6.dp,
+                                        shape = shape,
+                                        clip = false,
+                                        ambientColor = Color.Transparent,
+                                        spotColor = glass.pillShadow,
+                                    )
+                                    .clip(shape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                glass.pillFillTop,
+                                                glass.pillFillBottom,
+                                            ),
+                                        ),
+                                    )
+                                    .border(1.dp, glass.pillEdge, shape)
+                                    .drawBehind {
+                                        drawInsetHighlight(
+                                            insetTop,
+                                            top = glass.pillInsetTop,
+                                            bottom = glass.pillInsetBottom,
+                                        )
+                                    }
+                            },
+                        )
+                        .pointerInput(tabPx) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    nav.drag = true
+                                    nav.pressTarget = 1f
+                                    nav.vel = 0f
+                                    nav.kick++
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    nav.v = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
+                                    nav.target = nav.v
+                                    // 每帧位移换成「档/秒」：挤压形变只关心方向与大小
+                                    nav.vel = dragAmount / tabPx * 60f
+                                },
+                                onDragEnd = {
+                                    nav.drag = false
+                                    nav.pressTarget = 0f
+                                    val idx = nav.v.roundToInt().coerceIn(0, 2)
+                                    nav.to(idx.toFloat())
+                                    onSelect(MainTab.entries[idx])
+                                },
+                                onDragCancel = {
+                                    nav.drag = false
+                                    nav.pressTarget = 0f
+                                    nav.to(nav.v.roundToInt().coerceIn(0, 2).toFloat())
+                                },
+                            )
+                        },
+                )
+
+                // ---- 上层 tint：同一份内容，被药丸的圆角矩形裁出来再叠药丸的形变 ----
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            // 原型 transform-origin: (药丸中心, 32px)，缩放跟着药丸走
+                            val cx = 4.dp.toPx() + nav.v * tabPx + tabPx / 2f
+                            transformOrigin = TransformOrigin(cx / barPx, 0.5f)
+                            val seg = nav.vel / 60f
+                            val sq = (seg * 0.075f).coerceIn(-0.2f, 0.2f)
+                            scaleX = (1f + 0.08f * nav.press) / (1f - sq)
+                            scaleY = (1f + 0.08f * nav.press) *
+                                (1f - (seg * 0.025f).coerceIn(-0.2f, 0.2f))
+                        }
+                        .drawWithContent {
+                            val left = 4.dp.toPx() + nav.v * tabPx
+                            val path = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        rect = Rect(left, pillTop, left + tabPx, pillTop + pillH),
+                                        cornerRadius = CornerRadius(28.dp.toPx()),
+                                    ),
+                                )
+                            }
+                            clipPath(path) { this@drawWithContent.drawContent() }
+                        },
+                ) {
+                    // 这一层只上色，不接手势，否则会把药丸的拖拽吃掉
+                    NavRow(Modifier.fillMaxSize().padding(4.dp), tint = true, clickable = false, onSelect = onSelect)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 药丸的物理状态：值与原型 `GNAV` 对齐（v / target / vel / press），
+ * 水平位置读在 `offset` 里，布局坐标跟着药丸走；缩放读在 `graphicsLayer`，裁切读在 `drawWithContent`。
+ */
+private class PillNavState(initial: Float) {
+    var v by mutableFloatStateOf(initial)
+    var target by mutableFloatStateOf(initial)
+    /** 档/秒。 */
+    var vel by mutableFloatStateOf(0f)
+    var press by mutableFloatStateOf(0f)
+    var pressTarget by mutableFloatStateOf(0f)
+    var drag by mutableStateOf(false)
+
+    /** 每次自增就重开一段物理帧循环（静止后循环会自己退出）。 */
+    var kick by mutableIntStateOf(0)
+
+    fun to(value: Float) {
+        target = value
+        kick++
+    }
+
+    /** 一帧：弹簧 + 按压缓动（原型 `s.press += (pressT-press)*.25` 是 60fps 口径）。 */
+    fun step(dt: Float) {
+        if (!drag) {
+            val accel = 320f * (target - v) - 28f * vel
+            vel += accel * dt
+            v += vel * dt
+        }
+        val k = 1f - Math.pow(0.75, (dt * 60f).toDouble()).toFloat()
+        press += (pressTarget - press) * k
+    }
+
+    fun settled(): Boolean =
+        !drag &&
+            kotlin.math.abs(target - v) < 5e-4f &&
+            kotlin.math.abs(vel) < 5e-4f &&
+            kotlin.math.abs(pressTarget - press) < 1e-3f
+
+    fun snap() {
+        v = target
+        vel = 0f
+        press = pressTarget
+    }
+}
+
+/** 跑到静止为止；`withFrameNanos` 保证与屏幕刷新同拍。 */
+private suspend fun runPillFrames(nav: PillNavState) {
+    var last = 0L
+    while (true) {
+        val done = androidx.compose.runtime.withFrameNanos { now ->
+            val dt = if (last == 0L) 1f / 60f
+            else ((now - last) / 1_000_000_000f).coerceIn(1f / 240f, 0.05f)
+            last = now
+            nav.step(dt)
+            nav.settled()
+        }
+        if (done) {
+            nav.snap()
+            break
+        }
+    }
+}
+
+/** 三个 tab 的一行；[tint] = true 时整行画成品牌蓝（会被上层裁切，只留药丸底下那段）。 */
+@Composable
+private fun NavRow(
+    modifier: Modifier,
+    tint: Boolean,
+    clickable: Boolean = true,
+    onPressChange: ((Boolean) -> Unit)? = null,
+    onSelect: (MainTab) -> Unit,
+) {
+    Row(modifier) {
+        MainTab.entries.forEach { t ->
+            val interaction = remember { MutableInteractionSource() }
+            // 原型 `pointerdown` 挂在整条 nav 上：点格子也会让整条微微放大 + 高光升起，
+            // 不只是拖药丸才有反馈。
+            if (onPressChange != null) {
+                val pressed by interaction.collectIsPressedAsState()
+                LaunchedEffect(pressed) { onPressChange(pressed) }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .then(
+                        if (clickable) {
+                            Modifier.clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                            ) { onSelect(t) }
+                        } else Modifier,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NavIcon(t, tint)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        t.label,
+                        color = if (tint) AppColors.NavActive else AppColors.NavIdle,
+                        fontSize = 12.sp,
+                        fontWeight = if (tint) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 根部唯一的弹窗宿主入口。
+ *
+ * 三页壳（[AppRoot]）与先锋验收面板是两个互斥的根：同一时刻只会有一个在树上。
+ * 两者都必须有宿主，否则各自打开的弹窗请求会停在队列里；但宿主实现只能有这一处，
+ * 免得「一次只开一张」「关闭后焦点回归」按壳分叉。先锋面板因此也经由这里挂载，
+ * 而不是在自己的页面里再写一遍 `PopupHost`。
+ */
+@Composable
+internal fun AppPopupHost(
+    controller: PopupController,
+    animateFullScreenEnter: Boolean = true,
+) {
+    PopupHost(controller, animateFullScreenEnter = animateFullScreenEnter)
+}
+
+@Composable
+private fun NavIcon(tab: MainTab, active: Boolean) {
+    val color = if (active) AppColors.NavActive else AppColors.NavIdle
+    Canvas(Modifier.size(21.dp)) {
+        val k = size.width / 24f
+        val sw = 1.7.dp.toPx() / k
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        withTransform({ scale(k, k, pivot = Offset.Zero) }) {
+            drawPath(NavIconPaths.of(tab), color = color, style = stroke)
+        }
+    }
+}
+
+/**
+ * 三个图标：路径数据逐字取自原型底栏的 inline `<svg>`（`index.html` L1119–1138），
+ * 24 单位画布缩到 21dp、描边 1.7 —— 之前手搓的多边形，圆角与断口都跟原型差一截。
+ */
+private object NavIconPaths {
+    private val cache = mutableMapOf<MainTab, Path>()
+
+    fun of(tab: MainTab): Path = cache.getOrPut(tab) {
+        PathParser.createPathFromPathData(
+            when (tab) {
+                // 房子：屋顶一条折线 + 带 1.7 圆角的墙体 + 门
+                MainTab.HOME -> "M3.7 10.6L12 4l8.3 6.6" +
+                    "M5.8 9.3v9.5a1.7 1.7 0 0 0 1.7 1.7h9a1.7 1.7 0 0 0 1.7-1.7V9.3" +
+                    "M9.9 20.5v-5.4h4.2v5.4"
+                // 日历：rx 3.4 的圆角矩形 + 表头横线 + 两根挂钩
+                MainTab.SCHEDULE -> "M6.8 5h10.4a3.4 3.4 0 0 1 3.4 3.4v8.8a3.4 3.4 0 0 1-3.4 3.4H6.8" +
+                    "a3.4 3.4 0 0 1-3.4-3.4V8.4A3.4 3.4 0 0 1 6.8 5Z" +
+                    "M3.4 9.9h17.2M8.2 2.9v3.7M15.8 2.9v3.7"
+                // 人像：头 r3.7 + 肩线
+                MainTab.ME -> "M8.3 8.2a3.7 3.7 0 1 0 7.4 0a3.7 3.7 0 1 0-7.4 0" +
+                    "M4.8 20.6c0-4 3.2-6.3 7.2-6.3s7.2 2.3 7.2 6.3"
+            },
+        )!!.asComposePath()
+    }
+}

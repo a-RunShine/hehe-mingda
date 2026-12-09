@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 组件专用色板：与 preview/prototype-v1 的 :root 逐值对齐（不另起一套色）。
+     深色壁纸不单独做暗色：组件是白卡，暗壁纸下靠描边与投影立住，和 youwu 的选择一致。 -->
+<resources>
+    <color name="w_card">#FDFDFE</color>
+    <color name="w_card_stroke">#E9EDF3</color>
+
+    <color name="w_text">#101318</color>
+    <color name="w_text2">#49515F</color>
+    <color name="w_text3">#7D8798</color>
+    <color name="w_text4">#A3ABBA</color>
+
+    <color name="w_line">#E8EBF0</color>
+    <color name="w_divider">#F0F1F4</color>
+
+    <color name="w_ok">#0D6A4D</color>
+    <color name="w_live">#1A56C4</color>
+    <color name="w_warn">#8A5A00</color>
+    <color name="w_bad">#9E2B20</color>
+    <color name="w_idle">#626C7C</color>
+
+    <color name="w_soft_ok">#E6F2EC</color>
+    <color name="w_soft_live">#E9F0FD</color>
+    <color name="w_soft_warn">#FDF3E3</color>
+    <color name="w_soft_bad">#FBEEED</color>
+    <color name="w_soft_idle">#F2F4F8</color>
+
+    <!-- 右栏普通行的四色圆点（课程分类，不是状态；饱和度比状态色低一档） -->
+    <color name="w_dot0">#9AA6B6</color>
+    <color name="w_dot1">#B7A98F</color>
+    <color name="w_dot2">#8FA9B0</color>
+    <color name="w_dot3">#A9A0BC</color>
+</resources>

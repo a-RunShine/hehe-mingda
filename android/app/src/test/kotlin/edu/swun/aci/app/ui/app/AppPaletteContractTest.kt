@@ -1,0 +1,497 @@
+package edu.swun.aci.app.ui.app
+
+import androidx.compose.ui.graphics.Color
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 语义色板的对比度契约（#312）。
+ *
+ * 只验「界面拿到的语义色是否达标」这一外部行为，不验 Compose 写法。阈值：
+ * 正文 / 次文字 / 链接 / 按钮白字 / 状态字 ≥ 4.5:1；大色块与图表（主色、导航选中）
+ * ≥ 3:1；深色状态色在深色卡片面上按 spec 不低于 6.8:1。
+ *
+ * 红证明（CODING_STANDARDS 第 1 条）：[contrastViolations] 是纯函数，
+ * 「注入不达标颜色时契约会红」用一份故意写坏的色板断言它确实报错。
+ */
+class AppPaletteContractTest {
+
+    private data class Pair(
+        val label: String,
+        val foreground: Color,
+        val background: Color,
+        val minimum: Double,
+    )
+
+    /** WCAG 相对亮度：sRGB 分量先做 gamma 展开。 */
+    private fun luminance(color: Color): Double {
+        fun channel(value: Float): Double {
+            val v = value.toDouble()
+            return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(color.red) +
+            0.7152 * channel(color.green) +
+            0.0722 * channel(color.blue)
+    }
+
+    /**
+     * 把可能带透明度的状态底叠加到卡片面上，再量对比度。
+     *
+     * 深色状态底是「各自颜色的低透明度叠加」；直接把半透明色当实色量，会得到
+     * 前景与背景同为原色的 1.00:1 假结果。
+     */
+    private fun over(foreground: Color, background: Color): Color {
+        val a = foreground.alpha
+        return Color(
+            red = foreground.red * a + background.red * (1f - a),
+            green = foreground.green * a + background.green * (1f - a),
+            blue = foreground.blue * a + background.blue * (1f - a),
+            alpha = 1f,
+        )
+    }
+
+    private fun contrast(foreground: Color, background: Color): Double {
+        val a = luminance(foreground)
+        val b = luminance(background)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /**
+     * 必须达标的对比度对。深浅两套都跑同一份清单：深浅值各自独立满足，
+     * 而不是靠某一套兜底。
+     */
+    private fun contractPairs(p: AppPalette): List<Pair> = listOf(
+        // 正文与次文字
+        Pair("正文 / 页面底", p.ink, p.page, 4.5),
+        Pair("正文 / 卡片面", p.ink, p.card, 4.5),
+        Pair("次文字 / 卡片面", p.ink2, p.card, 4.5),
+        // 主按钮白字（以及开关滑块）
+        Pair("白字 / 主色", p.onPrimary, p.primary, 4.5),
+        Pair("白字 / 主色按下态", p.onPrimary, p.primaryPressed, 4.5),
+        // 失败按钮：深色下换成提亮红底 + 深字
+        Pair("失败按钮字 / 失败按钮底", p.onBadFill, p.badFill, 4.5),
+        // 链接与小字
+        Pair("主色小字 / 页面底", p.primaryInk, p.page, 4.5),
+        Pair("主色小字 / 卡片面", p.primaryInk, p.card, 4.5),
+        Pair("主色小字 / 首页大卡", p.primaryInk, p.hero, 4.5),
+        Pair("主色小字 / 抬升面", p.primaryInk, p.raised, 4.5),
+        // 当前时段强调（#311 颜色修订二）：今日课表「进行中」的 12sp 文字与 1dp 描边。
+        // 文字按正文 4.5:1；描边不承载文字，按非文字 UI 元素 3:1。
+        Pair("进行中文字 / 卡片面", p.nowInk, p.card, 4.5),
+        Pair("进行中描边 / 卡片面", p.now, p.card, 3.0),
+        // 弹层正文 / 次文字：弹层底色用抬升面
+        Pair("正文 / 抬升面", p.ink, p.raised, 4.5),
+        Pair("次文字 / 抬升面", p.ink3, p.raised, 4.5),
+        Pair("失败文字 / 抬升面", p.bad, p.raised, 4.5),
+        // 轻提示与引导气泡：深色下换面、换字，不靠浅色值硬撑
+        Pair("轻提示正文 / 轻提示底", p.snackbarInk, p.snackbarSurface, 4.5),
+        Pair("轻提示动作 / 轻提示底", p.snackbarAction, p.snackbarSurface, 4.5),
+        Pair("引导气泡字 / 深色块", p.onDarkSurface, p.darkSurface, 4.5),
+        // 状态字对状态底
+        Pair("已签 / 已签底", p.ok, over(p.okBg, p.card), 4.5),
+        Pair("可签 / 可签底", p.live, over(p.liveBg, p.card), 4.5),
+        Pair("要处理 / 要处理底", p.warn, over(p.warnBg, p.card), 4.5),
+        Pair("失败 / 失败底", p.bad, over(p.badBg, p.card), 4.5),
+        // 状态字也能直接落在卡片面上（深色状态底是低透明度叠加）
+        Pair("已签 / 卡片面", p.ok, p.card, 4.5),
+        Pair("可签 / 卡片面", p.live, p.card, 4.5),
+        Pair("要处理 / 卡片面", p.warn, p.card, 4.5),
+        Pair("失败 / 卡片面", p.bad, p.card, 4.5),
+        // 真正当小字用的 `*Ink` 对状态底（MeScreen / HomeScreen 等处直接上屏）
+        Pair("已签字 / 已签底", p.okInk, over(p.okBg, p.card), 4.5),
+        Pair("可签字 / 可签底", p.liveInk, over(p.liveBg, p.card), 4.5),
+        Pair("要处理字 / 要处理底", p.warnInk, over(p.warnBg, p.card), 4.5),
+        Pair("失败字 / 失败底", p.badInk, over(p.badBg, p.card), 4.5),
+        Pair("失败字 / 卡片面", p.badInk, p.card, 4.5),
+        // 导航选中落在卡片面上；正文落在首页大卡上
+        Pair("导航选中 / 卡片面", p.navActive, p.card, 4.5),
+        Pair("正文 / 首页大卡", p.ink, p.hero, 4.5),
+        // hero 三档语义（#311 颜色修订）：正文压在「要处理 / 失败」状态底上。
+        // 深色这两档是半透明状态底，实际铺在 page 上；这里故意用更浅的 card 做合成底，
+        // 是比 page 更严的建模（浅色字在更浅的底上对比更低），只会更早报红。
+        Pair("正文 / hero 要处理底", p.ink, over(p.heroWarn, p.card), 4.5),
+        Pair("正文 / hero 失败底", p.ink, over(p.heroBad, p.card), 4.5),
+        // 开关旋钮压在开态轨道上（关态轨道见 L5 已知浅色欠账，只测深色）
+        Pair("开关旋钮 / 开态轨道", p.switchThumb, p.switchOn, 3.0),
+        // 大色块 / 图表：不做小字，但必须能从页面底上分辨出来
+        Pair("主色块 / 页面底", p.primary, p.page, 3.0),
+        Pair("导航选中 / 页面底", p.navActive, p.page, 3.0),
+        Pair("「今天」标记 / 页面底", p.todayMark, p.page, 3.0),
+        // 洞察卡正文与表格：卡片面上的文字必须按正文门槛
+        Pair("图表正文 / 卡片面", p.chart.ink, p.card, 4.5),
+        Pair("图本次文字 / 卡片面", p.chart.sub, p.card, 4.5),
+        // 分类色上的文字对浅底：图表标签按 3:1（DESIGN_STANDARDS 第 6 条）
+        Pair("靛蓝分类字 / 分类浅底", p.chart.indigoDeep, p.chart.indigoSoft, 3.0),
+        Pair("绿色分类字 / 分类浅底", p.chart.greenDeep, p.chart.greenSoft, 3.0),
+        Pair("琥珀分类字 / 分类浅底", p.chart.amberDeep, p.chart.amberSoft, 3.0),
+        Pair("紫色分类字 / 分类浅底", p.chart.purpleDeep, p.chart.purpleSoft, 3.0),
+        Pair("红色分类字 / 分类浅底", p.chart.redDeep, p.chart.redSoft, 3.0),
+        // 小组件设置弹层的全屏预览：模拟桌面不跟主题，但上面的字要能读。
+        Pair("预览标题 / 预览底(顶)", p.previewInk, p.previewBackdropTop, 4.5),
+        Pair("预览标题 / 预览底(底)", p.previewInk, p.previewBackdropBottom, 4.5),
+        Pair("预览次级字 / 预览底(顶)", p.previewInkMuted, p.previewBackdropTop, 4.5),
+        Pair("预览说明字 / 预览底(底)", p.previewInkFaint, p.previewBackdropBottom, 4.5),
+        Pair("预览按钮字 / 预览白按钮", p.previewCtaInk, p.previewInk, 4.5),
+        Pair(
+            "预览已添加字 / 已添加按钮底",
+            p.previewInkMuted,
+            over(p.previewCtaAddedBg, p.previewBackdropBottom),
+            4.5,
+        ),
+        // 登录页 / 首登引导自己的暖红族（#315）：表单、错误与按钮白字
+        Pair("登录正文 / 登录页底", p.loginInk, p.loginPage, 4.5),
+        Pair("登录次文字 / 登录页底", p.loginSub, p.loginPage, 4.5),
+        Pair("登录正文 / 输入框底", p.loginInk, p.loginFieldBg, 4.5),
+        Pair("登录错误字 / 登录页底", p.loginError, p.loginPage, 4.5),
+        Pair("登录错误字 / 错误输入框底", p.loginError, p.loginErrorBg, 4.5),
+        Pair("登录输入图标 / 输入框底", p.loginFieldGlyph, p.loginFieldBg, 3.0),
+        Pair("登录按钮白字 / 登录主色深端", p.loginOnAccent, p.loginPrimaryEnd, 4.5),
+        Pair("引导说明文字 / 须知底", p.loginSub, p.loginNoticeBg, 4.5),
+    ) + courseBlockPairs(p) + courseSurfacePairs(p)
+
+    /**
+     * 课表课块：浅色下是浅底深字，深色下是深底浅字（#317）。
+     *
+     * 明度来自 [AppPalette.courseBlock]，色相来自课程名。逐个色相验证，不能只挑
+     * 一个「看起来最深」的：同一明度下黄色 / 橙色的相对亮度最高，是同类里最容易
+     * 掉到 4.5:1 以下的档位。
+     */
+    private fun courseBlockPairs(p: AppPalette): List<Pair> =
+        (0 until 360 step 30).map { hue ->
+            Pair(
+                "课块文字 / 课块底（色相 $hue）",
+                courseColorForHue(hue.toFloat(), 0.52f, p.courseBlock.inkLightness),
+                courseColorForHue(hue.toFloat(), 0.58f, p.courseBlock.bgLightness),
+                4.5,
+            )
+        }
+
+    /**
+     * 进度抽屉与地图弹层里承载文字的语义色（#317）。
+     *
+     * 出勤率条的 [AppPalette.rateGood] / [AppPalette.rateWarn] 不在成对断言里：它们是
+     * 4dp 数据条、不承载文字，浅色琥珀对轨道本就不到 3:1，属于既有视觉；本票只把它们
+     * 收进色板，不改浅色观感。
+     */
+    private fun courseSurfacePairs(p: AppPalette): List<Pair> = listOf(
+        Pair("地图 chip 字 / chip 底", p.ink2, p.mapChip, 4.5),
+        Pair("地图 chip 选中字 / 选中底", p.onPrimary, p.mapChipSelected, 4.5),
+        Pair("地图确认字 / 可用底", p.onPrimary, p.mapConfirm, 4.5),
+        Pair("地图气泡字 / 气泡底", p.onPrimary, p.mapMarkerSelected, 4.5),
+        Pair("未定徽标字 / 徽标底", p.ink3, p.badgeIdle, 4.5),
+    )
+
+    /**
+     * 只有深色才成立的对比度对（浅色是既有观感，spec 不改）。
+     *
+     * - 底部导航静态玻璃（H1）：API 26–32 没有液态玻璃，导航文字直接压在玻璃底板上。
+     *   合成公式：`玻璃面 = over(barFill, page)`，前景（NavIdle / NavActive）再叠在
+     *   玻璃面上；再叠一层 5% 白纱（`barVeil`）也一并验，避免契约只测了没上屏的底色。
+     * - 图表分类填充上的 `onBlock`：浅色是旧观感（L5 已知欠账），深色是新值，必须达标。
+     * - 开关关闭态轨道：浅色白滑块对 `#D6DBE3` 只有 1.39:1（L5 已记录），深色必须过。
+     */
+    private fun darkOnlyPairs(p: AppPalette): List<Pair> {
+        val glassSurface = over(p.glass.barFill, p.page)
+        val glassWithVeil = over(p.glass.barVeil, glassSurface)
+        // 真实叠层不止「页面底 + 纱」：选中项文字还压在药丸的白色渐变顶部；
+        // 底栏是浮层，滚动内容（含品牌红主按钮）会从玻璃下面经过。两者都按
+        // 最坏合成值进契约，避免 4.5 只在理想背景下成立。
+        val pillTopSurface = over(p.glass.pillFillTop, glassWithVeil)
+        val glassOverPrimary = over(p.glass.barFill, p.primary)
+        return listOf(
+            Pair("导航闲置 / 静态玻璃", p.navIdle, glassSurface, 4.5),
+            Pair("导航选中 / 静态玻璃", p.navActive, glassSurface, 4.5),
+            Pair("导航闲置 / 静态玻璃(叠纱)", p.navIdle, glassWithVeil, 4.5),
+            Pair("导航选中 / 静态玻璃(叠纱)", p.navActive, glassWithVeil, 4.5),
+            Pair("导航选中 / 静态玻璃药丸顶部", p.navActive, pillTopSurface, 4.5),
+            Pair("导航闲置 / 静态玻璃压亮色内容", p.navIdle, glassOverPrimary, 4.5),
+            Pair("靛蓝块文字 / 靛蓝填充", p.chart.onBlock, p.chart.indigo, 4.5),
+            Pair("绿色块文字 / 绿色填充", p.chart.onBlock, p.chart.green, 4.5),
+            Pair("琥珀块文字 / 琥珀填充", p.chart.onBlock, p.chart.amber, 4.5),
+            Pair("紫色块文字 / 紫色填充", p.chart.onBlock, p.chart.purple, 4.5),
+            Pair("红色块文字 / 红色填充", p.chart.onBlock, p.chart.red, 4.5),
+            Pair("开关旋钮 / 关态轨道", p.switchThumb, p.switchTrackOff, 3.0),
+        )
+    }
+
+    private fun contrastViolations(pairs: List<Pair>): List<String> = pairs.mapNotNull { pair ->
+        val ratio = contrast(pair.foreground, pair.background)
+        if (ratio + 1e-9 >= pair.minimum) {
+            null
+        } else {
+            "%.2f:1 < %.1f:1  %s".format(ratio, pair.minimum, pair.label)
+        }
+    }
+
+    @Test
+    fun `浅色色板满足对比度契约`() {
+        assertEquals(emptyList<String>(), contrastViolations(contractPairs(Palettes.Light)))
+    }
+
+    @Test
+    fun `深色色板满足对比度契约`() {
+        assertEquals(
+            emptyList<String>(),
+            contrastViolations(contractPairs(Palettes.Dark) + darkOnlyPairs(Palettes.Dark)),
+        )
+    }
+
+    @Test
+    fun `深色状态色在深色卡片面上不低于6_8比1`() {
+        val dark = Palettes.Dark
+        val statuses = listOf(
+            "已签" to dark.ok,
+            "可签" to dark.live,
+            "要处理" to dark.warn,
+            "失败" to dark.bad,
+        )
+        statuses.forEach { (label, color) ->
+            val ratio = contrast(color, dark.card)
+            assertTrue("$label 在深色卡片面上只有 %.2f:1".format(ratio), ratio >= 6.8)
+        }
+    }
+
+    @Test
+    fun `深色图表分类色在卡片面上不低于3比1`() {
+        // 浅色图表色是旧观感（例如浅绿 #2EBE86 对白卡只有 2.4:1），本票不改浅色；
+        // 深色是新的一套值，必须自证「可区分、不刺眼」（#316 验收标准）。
+        val dark = Palettes.Dark
+        val series = listOf(
+            "靛蓝" to dark.chart.indigo,
+            "绿" to dark.chart.green,
+            "琥珀" to dark.chart.amber,
+            "紫" to dark.chart.purple,
+            "红" to dark.chart.red,
+            "空闲大段" to dark.chart.freeBig,
+            "空闲短段" to dark.chart.freeShort,
+            "空闲碎片" to dark.chart.freeFrag,
+            "密度柱低档" to dark.chart.indigoRamp0,
+            "密度柱中档" to dark.chart.indigoRamp1,
+        )
+        series.forEach { (label, color) ->
+            val ratio = contrast(color, dark.card)
+            assertTrue("$label 在深色卡片面上只有 %.2f:1".format(ratio), ratio >= 3.0)
+        }
+        val weak = contrast(dark.chart.weak, dark.card)
+        assertTrue("深色图表弱文字只有 %.2f:1".format(weak), weak >= 4.5)
+    }
+
+    @Test
+    fun `深浅两套图表分类色是分开的值`() {
+        // 防止深色图表偷懒复用浅色值：浅底 pill 压在深色卡片上会变成一块亮色。
+        val light = Palettes.Light.chart
+        val dark = Palettes.Dark.chart
+        assertNotEquals(light.indigo, dark.indigo)
+        assertNotEquals(light.greenSoft, dark.greenSoft)
+        assertNotEquals(light.amberDeep, dark.amberDeep)
+        assertNotEquals(light.track, dark.track)
+        assertNotEquals(light.timelineBg, dark.timelineBg)
+        assertNotEquals(light.onBlock, dark.onBlock)
+    }
+
+    @Test
+    fun `注入不达标颜色时契约会红`() {
+        // 把主色换成浅红：白字对比度掉到 3:1 以下，契约必须报出来。
+        val broken = Palettes.Light.copy(primary = Palettes.Light.primarySoft30)
+        val violations = contrastViolations(contractPairs(broken))
+        assertTrue("注入不达标主色后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出主按钮白字：$violations",
+            violations.any { "白字 / 主色" in it },
+        )
+    }
+
+    @Test
+    fun `注入不可读的失败按钮字色时契约会红`() {
+        // 深色失败红是提亮档：把字色也设成提亮红本身，等于红字压红底。
+        val broken = Palettes.Dark.copy(onBadFill = Palettes.Dark.badFill)
+        val violations = contrastViolations(contractPairs(broken))
+        assertTrue("失败按钮字色不可读时契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出失败按钮字色：$violations",
+            violations.any { "失败按钮字 / 失败按钮底" in it },
+        )
+    }
+
+    @Test
+    fun `注入不可读的轻提示字色时契约会红`() {
+        // 深色轻提示若沿用浅色白字，或者字色退回主色填充，都必须被抓到。
+        val broken = Palettes.Dark.copy(snackbarInk = Palettes.Dark.snackbarSurface)
+        val violations = contrastViolations(contractPairs(broken))
+        assertTrue("轻提示字色不可读时契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出轻提示正文：$violations",
+            violations.any { "轻提示正文 / 轻提示底" in it },
+        )
+    }
+
+    @Test
+    fun `注入不达标的登录页颜色时契约会红`() {
+        // #315 新增的登录页语义也要自证会红：正文色与页底同色时，契约必须报出来。
+        val broken = Palettes.Light.copy(loginInk = Palettes.Light.loginPage)
+        val violations = contrastViolations(contractPairs(broken))
+        assertTrue("登录正文与页底同色后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出登录正文：$violations",
+            violations.any { "登录正文 / 登录页底" in it },
+        )
+    }
+
+    @Test
+    fun `注入不达标的深色静态玻璃时契约会红`() {
+        // 深色若退回 42% 白玻璃，导航文字会掉到 2:1 以下——H1 的原始缺陷必须被这条拦住。
+        val broken = Palettes.Dark.copy(
+            glass = Palettes.Dark.glass.copy(barFill = Palettes.Light.glass.barFill),
+        )
+        val violations = contrastViolations(darkOnlyPairs(broken))
+        assertTrue("深色静态玻璃退回白玻璃后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出静态玻璃上的导航文字：$violations",
+            violations.any { "静态玻璃" in it },
+        )
+    }
+
+    @Test
+    fun `注入过白的深色药丸高光时契约会红`() {
+        // 选中项文字压在药丸渐变顶部：高光一旦回到接近纯白，选中字会掉到 4.5 以下。
+        // 这条与下一条分别证明 R2-1 新增的两个真实叠层都真的在被守。
+        val broken = Palettes.Dark.copy(
+            glass = Palettes.Dark.glass.copy(pillFillTop = Color(0xFFFFFFFF)),
+        )
+        val violations = contrastViolations(darkOnlyPairs(broken))
+        assertTrue("药丸顶部高光过白后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出药丸顶部的选中字：$violations",
+            violations.any { "药丸顶部" in it },
+        )
+    }
+
+    @Test
+    fun `注入过透的深色玻璃时契约会红`() {
+        // 底栏是浮层：玻璃太透时，品牌红主按钮从下面经过会把 NavIdle 的对比度拉低。
+        val broken = Palettes.Dark.copy(
+            glass = Palettes.Dark.glass.copy(barFill = Color(0x26100E0F)),
+        )
+        val violations = contrastViolations(darkOnlyPairs(broken))
+        assertTrue("玻璃透到压不住亮色内容后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出玻璃压亮色内容时的闲置导航字：$violations",
+            violations.any { "亮色内容" in it },
+        )
+    }
+
+    @Test
+    fun `深浅两套液态玻璃值完全相等`() {
+        // 注释说「深浅同值，API 33+ 观感不变」：液态分支只在 API 33+ 生效，
+        // 截图容易漏，值一旦只改了一套必须在这里红。
+        val light = Palettes.Light.glass
+        val dark = Palettes.Dark.glass
+        assertEquals("liquidEdge 深浅漂移", light.liquidEdge, dark.liquidEdge)
+        assertEquals("liquidVeil 深浅漂移", light.liquidVeil, dark.liquidVeil)
+        assertEquals("liquidGlint 深浅漂移", light.liquidGlint, dark.liquidGlint)
+        assertEquals("liquidPillFill 深浅漂移", light.liquidPillFill, dark.liquidPillFill)
+        assertEquals("liquidPillEdge 深浅漂移", light.liquidPillEdge, dark.liquidPillEdge)
+    }
+
+    /**
+     * 登录页的低对比是**已知且已写进 PR 的例外**（#315 记录、#320 验收定案）。
+     *
+     * spec #311 明确要求登录页保留 `#D84B47` / `#C63E3B` / `#DF5852` 这套暖红，
+     * 所以 #320 不改值，只把实测比值钉在这里：
+     *  - 按钮渐变亮端 `loginPrimaryStart` 配白字 ≈ 3.71:1；
+     *  - 按钮实底 `loginAccent` 配白字 ≈ 4.19:1（现有契约只测了深端 `loginPrimaryEnd`）；
+     *  - 浅色占位符 `loginPlaceholder` 对输入框底 `loginFieldBg` ≈ 2.29:1；
+     *  - 深色占位符对**聚焦**输入框底 ≈ 4.16:1（#320 验收时补记，spec 未涉及）。
+     *
+     * 这些值一旦被改动（修好或改坏），这条测试都会红：修好要先改 spec #311 的色值，
+     * 改坏要先解释为什么；例外不允许悄悄漂移。
+     */
+    @Test
+    fun `登录页低对比是已记录的例外`() {
+        data class KnownException(
+            val label: String,
+            val foreground: Color,
+            val background: Color,
+            val ratio: Double,
+        )
+
+        val exceptions = listOf(
+            KnownException(
+                "按钮渐变亮端 / 白字",
+                Palettes.Light.loginPrimaryStart,
+                Palettes.Light.loginOnAccent,
+                3.71,
+            ),
+            KnownException(
+                "按钮实底 / 白字",
+                Palettes.Light.loginAccent,
+                Palettes.Light.loginOnAccent,
+                4.19,
+            ),
+            KnownException(
+                "浅色占位符 / 输入框底",
+                Palettes.Light.loginPlaceholder,
+                Palettes.Light.loginFieldBg,
+                2.29,
+            ),
+            KnownException(
+                "深色占位符 / 聚焦输入框底",
+                Palettes.Dark.loginPlaceholder,
+                Palettes.Dark.loginFieldFocusBg,
+                4.16,
+            ),
+        )
+        exceptions.forEach { item ->
+            val ratio = contrast(item.foreground, item.background)
+            assertEquals(
+                "${item.label} 的实测比值变了；要改请先同步 spec #311 与 PR 里的例外记录",
+                item.ratio,
+                ratio,
+                0.01,
+            )
+            assertTrue(
+                "${item.label} 意外达标了（%.2f:1）：如果这是修好的结果，请同步 spec #311 并删掉这条例外".format(ratio),
+                ratio < 4.5,
+            )
+        }
+    }
+
+    @Test
+    fun `首页大卡底色钉在三档语义值`() {
+        // #311 颜色修订：日常/等待/轮询一律暖中性灰，只有「要处理」用琥珀、
+        // 「失败」用浅红。`heroLive`（浅蓝大卡）已从色板删除——这条测试引用不到它，
+        // 编译期即可确认语义不存在。
+        assertEquals("浅色日常大卡", Color(0xFFF7F5F3), Palettes.Light.hero)
+        assertEquals("深色日常大卡", Color(0xFF221D1D), Palettes.Dark.hero)
+        assertEquals("浅色要处理底", Color(0xFFFDF3E3), Palettes.Light.heroWarn)
+        assertEquals("深色要处理底", Color(0x1FF2B45C), Palettes.Dark.heroWarn)
+        assertEquals("浅色失败底", Color(0xFFFBEEED), Palettes.Light.heroBad)
+        assertEquals("深色失败底", Color(0x1FF08A80), Palettes.Dark.heroBad)
+        // 日常大卡不能退回旧蓝色体系的浅蓝（#E9F0FD 就是被删掉的 heroLive）。
+        assertNotEquals(Color(0xFFE9F0FD), Palettes.Light.hero)
+        assertNotEquals(Color(0x1F8AB4F8), Palettes.Dark.hero)
+    }
+
+    @Test
+    fun `深浅两套是分开保存的值`() {
+        // 防止有人把 Dark 写成 Light 的别名，让「深色值先由测试使用」变成一句空话。
+        assertNotEquals(Palettes.Light.page, Palettes.Dark.page)
+        assertNotEquals(Palettes.Light.card, Palettes.Dark.card)
+        assertNotEquals(Palettes.Light.ink, Palettes.Dark.ink)
+        assertNotEquals(Palettes.Light.navActive, Palettes.Dark.navActive)
+        // #315 新增的登录页语义同样必须两套都有值，不能只加浅色。
+        assertNotEquals(Palettes.Light.loginPage, Palettes.Dark.loginPage)
+        assertNotEquals(Palettes.Light.loginFieldBg, Palettes.Dark.loginFieldBg)
+        assertNotEquals(Palettes.Light.loginError, Palettes.Dark.loginError)
+        assertEquals(
+            "主色填充在两套里都保持品牌红",
+            Palettes.Light.primary,
+            Palettes.Dark.primary,
+        )
+    }
+}

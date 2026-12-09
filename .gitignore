@@ -1,0 +1,89 @@
+# ---- 凭据：绝不入库 ----
+browser_profile/
+samples/jw/storage_state.json
+samples/jw/cookies.json
+samples/jw/cas_cookies.txt
+config/signer_state.json
+*.session
+*.token
+.env
+.env.*
+keystore.properties
+keystore/
+*.jks
+*.keystore
+
+# ---- 学校前端代码（非本人产出）----
+samples/jw/js/
+samples/jw/cas/
+samples/jw/*.html
+samples/jw/*.css
+
+# ---- 含会话/种子的抓包 ----
+samples/jw/signin_live.json
+samples/jw/signin_noparam.json
+samples/jw/signin_probe_log.json
+samples/jw/qci_*.json
+samples/jw/course_*.json
+samples/jw/api_probe.json
+samples/jw/requests.json
+
+# ---- 运行时 ----
+logs/
+artifacts/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+unpacked/
+
+# ---- 编辑器/系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Android 构建产物 ----
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.kotlin/
+
+# ---- 安装包 / 压缩包 ----
+*.apk
+*.aab
+*.ap_
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+# ---- 数据库文件 ----
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ---- 证书与私钥 ----
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ---- 抓包产物 ----
+*.har
+*.pcap
+*.pcapng
+*.chls
+*.chlsj
+
+# ---- 历史遗留的原型目录形态（已归档到 git 标签；当前 prototype/ 仍跟踪）----
+docs/prototype/
+prototype-[0-9]*/
+

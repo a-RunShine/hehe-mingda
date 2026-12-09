@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 原型图标卡片的暖白。前景透明，这层才是启动器遮罩里看见的底。 -->
+    <color name="ic_launcher_background">#F6F4F1</color>
+
+    <!-- 冷启动窗口底色：与冷启动层渐变顶端 #FBFAF8 同色，系统层交给第一帧时看不出接缝。 -->
+    <color name="splash_window_background">#FBFAF8</color>
+</resources>

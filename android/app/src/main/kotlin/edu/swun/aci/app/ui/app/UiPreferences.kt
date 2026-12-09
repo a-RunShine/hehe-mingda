@@ -1,0 +1,182 @@
+package edu.swun.aci.app.ui.app
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * 界面层偏好：与 `signer_state/` 下的业务状态**分文件**存放。
+ *
+ * 为什么不塞进 ConfigEnvelope：那边是严格 schema（ignoreUnknownKeys=false），
+ * 加一个「看过引导没有」的标志会逼着做一次配置迁移；而引导 / 主题 / 洞察开关
+ * 丢了最多是多展示一次引导，不影响签到正确性，用 SharedPreferences 足够，
+ * 也不占用业务状态的损坏告警通道。
+ */
+class UiPreferences(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+
+    /** 是否已经完成过首登引导（勾选同意 + 走过登录入口）。 */
+    var onboarded: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDED, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONBOARDED, value).apply()
+
+    /** 当前学期总周数（首次从课表数据推断，可手动改）。 */
+    var maxWeek: Int
+        get() = prefs.getInt(KEY_MAX_WEEK, 20)
+        set(value) = prefs.edit().putInt(KEY_MAX_WEEK, value).apply()
+
+    /**
+     * 已验证登录（VerifiedLogin）：当前账号至少完整通过过一次身份校验，
+     * 并且当日快照和整学期课表都落盘了。
+     *
+     * 只看密文文件在不在会把「密码刚存上、课表还没拉到」放进空的首页；
+     * 反过来，密文没保存成功也不该把这次已验证的登录作废（ADR-0011）。
+     * 主动退出、换号、以及这一轮校验没通过时置 false。
+     */
+    var loginVerified: Boolean
+        get() = prefs.getBoolean(KEY_LOGIN_VERIFIED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LOGIN_VERIFIED, value).apply()
+
+    /** 已保存的账号（只用于界面回填，不是凭据；密码只在 CredentialVault）。 */
+    var savedUsername: String
+        get() = prefs.getString(KEY_USERNAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_USERNAME, value).apply()
+
+    /** 年学费（元）：只用于「学费换算」的估算，默认值是演示假设，不是学校收费。 */
+    var annualFee: Int
+        get() = prefs.getInt(KEY_ANNUAL_FEE, 6000)
+        set(value) = prefs.edit().putInt(KEY_ANNUAL_FEE, value).apply()
+
+    /**
+     * 用户有没有亲手保存过学年学费。
+     * 默认的 6000 是演示数字，不能拿去发趣味播报。
+     */
+    var tuitionConfigured: Boolean
+        get() = prefs.getBoolean(KEY_TUITION_CONFIGURED, false)
+        set(value) = prefs.edit().putBoolean(KEY_TUITION_CONFIGURED, value).apply()
+
+    /**
+     * 教务返回的姓名与班级：**只给「我的」页身份条显示**。
+     *
+     * 落在这里而不是业务状态里，是因为它一个字节都不参与签到判定；
+     * 而通知 / 日事件 / 运行日志 / 账本一律不接收这两个值 —— 那几条通道只吃
+     * `RedactedSummary` 脱敏后的文本（`StudentProfileRedTeamTest` 守着这条线）。
+     */
+    var studentName: String
+        get() = prefs.getString(KEY_STUDENT_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_STUDENT_NAME, value).apply()
+
+    var studentClass: String
+        get() = prefs.getString(KEY_STUDENT_CLASS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_STUDENT_CLASS, value).apply()
+
+    /**
+     * 外观设置：浅色 / 深色 / 跟随系统，默认跟随系统（#312）。
+     *
+     * 键值只认 [Appearance.wire] 的稳定字符串；缺失或非法（含老版本没这个键）
+     * 一律回退 [Appearance.SYSTEM]，由 [Appearance.fromWire] 保证。
+     */
+    var appearance: Appearance
+        get() = Appearance.fromWire(prefs.getString(KEY_APPEARANCE, null))
+        set(value) = prefs.edit().putString(KEY_APPEARANCE, value.wire).apply()
+
+    /**
+     * 课表显示是否带周六、周日（「我的 · 课表配置」里的「显示周末」）。
+     *
+     * 关掉就是 5 列：原型 `daysOn()` 同一口径。它只影响显示，不影响签到判定。
+     */
+    var showWeekend: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_WEEKEND, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_WEEKEND, value).apply()
+
+    /**
+     * 学期名称的用户别名：教务带回来的是 `2026-2027-1` 这类代号，
+     * 用户可以改成自己的叫法（原型 `TERM_ALIAS`）。空串 = 用教务原名。
+     */
+    var termAlias: String
+        get() = prefs.getString(KEY_TERM_ALIAS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TERM_ALIAS, value).apply()
+
+    /** 洞察统计天数（原型 `TCFG.days`，只在 5 / 7 两个口径里选）。 */
+    var insightDays: Int
+        get() = prefs.getInt(KEY_INSIGHT_DAYS, 7)
+        set(value) = prefs.edit().putInt(KEY_INSIGHT_DAYS, value).apply()
+
+    /**
+     * 课程标签与学分的单门覆盖（原型 `TCFG.overrides`）。
+     *
+     * 存成 JSON 字符串：`{"高等数学（上）":{"type":"major","credits":4.5,"water":true}}`。
+     * 没有覆盖的课一律走默认（类型按课名推断、学分取教务真实值），所以空串就是全默认。
+     */
+    var courseOverrides: String
+        get() = prefs.getString(KEY_COURSE_OVERRIDES, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_COURSE_OVERRIDES, value).apply()
+
+    // ---- 检查更新（#361） ----
+    // 只影响「有没有新版本提示」，丢了最多多查一次，不影响签到；所以与业务状态分文件。
+
+    /** 上次检查更新的时间（毫秒）；0 = 从没检查过。 */
+    var updateLastCheckAtMillis: Long
+        get() = prefs.getLong(KEY_UPDATE_LAST_CHECK_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_LAST_CHECK_AT, value).apply()
+
+    /** 「以后再说」记录的版本与时间；0 = 没有记录。 */
+    var updateSnoozedVersionCode: Int
+        get() = prefs.getInt(KEY_UPDATE_SNOOZED_VERSION_CODE, 0)
+        set(value) = prefs.edit().putInt(KEY_UPDATE_SNOOZED_VERSION_CODE, value).apply()
+
+    var updateSnoozedAtMillis: Long
+        get() = prefs.getLong(KEY_UPDATE_SNOOZED_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_SNOOZED_AT, value).apply()
+
+    /** 已发现的新版本清单（用于关于页角标；0 条版本 = 没有）。 */
+    var updateAvailableVersionCode: Int
+        get() = prefs.getInt(KEY_UPDATE_AVAILABLE_CODE, 0)
+        set(value) = prefs.edit().putInt(KEY_UPDATE_AVAILABLE_CODE, value).apply()
+
+    var updateAvailableVersionName: String
+        get() = prefs.getString(KEY_UPDATE_AVAILABLE_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_NAME, value).apply()
+
+    var updateAvailableNotes: String
+        get() = prefs.getString(KEY_UPDATE_AVAILABLE_NOTES, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_NOTES, value).apply()
+
+    var updateAvailablePageUrl: String
+        get() = prefs.getString(KEY_UPDATE_AVAILABLE_PAGE_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_PAGE_URL, value).apply()
+
+    /** 退出登录时清掉身份位：学号、姓名、班级一起消失，不留半条身份。 */
+    fun clearIdentity() {
+        prefs.edit()
+            .remove(KEY_USERNAME)
+            .remove(KEY_STUDENT_NAME)
+            .remove(KEY_STUDENT_CLASS)
+            .apply()
+    }
+
+    companion object {
+        private const val FILE_NAME = "swun_ui_prefs"
+        private const val KEY_ONBOARDED = "onboarded"
+        private const val KEY_MAX_WEEK = "max_week"
+        private const val KEY_USERNAME = "username"
+        private const val KEY_LOGIN_VERIFIED = "login_verified"
+        private const val KEY_ANNUAL_FEE = "annual_fee"
+        private const val KEY_TUITION_CONFIGURED = "tuition_configured"
+        private const val KEY_STUDENT_NAME = "student_name"
+        private const val KEY_STUDENT_CLASS = "student_class"
+        private const val KEY_APPEARANCE = "appearance"
+        private const val KEY_SHOW_WEEKEND = "show_weekend"
+        private const val KEY_TERM_ALIAS = "term_alias"
+        private const val KEY_INSIGHT_DAYS = "insight_days"
+        private const val KEY_COURSE_OVERRIDES = "course_overrides"
+        private const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
+        private const val KEY_UPDATE_SNOOZED_VERSION_CODE = "update_snoozed_version_code"
+        private const val KEY_UPDATE_SNOOZED_AT = "update_snoozed_at"
+        private const val KEY_UPDATE_AVAILABLE_CODE = "update_available_code"
+        private const val KEY_UPDATE_AVAILABLE_NAME = "update_available_name"
+        private const val KEY_UPDATE_AVAILABLE_NOTES = "update_available_notes"
+        private const val KEY_UPDATE_AVAILABLE_PAGE_URL = "update_available_page_url"
+    }
+}

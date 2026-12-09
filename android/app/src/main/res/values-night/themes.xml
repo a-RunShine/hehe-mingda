@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色主题壳：API 26–30 没有系统 splash，窗口底色直接铺深色冷启动顶端色。
+         API 31+ 的同一 style 在 values-night-v31 里再整份写一次（含 splash 项），
+         因为 night 限定符的优先级高于 version，只写 values-v31 会被这一份盖掉。 -->
+    <style name="Theme.SwunAci" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_window_background</item>
+        <!-- 深色起始窗口用浅色状态栏图标。 -->
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

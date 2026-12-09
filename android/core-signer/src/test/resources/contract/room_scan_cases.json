@@ -1,0 +1,972 @@
+{
+  "schemaVersion": 1,
+  "description": "安卓端教室级定位契约：精确匹配 / 兜底 / 未登记教室扫描 / 坐标纠偏（#98，安卓自有，不与 Python 配置对账）",
+  "roomSource": "jasmc",
+  "jasdmShapePattern": "^[A-Z]{2,}\\d{2,}$",
+  "builtInRooms": [
+    {
+      "jasmc": "BS-217",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-224",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-225",
+      "jasdm": "BSJK0021",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-226",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-241",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-329",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BS-355",
+      "jasdm": "",
+      "latitude": 30.567822,
+      "longitude": 103.97127,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BW-102",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BW-201",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BW-210",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BW-411",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-109",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-112",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-201",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-202",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-210",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-309",
+      "jasdm": "",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "BX-310",
+      "jasdm": "ASLX1310",
+      "latitude": 30.568142,
+      "longitude": 103.969406,
+      "accuracy": 30,
+      "verified": true
+    },
+    {
+      "jasmc": "H-204",
+      "jasdm": "",
+      "latitude": 30.56483,
+      "longitude": 103.96864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "H-302",
+      "jasdm": "",
+      "latitude": 30.56483,
+      "longitude": 103.96864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "M-205",
+      "jasdm": "",
+      "latitude": 30.56483,
+      "longitude": 103.96864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "M-207",
+      "jasdm": "",
+      "latitude": 30.56483,
+      "longitude": 103.96864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "M-222",
+      "jasdm": "",
+      "latitude": 30.56483,
+      "longitude": 103.96864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "群言堂",
+      "jasdm": "",
+      "latitude": 30.564713,
+      "longitude": 103.969864,
+      "accuracy": 30,
+      "verified": false
+    },
+    {
+      "jasmc": "同辉堂",
+      "jasdm": "",
+      "latitude": 30.564713,
+      "longitude": 103.969864,
+      "accuracy": 30,
+      "verified": false
+    }
+  ],
+  "syntheticConfig": {
+    "rooms": [
+      {
+        "jasmc": "N-101",
+        "jasdm": "ASLN0101",
+        "latitude": 30.11,
+        "longitude": 103.11,
+        "accuracy": 30,
+        "verified": true
+      },
+      {
+        "jasmc": "NE-203",
+        "jasdm": "NJK0203",
+        "latitude": 30.12,
+        "longitude": 103.12,
+        "accuracy": 30,
+        "verified": true
+      },
+      {
+        "jasmc": "S-201",
+        "jasdm": "",
+        "latitude": 30.22,
+        "longitude": 103.22,
+        "accuracy": 30,
+        "verified": true
+      },
+      {
+        "jasmc": "S堂",
+        "jasdm": "",
+        "latitude": 30.23,
+        "longitude": 103.23,
+        "accuracy": 30,
+        "verified": true
+      },
+      {
+        "jasmc": "E-101",
+        "jasdm": "",
+        "latitude": 30.33,
+        "longitude": 103.33,
+        "accuracy": 25,
+        "verified": false
+      },
+      {
+        "jasmc": "W-9",
+        "jasdm": "",
+        "latitude": 30.34,
+        "longitude": 103.34,
+        "accuracy": 25,
+        "verified": false
+      }
+    ],
+    "fallback": {
+      "enabled": true,
+      "latitude": 30.99,
+      "longitude": 103.99,
+      "accuracy": 30
+    }
+  },
+  "syntheticMatchCases": [
+    {
+      "name": "exact_room",
+      "location": "N-101",
+      "source": "jasmc",
+      "expected": {
+        "roomName": "N-101"
+      },
+      "note": "登记过的教室精确命中"
+    },
+    {
+      "name": "case_insensitive",
+      "location": "n-101",
+      "source": "jasmc",
+      "expected": {
+        "roomName": "N-101"
+      },
+      "note": "匹配不区分大小写"
+    },
+    {
+      "name": "trim_whitespace",
+      "location": "  N-101  ",
+      "source": "jasmc",
+      "expected": {
+        "roomName": "N-101"
+      },
+      "note": "首尾空白不敏感"
+    },
+    {
+      "name": "shared_prefix_is_not_a_match",
+      "location": "N-999",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "同前缀但未登记：不猜楼"
+    },
+    {
+      "name": "longer_name_not_matched_by_shorter",
+      "location": "NE-2030",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "不做前缀推断"
+    },
+    {
+      "name": "substring_is_not_a_match",
+      "location": "XN-101",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "子串不算命中"
+    },
+    {
+      "name": "cjk_venue_name",
+      "location": "S堂",
+      "source": "jasmc",
+      "expected": {
+        "roomName": "S堂"
+      },
+      "note": "非 ASCII 教室名同样精确命中"
+    },
+    {
+      "name": "jasdm_shape_rejected",
+      "location": "ASLN0101",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "默认通道拒绝教室代码形态"
+    },
+    {
+      "name": "jasdm_shape_rejected_other",
+      "location": "NJK0203",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "代码形态一律拒绝"
+    },
+    {
+      "name": "explicit_jasdm_channel",
+      "location": "ASLN0101",
+      "source": "jasdm",
+      "expected": {
+        "roomName": "N-101"
+      },
+      "note": "显式 jasdm 通道走代码全等表"
+    },
+    {
+      "name": "explicit_jasdm_channel_other",
+      "location": "njk0203",
+      "source": "jasdm",
+      "expected": {
+        "roomName": "NE-203"
+      },
+      "note": "代码通道不区分大小写"
+    },
+    {
+      "name": "explicit_jasdm_unknown_code",
+      "location": "ASLS0201",
+      "source": "jasdm",
+      "expected": {
+        "roomName": null
+      },
+      "note": "没登记的代码查不到"
+    },
+    {
+      "name": "empty_location",
+      "location": "",
+      "source": "jasmc",
+      "expected": {
+        "roomName": null
+      },
+      "note": "空地点不命中"
+    }
+  ],
+  "fallbackCases": [
+    {
+      "name": "matched_room_wins",
+      "location": "N-101",
+      "allowFallback": true,
+      "fallbackEnabled": true,
+      "expected": {
+        "roomName": "N-101",
+        "latitude": 30.11,
+        "longitude": 103.11,
+        "accuracy": 30
+      },
+      "note": "命中教室时不看兜底"
+    },
+    {
+      "name": "fallback_enabled",
+      "location": "体育馆",
+      "allowFallback": true,
+      "fallbackEnabled": true,
+      "expected": {
+        "roomName": "fallback",
+        "latitude": 30.99,
+        "longitude": 103.99,
+        "accuracy": 30
+      },
+      "note": "未登记且兜底启用 -> 兜底坐标"
+    },
+    {
+      "name": "fallback_disabled_by_flag",
+      "location": "体育馆",
+      "allowFallback": false,
+      "fallbackEnabled": true,
+      "expected": {
+        "roomName": null,
+        "latitude": null,
+        "longitude": null,
+        "accuracy": null
+      },
+      "note": "显式禁兜底：不给任何坐标"
+    },
+    {
+      "name": "fallback_disabled_by_config",
+      "location": "体育馆",
+      "allowFallback": true,
+      "fallbackEnabled": false,
+      "expected": {
+        "roomName": null,
+        "latitude": null,
+        "longitude": null,
+        "accuracy": null
+      },
+      "note": "配置禁用兜底同样不给坐标"
+    }
+  ],
+  "builtinRoomCases": [
+    {
+      "name": "builtin_BX-109",
+      "location": "BX-109",
+      "expected": {
+        "roomName": "BX-109"
+      }
+    },
+    {
+      "name": "builtin_BW-201",
+      "location": "BW-201",
+      "expected": {
+        "roomName": "BW-201"
+      }
+    },
+    {
+      "name": "builtin_BS-355",
+      "location": "BS-355",
+      "expected": {
+        "roomName": "BS-355"
+      }
+    },
+    {
+      "name": "builtin_BS-224",
+      "location": "BS-224",
+      "expected": {
+        "roomName": "BS-224"
+      }
+    },
+    {
+      "name": "builtin_M-222",
+      "location": "M-222",
+      "expected": {
+        "roomName": "M-222"
+      }
+    },
+    {
+      "name": "builtin_H-204",
+      "location": "H-204",
+      "expected": {
+        "roomName": "H-204"
+      }
+    },
+    {
+      "name": "builtin_cjk",
+      "location": "群言堂",
+      "expected": {
+        "roomName": "群言堂"
+      }
+    },
+    {
+      "name": "builtin_case_insensitive",
+      "location": "bx-109",
+      "expected": {
+        "roomName": "BX-109"
+      }
+    },
+    {
+      "name": "builtin_unregistered_same_prefix",
+      "location": "BX-999",
+      "expected": {
+        "roomName": null
+      },
+      "note": "同前缀但未登记：不猜楼"
+    },
+    {
+      "name": "builtin_empty",
+      "location": "",
+      "expected": {
+        "roomName": null
+      }
+    }
+  ],
+  "autoScanCases": [
+    {
+      "name": "mixed_known_and_unknown",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "BX-109",
+            "kbid": "KB1"
+          },
+          {
+            "jasmc": "TY-101",
+            "kbid": "KB2"
+          },
+          {
+            "jasmc": "TY-203",
+            "kbid": "KB3"
+          },
+          {
+            "jasmc": "体育馆",
+            "kbid": "KB4"
+          },
+          {
+            "jasmc": "ASLM0222",
+            "kbid": "KB5"
+          },
+          {
+            "jasmc": "  ",
+            "kbid": "KB6"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRooms": [
+          "ASLM0222",
+          "TY-101",
+          "TY-203",
+          "体育馆"
+        ]
+      },
+      "note": "#160：无分隔符代码 ASLM0222 不再被过滤成无法绑定，与未知教室一并扫出；仅空白忽略"
+    },
+    {
+      "name": "only_known",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "BS-355",
+            "kbid": "KB1"
+          }
+        ],
+        "changeSchedule": [
+          {
+            "jasmc": "群言堂",
+            "kbid": "KB2"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRooms": []
+      },
+      "note": "全部已登记"
+    },
+    {
+      "name": "change_schedule_counted",
+      "schedule": {
+        "theorySchedule": [],
+        "changeSchedule": [
+          {
+            "jasmc": "XX-101",
+            "kbid": "KB1"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRooms": [
+          "XX-101"
+        ]
+      },
+      "note": "调课同样参与扫描"
+    },
+    {
+      "name": "dedup_same_room",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "TY-101",
+            "kbid": "KB1"
+          },
+          {
+            "jasmc": "TY-101",
+            "kbid": "KB2"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRooms": [
+          "TY-101"
+        ]
+      },
+      "note": "同一间教室只列一次"
+    },
+    {
+      "name": "all_blank_or_code",
+      "schedule": {
+        "theorySchedule": [
+          {
+            "jasmc": "",
+            "kbid": "KB1"
+          },
+          {
+            "jasmc": "ASLM0222",
+            "kbid": "KB2"
+          }
+        ]
+      },
+      "expected": {
+        "pendingRooms": [
+          "ASLM0222"
+        ]
+      },
+      "note": "#160：空白不产生待配项，无分隔符教室代码 ASLM0222 允许进入待配/绑定"
+    }
+  ],
+  "coordTransform": {
+    "constants": {
+      "A": 6378245.0,
+      "EE": 0.006693421622965943
+    },
+    "outOfChinaBounds": {
+      "lngMin": 72.004,
+      "lngMax": 137.8347,
+      "latMin": 0.8293,
+      "latMax": 55.8271
+    },
+    "note": "系数字面量与 0.1.0 原型（prototype-0.1.0 标签）的 index.html:1018-1055 完全一致；下面是它算出的参考值（由同一份 JS 实现产出）。",
+    "cases": [
+      {
+        "name": "campus_bx_reference",
+        "lat": 30.56815,
+        "lng": 103.96942,
+        "expectedGcjToWgs": {
+          "lat": 30.5708587911127,
+          "lng": 103.96722545979667
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.5654412088873,
+          "lng": 103.97161454020333
+        },
+        "expectedOffsetMeters": 367.24408024737096
+      },
+      {
+        "name": "campus_bs_reference",
+        "lat": 30.56782,
+        "lng": 103.97128,
+        "expectedGcjToWgs": {
+          "lat": 30.57052392724014,
+          "lng": 103.969079400179
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.565116072759864,
+          "lng": 103.97348059982099
+        },
+        "expectedOffsetMeters": 367.1336656234003
+      },
+      {
+        "name": "campus_qyt_reference",
+        "lat": 30.56472,
+        "lng": 103.96987,
+        "expectedGcjToWgs": {
+          "lat": 30.567428800781734,
+          "lng": 103.96767414418024
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.56201119921827,
+          "lng": 103.97206585581976
+        },
+        "expectedOffsetMeters": 367.3212931957931
+      },
+      {
+        "name": "campus_m_reference",
+        "lat": 30.56484,
+        "lng": 103.96865,
+        "expectedGcjToWgs": {
+          "lat": 30.567551993783315,
+          "lng": 103.96645808582238
+        },
+        "expectedWgsToGcj": {
+          "lat": 30.562128006216685,
+          "lng": 103.97084191417761
+        },
+        "expectedOffsetMeters": 367.39663887336326
+      },
+      {
+        "name": "outside_china_tokyo",
+        "lat": 35.6812,
+        "lng": 139.7671,
+        "expectedGcjToWgs": {
+          "lat": 35.6812,
+          "lng": 139.7671
+        },
+        "expectedWgsToGcj": {
+          "lat": 35.6812,
+          "lng": 139.7671
+        },
+        "expectedOffsetMeters": 0.0
+      },
+      {
+        "name": "outside_china_equator",
+        "lat": 0.5,
+        "lng": 100.0,
+        "expectedGcjToWgs": {
+          "lat": 0.5,
+          "lng": 100.0
+        },
+        "expectedWgsToGcj": {
+          "lat": 0.5,
+          "lng": 100.0
+        },
+        "expectedOffsetMeters": 0.0
+      }
+    ],
+    "offsetToleranceMeters": 0.05,
+    "coordinateToleranceDegrees": 1e-09
+  },
+  "buildingSource": "docs/shared-assets/buildings.js",
+  "buildings": [
+    {
+      "prefix": "BS",
+      "name": "博识楼",
+      "latitude": 30.5656754,
+      "longitude": 103.9730693,
+      "aliases": []
+    },
+    {
+      "prefix": "BX",
+      "name": "博学楼",
+      "latitude": 30.5660859,
+      "longitude": 103.9718406,
+      "aliases": []
+    },
+    {
+      "prefix": "BW",
+      "name": "博闻楼",
+      "latitude": 30.5663795,
+      "longitude": 103.9719655,
+      "aliases": []
+    },
+    {
+      "prefix": "M",
+      "name": "明德楼",
+      "latitude": 30.5656219,
+      "longitude": 103.9691558,
+      "aliases": []
+    },
+    {
+      "prefix": "H",
+      "name": "慧智楼",
+      "latitude": 30.565329,
+      "longitude": 103.968814,
+      "aliases": []
+    },
+    {
+      "prefix": "ZY",
+      "name": "智远楼",
+      "latitude": 30.5662135,
+      "longitude": 103.9683612,
+      "aliases": []
+    },
+    {
+      "prefix": "JZ",
+      "name": "电子信息学院",
+      "latitude": 30.5662402,
+      "longitude": 103.9736294,
+      "aliases": []
+    },
+    {
+      "prefix": "SY",
+      "name": "神韵楼",
+      "latitude": 30.5647346,
+      "longitude": 103.9716679,
+      "aliases": []
+    },
+    {
+      "prefix": "WY",
+      "name": "舞韵楼",
+      "latitude": 30.5645462,
+      "longitude": 103.9713018,
+      "aliases": []
+    },
+    {
+      "prefix": "XY",
+      "name": "心韵楼",
+      "latitude": 30.5648323,
+      "longitude": 103.9712397,
+      "aliases": []
+    },
+    {
+      "prefix": "QY",
+      "name": "琴韵楼",
+      "latitude": 30.5646604,
+      "longitude": 103.971014,
+      "aliases": []
+    },
+    {
+      "prefix": "JWY",
+      "name": "敬文园南楼",
+      "latitude": 30.5669145,
+      "longitude": 103.9632287,
+      "aliases": [
+        "敬文园"
+      ]
+    },
+    {
+      "prefix": "",
+      "name": "群言堂",
+      "latitude": 30.5650575,
+      "longitude": 103.96943,
+      "aliases": []
+    },
+    {
+      "prefix": "",
+      "name": "同辉堂",
+      "latitude": 30.5649406,
+      "longitude": 103.9696791,
+      "aliases": []
+    },
+    {
+      "prefix": "",
+      "name": "南区看台东",
+      "latitude": 30.5665937,
+      "longitude": 103.9658266,
+      "aliases": [
+        "田径场（南区）",
+        "田径场(南区)",
+        "田径场南区"
+      ]
+    }
+  ],
+  "prefixCases": [
+    {
+      "name": "大写 BX",
+      "location": "BX-202",
+      "expectedBuilding": "博学楼"
+    },
+    {
+      "name": "小写 bx",
+      "location": "bx-202",
+      "expectedBuilding": "博学楼"
+    },
+    {
+      "name": "混合大小写带空白",
+      "location": "  Bs-217 ",
+      "expectedBuilding": "博识楼"
+    },
+    {
+      "name": "无连字符",
+      "location": "bw411",
+      "expectedBuilding": "博闻楼"
+    },
+    {
+      "name": "单字母 M",
+      "location": "M-222",
+      "expectedBuilding": "明德楼"
+    },
+    {
+      "name": "单字母 H",
+      "location": "h-302",
+      "expectedBuilding": "慧智楼"
+    },
+    {
+      "name": "智远楼",
+      "location": "ZY-301",
+      "expectedBuilding": "智远楼"
+    },
+    {
+      "name": "电子信息学院",
+      "location": "JZ-105",
+      "expectedBuilding": "电子信息学院"
+    },
+    {
+      "name": "神韵楼",
+      "location": "SY-201",
+      "expectedBuilding": "神韵楼"
+    },
+    {
+      "name": "舞韵楼",
+      "location": "WY-101",
+      "expectedBuilding": "舞韵楼"
+    },
+    {
+      "name": "心韵楼",
+      "location": "XY-102",
+      "expectedBuilding": "心韵楼"
+    },
+    {
+      "name": "琴韵楼",
+      "location": "QY-103",
+      "expectedBuilding": "琴韵楼"
+    },
+    {
+      "name": "敬文园 JWY",
+      "location": "JWY-201",
+      "expectedBuilding": "敬文园南楼"
+    },
+    {
+      "name": "敬文园小写无连字符",
+      "location": "jwy304",
+      "expectedBuilding": "敬文园南楼"
+    },
+    {
+      "name": "教务简称敬文园",
+      "location": "敬文园",
+      "expectedBuilding": "敬文园南楼"
+    },
+    {
+      "name": "教务原样群言堂",
+      "location": "群言堂",
+      "expectedBuilding": "群言堂"
+    },
+    {
+      "name": "教务原样同辉堂",
+      "location": "同辉堂",
+      "expectedBuilding": "同辉堂"
+    },
+    {
+      "name": "田径场全角括号",
+      "location": "田径场（南区）",
+      "expectedBuilding": "南区看台东"
+    },
+    {
+      "name": "田径场半角括号",
+      "location": "田径场(南区)",
+      "expectedBuilding": "南区看台东"
+    },
+    {
+      "name": "田径场带空白",
+      "location": " 田径场（南区） ",
+      "expectedBuilding": "南区看台东"
+    },
+    {
+      "name": "同前缀不同字母不猜楼",
+      "location": "MY-101",
+      "expectedBuilding": null
+    },
+    {
+      "name": "未登记前缀",
+      "location": "QQ-101",
+      "expectedBuilding": null
+    },
+    {
+      "name": "未登记场馆",
+      "location": "体育馆",
+      "expectedBuilding": null
+    },
+    {
+      "name": "空白",
+      "location": "   ",
+      "expectedBuilding": null
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ 深色系统 splash：全透明占位图标 + 与深色冷启动渐变顶端同色的底。
+         与 values-v31/themes.xml 的浅色版本同构，只把父主题换成深色、颜色走 values-night。 -->
+    <style name="Theme.SwunAci" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_window_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/swun_splash_blank</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_window_background</item>
+    </style>
+</resources>

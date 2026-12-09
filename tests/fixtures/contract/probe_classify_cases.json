@@ -1,0 +1,700 @@
+{
+  "schemaVersion": 1,
+  "description": "四态健康分类、querySigninDetail 归一与 queryCurrentLesson 选择的共享契约向量（双端同源：tools/signer.py:classify_probe_response / parse_signin_detail_status / select_current_activity）",
+  "healthStates": [
+    "OK",
+    "RUSHI_BLOCKED",
+    "SESSION_EXPIRED",
+    "API_ERROR"
+  ],
+  "probeCases": [
+    {
+      "name": "status_null",
+      "response": {
+        "status": null,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "RUSHI_BLOCKED"
+      },
+      "note": "status 缺失/null = 传输层没拿到响应 -> rushi_blocked"
+    },
+    {
+      "name": "status_minus_one",
+      "response": {
+        "status": -1,
+        "json": null,
+        "raw": "EXC: net::ERR_EMPTY_RESPONSE"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "RUSHI_BLOCKED"
+      },
+      "note": "fetch 抛异常（-1）-> rushi_blocked"
+    },
+    {
+      "name": "status_412",
+      "response": {
+        "status": 412,
+        "json": null,
+        "raw": "<html>412</html>"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "RUSHI_BLOCKED"
+      },
+      "note": "412 瑞数挑战未通过"
+    },
+    {
+      "name": "status_400_empty_body",
+      "response": {
+        "status": 400,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "RUSHI_BLOCKED"
+      },
+      "note": "400 空体（指纹不匹配）-> rushi_blocked"
+    },
+    {
+      "name": "status_400_empty_body_with_require_user",
+      "response": {
+        "status": 400,
+        "json": null,
+        "raw": "   "
+      },
+      "requireUser": true,
+      "expected": {
+        "state": "RUSHI_BLOCKED"
+      },
+      "note": "空白 raw 同样算空体"
+    },
+    {
+      "name": "status_301",
+      "response": {
+        "status": 301,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "301 跳转"
+    },
+    {
+      "name": "status_302",
+      "response": {
+        "status": 302,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "302 跳转 CAS"
+    },
+    {
+      "name": "status_401",
+      "response": {
+        "status": 401,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "401"
+    },
+    {
+      "name": "status_403",
+      "response": {
+        "status": 403,
+        "json": null,
+        "raw": ""
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "403"
+    },
+    {
+      "name": "html_login_page_marker_html",
+      "response": {
+        "status": 200,
+        "json": null,
+        "raw": "<html><body>login</body></html>"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "非 JSON 且正文是 HTML 登录页"
+    },
+    {
+      "name": "html_login_page_marker_authserver",
+      "response": {
+        "status": 200,
+        "json": null,
+        "raw": "redirecting to authserver.swun.edu.cn"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "出现 authserver 标记"
+    },
+    {
+      "name": "html_login_page_marker_form",
+      "response": {
+        "status": 200,
+        "json": null,
+        "raw": "  <form id=\"login\" action=\"/authserver/login\">"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "出现 <form 标记"
+    },
+    {
+      "name": "other_non_200",
+      "response": {
+        "status": 500,
+        "json": null,
+        "raw": "internal error"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "API_ERROR"
+      },
+      "note": "其它非 200 -> api_error（可等下一轮）"
+    },
+    {
+      "name": "non_json_http_200",
+      "response": {
+        "status": 200,
+        "json": null,
+        "raw": "not-json-at-all"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "API_ERROR"
+      },
+      "note": "HTTP 200 但不是 JSON 对象"
+    },
+    {
+      "name": "non_json_http_200_json_array",
+      "response": {
+        "status": 200,
+        "json": null,
+        "raw": "[1,2,3]"
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "API_ERROR"
+      },
+      "note": "顶层是数组同样不是对象"
+    },
+    {
+      "name": "loginout_flag_int",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "loginOutFlag": 1
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "loginOutFlag=1（整数）"
+    },
+    {
+      "name": "loginout_flag_string",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "loginOutFlag": "1"
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "loginOutFlag=\"1\"（字符串）"
+    },
+    {
+      "name": "loginout_flag_in_data",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "data": {
+            "loginOutFlag": 1
+          }
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "data 内的 loginOutFlag=1 同样判失效"
+    },
+    {
+      "name": "loginout_flag_zero_is_ok",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "loginOutFlag": 0
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "OK"
+      },
+      "note": "loginOutFlag=0 是正常"
+    },
+    {
+      "name": "code_401",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 401
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "业务 code=401"
+    },
+    {
+      "name": "code_403",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 403
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "业务 code=403"
+    },
+    {
+      "name": "code_500",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 500,
+          "msg": "boom"
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "API_ERROR"
+      },
+      "note": "code 非 200 -> api_error"
+    },
+    {
+      "name": "code_missing_is_ok",
+      "response": {
+        "status": 200,
+        "json": {
+          "data": {
+            "usertype": "90001",
+            "xh": "200000000001"
+          }
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "OK"
+      },
+      "note": "code 缺失视为成功（部分端点不返回 code）"
+    },
+    {
+      "name": "require_user_missing_both",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "data": {}
+        },
+        "raw": null
+      },
+      "requireUser": true,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "requireUser 且 data 为空对象 -> 缺 usertype/xh"
+    },
+    {
+      "name": "require_user_empty_data_masks_stale_top_level",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "data": {},
+          "usertype": "90001",
+          "xh": "200000000001"
+        },
+        "raw": null
+      },
+      "requireUser": true,
+      "expected": {
+        "state": "SESSION_EXPIRED"
+      },
+      "note": "data 是空对象时**必须**只看 data —— 顶层的残留 usertype/xh 不能把已登出的响应救成 OK"
+    },
+    {
+      "name": "require_user_present",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "data": {
+            "usertype": "90001",
+            "xh": "200000000001"
+          }
+        },
+        "raw": null
+      },
+      "requireUser": true,
+      "expected": {
+        "state": "OK"
+      },
+      "note": "usertype 存在即认为已登录（xh 缺失也不算失效）"
+    },
+    {
+      "name": "require_user_top_level_when_no_data",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "usertype": "90001"
+        },
+        "raw": null
+      },
+      "requireUser": true,
+      "expected": {
+        "state": "OK"
+      },
+      "note": "data 不是对象时退回顶层字段"
+    },
+    {
+      "name": "plain_ok",
+      "response": {
+        "status": 200,
+        "json": {
+          "code": 200,
+          "msg": "操作成功",
+          "data": {
+            "x": 1
+          }
+        },
+        "raw": null
+      },
+      "requireUser": false,
+      "expected": {
+        "state": "OK"
+      },
+      "note": "正常响应"
+    }
+  ],
+  "signinDetailCases": [
+    {
+      "name": "signed_int",
+      "data": {
+        "signStatus": 1
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "SIGNED",
+        "signStatus": 1
+      },
+      "note": "整数 1 = 已签"
+    },
+    {
+      "name": "signed_string",
+      "data": {
+        "signStatus": "1"
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "SIGNED",
+        "signStatus": 1
+      },
+      "note": "字符串 \"1\" = 已签（去空白后）"
+    },
+    {
+      "name": "signed_string_spaces",
+      "data": {
+        "signStatus": " 1 "
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "SIGNED",
+        "signStatus": 1
+      },
+      "note": "字符串两端空白被裁掉"
+    },
+    {
+      "name": "unsigned_int",
+      "data": {
+        "signStatus": 0
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "UNSIGNED",
+        "signStatus": 0
+      },
+      "note": "整数 0 = 未签"
+    },
+    {
+      "name": "unsigned_string",
+      "data": {
+        "signStatus": "0"
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "UNSIGNED",
+        "signStatus": 0
+      },
+      "note": "字符串 \"0\" = 未签"
+    },
+    {
+      "name": "boolean_true_trap",
+      "data": {
+        "signStatus": true
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "布尔 true 是 Python int 的子类陷阱：必须显式判 INVALID，绝不能当已签"
+    },
+    {
+      "name": "boolean_false_trap",
+      "data": {
+        "signStatus": false
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "布尔 false 同样 INVALID"
+    },
+    {
+      "name": "error_key",
+      "data": {
+        "_error": "querySigninDetail 采集失败"
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "带 _error 键 = 采集失败，无法判定"
+    },
+    {
+      "name": "call_failed",
+      "data": null,
+      "ok": false,
+      "error": "HTTP 500",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "调用失败 -> INVALID（fail closed）"
+    },
+    {
+      "name": "data_not_dict",
+      "data": [
+        "x"
+      ],
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "data 不是对象 -> INVALID"
+    },
+    {
+      "name": "sign_status_missing",
+      "data": {},
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "signStatus 缺失 -> INVALID（不猜未签）"
+    },
+    {
+      "name": "sign_status_out_of_range_int",
+      "data": {
+        "signStatus": 2
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "整数越界 -> INVALID"
+    },
+    {
+      "name": "sign_status_unknown_string",
+      "data": {
+        "signStatus": "yes"
+      },
+      "ok": true,
+      "error": "",
+      "expected": {
+        "state": "INVALID",
+        "signStatus": null
+      },
+      "note": "无法识别的字符串 -> INVALID"
+    }
+  ],
+  "lessonCases": [
+    {
+      "name": "newest_not_ended",
+      "data": {
+        "activityList": [
+          {
+            "activityId": "ACT-OLDER",
+            "isEnd": false,
+            "createTime": "2026-11-25T01:00:00+00:00"
+          },
+          {
+            "activityId": "ACT-LATEST",
+            "isEnd": null,
+            "createTime": "2026-11-25T02:00:00+00:00"
+          },
+          {
+            "activityId": "ACT-ENDED",
+            "isEnd": true,
+            "createTime": "2026-11-25T10:00:00+00:00"
+          }
+        ]
+      },
+      "expected": {
+        "activityId": "ACT-LATEST"
+      },
+      "note": "isEnd != true 里取 createTime 最大的一个；isEnd 缺失(null) 也算进行中"
+    },
+    {
+      "name": "all_ended",
+      "data": {
+        "activityList": [
+          {
+            "activityId": "ACT-ENDED",
+            "isEnd": true,
+            "createTime": "2026-11-25T10:00:00+00:00"
+          }
+        ]
+      },
+      "expected": {
+        "activityId": null
+      },
+      "note": "全部已结束 -> 没有进行中活动"
+    },
+    {
+      "name": "blank_activity_id_skipped",
+      "data": {
+        "activityList": [
+          {
+            "activityId": "   ",
+            "isEnd": false,
+            "createTime": "2026-11-25T09:00:00+00:00"
+          },
+          {
+            "activityId": "ACT-OK",
+            "isEnd": false,
+            "createTime": "2026-11-25T08:00:00+00:00"
+          }
+        ]
+      },
+      "expected": {
+        "activityId": "ACT-OK"
+      },
+      "note": "activityId 空白的条目被跳过"
+    },
+    {
+      "name": "activity_list_missing",
+      "data": {},
+      "expected": {
+        "activityId": null
+      },
+      "note": "activityList 缺失 -> 无活动"
+    },
+    {
+      "name": "activity_list_not_list",
+      "data": {
+        "activityList": "bad"
+      },
+      "expected": {
+        "activityId": null
+      },
+      "note": "activityList 形态不对 -> 无活动"
+    },
+    {
+      "name": "data_is_list",
+      "data": [],
+      "expected": {
+        "activityId": null
+      },
+      "note": "data 不是对象 -> 无活动"
+    },
+    {
+      "name": "junk_items_ignored",
+      "data": {
+        "activityList": [
+          "bad-item",
+          {
+            "activityId": "ACT-OK",
+            "isEnd": false,
+            "createTime": "2026-11-25T08:00:00+00:00"
+          }
+        ]
+      },
+      "expected": {
+        "activityId": "ACT-OK"
+      },
+      "note": "非对象条目被跳过"
+    }
+  ]
+}

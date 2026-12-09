@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色冷启动窗口底色：与深色冷启动渐变顶端 #171314 同色（色值口径见 AppPalette 的 splashTop）。
+         系统 splash（API 31+）在进程启动前就画这一层，所以资源里必须有深色版本；
+         用户在「我的 → 外观」里手动选深色但系统仍是浅色时，这一帧仍由系统按系统深浅决定，
+         随后 App 自己写窗口底色与冷启动层会切到用户选择。 -->
+    <color name="splash_window_background">#171314</color>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose 负责全部 UI 主题；这里只需要一个无 ActionBar 的系统主题壳。
+         API 31 以下没有系统 splash，窗口底色先铺成与冷启动层顶端同色，避免先闪白。
+         API 31+ 的同名 style 在 values-v31 里整份替换这一份，那边要再写一次窗口底色。 -->
+    <style name="Theme.SwunAci" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_window_background</item>
+        <!-- 起始窗口（系统 splash / 冷启动前置窗口）也要用深色图标，
+             否则浅色 splash 上会出现看不见的白色状态栏图标。运行期由 enableEdgeToEdge 接管。 -->
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

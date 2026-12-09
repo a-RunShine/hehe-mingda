@@ -1,0 +1,176 @@
+package edu.swun.aci.app.ui.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.PathParser
+
+/** 轻量文字按钮的点击修饰（默认涟漪，便于看出「可点」）。 */
+fun Modifier.androidClickable(onClick: () -> Unit): Modifier = clickable(onClick = onClick)
+
+/** 引导 / 登录共用的页内顶栏：返回单独一行 54dp，标题区在其下（v3.34.1 的布局决定）。 */
+@Composable
+fun FlowTopBar(onBack: (() -> Unit)?) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .padding(start = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onBack,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) { ChevronBack() }
+        }
+    }
+}
+
+/**
+ * 原型 SVG 线标，24 单位画布。圆和圆角矩形都收成 path，登录、引导、档案和「我的」共用这一支。
+ * 描边按画布缩放折算，屏幕上仍是 [strokeWidth]。
+ */
+object LineIcons {
+    const val LOCK =
+        "M8 10H16A3 3 0 0 1 19 13V17A3 3 0 0 1 16 20H8A3 3 0 0 1 5 17V13A3 3 0 0 1 8 10Z" +
+            "M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10M12 14v2.5"
+    const val LOGIN_USER =
+        "M8.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M5 20c.6-4 3.2-6 7-6s6.4 2 7 6"
+    const val EYE =
+        "M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" +
+            "M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"
+    const val EYE_OFF =
+        "m4 4 16 16M10.6 6.1c.5-.1.9-.1 1.4-.1 6.1 0 9.5 6 9.5 6a17 17 0 0 1-2.2 2.9" +
+            "M6.2 7.3A16.5 16.5 0 0 0 2.5 12s3.4 6 9.5 6c1.5 0 2.8-.4 4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"
+    const val CAL =
+        "M6.8 5.2H17.2A3.2 3.2 0 0 1 20.4 8.4V17.2A3.2 3.2 0 0 1 17.2 20.4H6.8" +
+            "A3.2 3.2 0 0 1 3.6 17.2V8.4A3.2 3.2 0 0 1 6.8 5.2Z" +
+            "M3.6 10.2h16.8M8.4 3.2v4M15.6 3.2v4"
+    const val CLOCK = "M3.6 12a8.4 8.4 0 1 0 16.8 0a8.4 8.4 0 1 0-16.8 0M12 7.4V12l3.2 2"
+    const val PIN =
+        "M12 21s7-6.1 7-11.2A7 7 0 0 0 5 9.8C5 14.9 12 21 12 21Z" +
+            "M9.6 9.6a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0"
+    const val GI_USER =
+        "M4.9 7.2a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0M3.9 20.6v-4.4h6.6l6.4-7.4"
+}
+
+@Composable
+fun LineSvgIcon(
+    pathData: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 24.dp,
+    strokeWidth: Dp = 1.8.dp,
+    viewport: Float = 24f,
+) {
+    val path = remember(pathData) {
+        PathParser.createPathFromPathData(pathData)!!.asComposePath()
+    }
+    Canvas(modifier.size(size)) {
+        val k = this.size.minDimension / viewport
+        val sw = strokeWidth.toPx() / k
+        withTransform({ scale(k, k, pivot = Offset.Zero) }) {
+            drawPath(
+                path,
+                color,
+                style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+    }
+}
+
+/** 裸折角 ‹：不套圈、无底、无阴影、无横杆尾巴（用户最后指定的形态）。 */
+@Composable
+fun ChevronBack() {
+    val color = SwunColors.BackInk
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .drawBehind {
+                val path = Path().apply {
+                    moveTo(size.width * 0.625f, size.height * 0.208f)
+                    lineTo(size.width * 0.333f, size.height * 0.5f)
+                    lineTo(size.width * 0.625f, size.height * 0.792f)
+                }
+                drawPath(
+                    path,
+                    color,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            },
+    )
+}
+
+/** 原型里的红色主按钮：渐变 + 圆角 16 + 50dp 高；禁用时灰。 */
+@Composable
+fun PrimaryButton(text: String, enabled: Boolean = true, loading: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Button(
+        onClick = { if (enabled && !loading) onClick() },
+        enabled = enabled && !loading,
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = SwunColors.Accent,
+            contentColor = SwunColors.OnAccent,
+            disabledContainerColor = SwunColors.DisabledBg,
+            disabledContentColor = SwunColors.DisabledInk,
+        ),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .background(
+                if (enabled) Brush.linearGradient(listOf(SwunColors.PrimaryStart, SwunColors.PrimaryEnd))
+                else Brush.linearGradient(listOf(SwunColors.DisabledBg, SwunColors.DisabledBg)),
+                shape,
+            ),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = SwunColors.OnAccent,
+                strokeWidth = 2.dp,
+            )
+            Text("  登录中", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+        }
+    }
+}

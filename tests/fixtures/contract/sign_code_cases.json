@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 1,
+  "description": "签到码解析（GENERAL / SCAN / NUMBER）、TOTP 推导、提交体与 checkAllowSign 查询串的共享契约向量",
+  "testOnlySecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+  "codeCases": [
+    {
+      "name": "general_empty_code",
+      "signinType": "GENERAL",
+      "detail": {},
+      "activityId": "ACT-1",
+      "expected": {
+        "code": "",
+        "source": "GENERAL"
+      },
+      "note": "GENERAL：code 恒为空串（不是 activityId，也不是 null）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "general_ignores_detail_code",
+      "signinType": "GENERAL",
+      "detail": {
+        "code": "SHOULD-NOT-BE-USED"
+      },
+      "activityId": "ACT-1",
+      "expected": {
+        "code": "",
+        "source": "GENERAL"
+      },
+      "note": "GENERAL 即使 detail 带 code 也不使用",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "scan_detail_code",
+      "signinType": "SCAN",
+      "detail": {
+        "code": "ACT-XYZ"
+      },
+      "activityId": "ACT-XYZ",
+      "expected": {
+        "code": "ACT-XYZ",
+        "source": "DETAIL_CODE"
+      },
+      "note": "SCAN：提交 detail.code（实测与 activityId 同值，但依据是 detail）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "scan_detail_code_trimmed",
+      "signinType": "SCAN",
+      "detail": {
+        "code": "  ACT-SCAN-2  "
+      },
+      "activityId": "ACT-2",
+      "expected": {
+        "code": "ACT-SCAN-2",
+        "source": "DETAIL_CODE"
+      },
+      "note": "detail.code 两端空白被裁掉",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "scan_missing_code_falls_back",
+      "signinType": "SCAN",
+      "detail": {},
+      "activityId": "ACT-3",
+      "expected": {
+        "code": "ACT-3",
+        "source": "ACTIVITY_ID"
+      },
+      "note": "detail.code 缺失 -> 回退 activityId，绝不发空串",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "scan_blank_code_falls_back",
+      "signinType": "SCAN",
+      "detail": {
+        "code": "   "
+      },
+      "activityId": "ACT-4",
+      "expected": {
+        "code": "ACT-4",
+        "source": "ACTIVITY_ID"
+      },
+      "note": "detail.code 只有空白 -> 等同缺失",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "scan_null_code_falls_back",
+      "signinType": "SCAN",
+      "detail": {
+        "code": null
+      },
+      "activityId": "ACT-5",
+      "expected": {
+        "code": "ACT-5",
+        "source": "ACTIVITY_ID"
+      },
+      "note": "detail.code 为 null -> 回退 activityId",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_static_numcode",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "1234"
+      },
+      "activityId": "ACT-6",
+      "expected": {
+        "code": "1234",
+        "source": "NUMCODE"
+      },
+      "note": "无 totpSecret -> 直接用服务端下发的静态 numcode",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_numcode_trimmed",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": " 5678 "
+      },
+      "activityId": "ACT-7",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "numcode 两端空白被裁掉",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_fallback_interval_0",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "5678",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": 0
+      },
+      "activityId": "ACT-FB",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "refreshInterval 非法/<=0 -> 回退 numcode（不抛错）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_fallback_interval_-5",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "5678",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": -5
+      },
+      "activityId": "ACT-FB",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "refreshInterval 非法/<=0 -> 回退 numcode（不抛错）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_fallback_interval_bad",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "5678",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": "bad"
+      },
+      "activityId": "ACT-FB",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "refreshInterval 非法/<=0 -> 回退 numcode（不抛错）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_fallback_interval_None",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "5678",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": null
+      },
+      "activityId": "ACT-FB",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "refreshInterval 非法/<=0 -> 回退 numcode（不抛错）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_fallback_interval_False",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "5678",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": false
+      },
+      "activityId": "ACT-FB",
+      "expected": {
+        "code": "5678",
+        "source": "NUMCODE"
+      },
+      "note": "refreshInterval 非法/<=0 -> 回退 numcode（不抛错）",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_no_numcode_interval_0",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": 0
+      },
+      "activityId": "ACT-FB2",
+      "expected": {
+        "code": "0864",
+        "source": "TOTP"
+      },
+      "note": "有 secret 但无 numcode 且 interval 非法 -> 按 30 秒周期算 TOTP",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_no_numcode_interval_-1",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": -1
+      },
+      "activityId": "ACT-FB2",
+      "expected": {
+        "code": "0864",
+        "source": "TOTP"
+      },
+      "note": "有 secret 但无 numcode 且 interval 非法 -> 按 30 秒周期算 TOTP",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_no_numcode_interval_bad",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": "bad"
+      },
+      "activityId": "ACT-FB2",
+      "expected": {
+        "code": "0864",
+        "source": "TOTP"
+      },
+      "note": "有 secret 但无 numcode 且 interval 非法 -> 按 30 秒周期算 TOTP",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_no_numcode_interval_None",
+      "signinType": "NUMBER",
+      "detail": {
+        "numcode": "",
+        "totpSecret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+        "refreshInterval": null
+      },
+      "activityId": "ACT-FB2",
+      "expected": {
+        "code": "0864",
+        "source": "TOTP"
+      },
+      "note": "有 secret 但无 numcode 且 interval 非法 -> 按 30 秒周期算 TOTP",
+      "totpEpochSeconds": 1764115200
+    },
+    {
+      "name": "number_empty_everything",
+      "signinType": "NUMBER",
+      "detail": {},
+      "activityId": "ACT-8",
+      "expected": {
+        "code": "",
+        "source": "UNKNOWN"
+      },
+      "note": "既无 secret 也无 numcode -> 空串（调用方据此告警）",
+      "totpEpochSeconds": 1764115200
+    }
+  ],
+  "totpCases": [
+    {
+      "name": "totp_1764115200",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764115200,
+      "expected": "0864",
+      "note": "时间片起点（30 秒整）"
+    },
+    {
+      "name": "totp_1764115215",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764115215,
+      "expected": "0864",
+      "note": "同一时间片中点：结果与起点相同"
+    },
+    {
+      "name": "totp_1764115229",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764115229,
+      "expected": "0864",
+      "note": "同一时间片最后一秒"
+    },
+    {
+      "name": "totp_1764115230",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764115230,
+      "expected": "3097",
+      "note": "下一时间片起点：结果必须改变"
+    },
+    {
+      "name": "totp_1764115231",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764115231,
+      "expected": "3097",
+      "note": "下一时间片第二秒"
+    },
+    {
+      "name": "totp_1764116700",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 30,
+      "epochSeconds": 1764116700,
+      "expected": "1491",
+      "note": "更远的另一个时间片"
+    },
+    {
+      "name": "totp_period_60_1764115200",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 60,
+      "epochSeconds": 1764115200,
+      "expected": "2747",
+      "note": "60 秒周期：周期来自 refreshInterval，不是写死 30 秒"
+    },
+    {
+      "name": "totp_period_15_1764115201",
+      "secret": "ORJD22ZQOJUXIY3BNRXW4ZDFOJUXGZDF",
+      "periodSeconds": 15,
+      "epochSeconds": 1764115201,
+      "expected": "9964",
+      "note": "15 秒周期：周期来自 refreshInterval，不是写死 30 秒"
+    }
+  ],
+  "signRequestCases": [
+    {
+      "name": "general_payload",
+      "activityId": "ACT-1",
+      "signinType": "GENERAL",
+      "detail": {},
+      "region": {
+        "id": "BW_BX",
+        "latitude": 30.568142,
+        "longitude": 103.969406,
+        "accuracy": 30
+      },
+      "deviceId": "dev_test_mac",
+      "expected": {
+        "activityId": "ACT-1",
+        "accuracy": 30,
+        "latitude": 30.568142,
+        "longitude": 103.969406,
+        "code": "",
+        "mac": "dev_test_mac"
+      },
+      "note": "提交体字段固定为 activityId/accuracy/latitude/longitude/code/mac"
+    },
+    {
+      "name": "scan_payload",
+      "activityId": "ACT-1",
+      "signinType": "SCAN",
+      "detail": {
+        "code": "ACT-1"
+      },
+      "region": {
+        "id": "BW_BX",
+        "latitude": 30.568142,
+        "longitude": 103.969406,
+        "accuracy": 30
+      },
+      "deviceId": "dev_test_mac",
+      "expected": {
+        "activityId": "ACT-1",
+        "accuracy": 30,
+        "latitude": 30.568142,
+        "longitude": 103.969406,
+        "code": "ACT-1",
+        "mac": "dev_test_mac"
+      },
+      "note": "SCAN 提交 detail.code"
+    }
+  ],
+  "checkAllowSignCases": [
+    {
+      "name": "query_with_coords_and_activity",
+      "course": {
+        "jxbid": "JXB-1",
+        "kbid": "KB-1",
+        "skxq": 3,
+        "ksjc": 1,
+        "jsjc": 2,
+        "kcm": "合成课程",
+        "jasmc": "BX-109"
+      },
+      "week": 13,
+      "coords": {
+        "latitude": 30.568142,
+        "longitude": 103.969406,
+        "accuracy": 30
+      },
+      "activityId": "ACT-1",
+      "expected": "signin/checkAllowSign?teachClassId=JXB-1&scheduleId=KB-1&week=13&weekDay=3&startNode=1&endNode=2&accuracy=30&latitude=30.568142&longitude=103.969406&activityId=ACT-1",
+      "note": "参数顺序与字段名即契约（服务端按名取值，但双端必须逐字一致）"
+    },
+    {
+      "name": "query_minimal",
+      "course": {
+        "jxbid": "JXB-1",
+        "kbid": "KB-1",
+        "skxq": 3,
+        "ksjc": 1,
+        "jsjc": 2,
+        "kcm": "合成课程",
+        "jasmc": "BX-109"
+      },
+      "week": 13,
+      "coords": null,
+      "activityId": null,
+      "expected": "signin/checkAllowSign?teachClassId=JXB-1&scheduleId=KB-1&week=13&weekDay=3&startNode=1&endNode=2",
+      "note": "无坐标/无 activityId 时不追加对应参数"
+    }
+  ]
+}

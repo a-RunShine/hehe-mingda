@@ -1,0 +1,408 @@
+package edu.swun.aci.clockin
+
+import edu.swun.aci.campus.fence.CampusFence
+import edu.swun.aci.campus.fence.FenceVerdict
+import edu.swun.aci.signer.Clock
+import edu.swun.aci.signer.RandomUnit
+import edu.swun.aci.signer.RunLog
+import edu.swun.aci.signer.session.HumanReason
+import edu.swun.aci.signer.session.SiteReadiness
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlin.random.Random
+
+/**
+ * `LateCheckInDuty` 的生产实现。
+ *
+ * 四条铁律（ADR-0013）在这里落地：
+ *  1. 每天动态查时段，不缓存跨天；
+ *  2. 提交前写持久化 `Attempting`，同一自然日最多提交一次；
+ *  3. `code == 0` 后必须二次核验，核验不到返回 `SubmittedUnverified`；
+ *  4. `code != 0` 一律 `NeedsHuman`，**绝不调用异常打卡接口**。
+ *
+ * 不读墙钟：`plan` 的 `now` 由调用方传入，`run` 用注入的 [Clock]。不读磁盘时间：
+ * 账本与随机种子经 [ClockInStore] 端口。延迟由闹钟规划器负责，这里不自己等待；
+ * 随机经 [RandomUnit]。
+ */
+class DefaultLateCheckInDuty(
+    private val gateway: ClockInGateway,
+    private val store: ClockInStore,
+    private val clock: Clock,
+    private val runLog: RunLog,
+    private val randomUnit: RandomUnit,
+) : LateCheckInDuty {
+
+    override suspend fun plan(today: LocalDate, now: LocalDateTime): ClockInPlan {
+        when (gateway.readiness()) {
+            is SiteReadiness.NeedsHuman -> return ClockInPlan.Unavailable(
+                ClockInUnavailable.SESSION_UNAVAILABLE,
+            )
+            is SiteReadiness.Ready -> Unit
+        }
+        val window = when (val lookup = lookupWindow(today)) {
+            is WindowLookup.Published -> lookup.window
+            WindowLookup.Absent -> return ClockInPlan.Unavailable(ClockInUnavailable.WINDOW_ABSENT)
+            WindowLookup.Failed -> return ClockInPlan.Unavailable(
+                ClockInUnavailable.WINDOW_NOT_PUBLISHED,
+            )
+        }
+        val status = safeStatus() ?: return ClockInPlan.Unavailable(ClockInUnavailable.UNKNOWN)
+        if (!status.isNeedClock) return ClockInPlan.Unavailable(ClockInUnavailable.NOT_NEEDED)
+        if (status.isClock) return ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE)
+        if (now.isAfter(endOfDay(window, today))) {
+            return ClockInPlan.Unavailable(ClockInUnavailable.WINDOW_CLOSED)
+        }
+        val config = store.loadConfig().normalized()
+        val seed = store.loadRandomSeed(today) ?: newSeed(today)
+        val targetAt = ClockInTiming.targetAt(today, window, config.maxDelayMinutes, seed)
+        val point = resolvePoint()
+        return ClockInPlan.Ready(date = today, window = window, targetAt = targetAt, point = point)
+    }
+
+    override suspend fun run(plan: ClockInPlan.Ready): ClockInOutcome {
+        val today = plan.date
+        val now = clock.currentLocalDateTime()
+        runLog.append("晚打卡：开始执行 ${today}（计划 ${plan.targetAt.toLocalTime()}）")
+
+        // 1) plan 不是授权：会话、时段、状态都必须重新查。
+        when (val readiness = gateway.readiness()) {
+            is SiteReadiness.NeedsHuman -> {
+                return ClockInOutcome.NeedsHuman(
+                    reason = readiness.reason.toClockInReason(),
+                    detail = ClockInRedaction.scrub(readiness.detail),
+                )
+            }
+            is SiteReadiness.Ready -> Unit
+        }
+
+        val window = when (val lookup = lookupWindow(today)) {
+            is WindowLookup.Published -> lookup.window
+            WindowLookup.Absent -> {
+                runLog.append("晚打卡：今天没有晚打卡时段，不提交")
+                return ClockInOutcome.OutsideWindow
+            }
+            WindowLookup.Failed -> return ClockInOutcome.Failed("晚打卡时段查询失败，本次不提交")
+        }
+        val status = safeStatus()
+            ?: return ClockInOutcome.Failed("晚打卡状态查询失败，本次不提交")
+        if (!status.isNeedClock) return ClockInOutcome.NotNeeded
+        if (status.isClock) {
+            // 状态查询本身也是一次核验：把昨天/刚才留下的 Attempting / Submitted 收口，
+            // 否则界面会一直停在「待核对」，尽管服务端已经说打过卡了。
+            closeLedgerByStatus(today, now)
+            return ClockInOutcome.AlreadyDone
+        }
+        if (!window.contains(now)) {
+            runLog.append("晚打卡：当前不在时段内（${window.start}–${window.end}），不提交")
+            return ClockInOutcome.OutsideWindow
+        }
+
+        // 2) 提交点只来自默认点或用户保存点，并在运行前做围栏校验。
+        val point = resolvePoint()
+        if (CampusFence.validate(point.toGcj()) is FenceVerdict.Outside) {
+            runLog.append("晚打卡：提交点不在校园围栏内，不提交")
+            return ClockInOutcome.OutsideFence
+        }
+
+        // 3) 账本：先看今天已经发生过什么。Attempting 必须**先核验**，不得直接重提。
+        //    账本键存在但解析失败时**不能当成「没写过」**：先核验记录，核验不到就转人工，
+        //    绝不再提交第二次（CODING_STANDARDS 第 3 条）。
+        val existing = try {
+            store.loadLedger(today)
+        } catch (corrupt: ClockInLedgerCorrupt) {
+            return handleCorruptLedger(today, now, point, corrupt)
+        }
+        if (existing != null) return resumeFromLedger(existing, today, now)
+
+        // 4) 写持久化 Attempting，**在发出任何提交请求之前**。
+        val attempting = ClockInLedgerEntry(
+            date = today,
+            attemptAt = now,
+            point = point,
+            phase = ClockInPhase.ATTEMPTING,
+            result = ClockInResult.PENDING,
+        )
+        store.saveLedger(attempting)
+        runLog.append("晚打卡：已写入 Attempting 账本")
+
+        // 5) 触发页面同款提交。
+        val triggered = try {
+            gateway.triggerCheckIn(point)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ClockInTriggerResult.TransportFailed(error.javaClass.simpleName)
+        }
+
+        return when (triggered) {
+            ClockInTriggerResult.Accepted -> finishAccepted(attempting, today)
+            is ClockInTriggerResult.BusinessRejected -> {
+                val detail = ClockInRedaction.scrub(
+                    "业务返回 code=${triggered.code}：" + triggered.message,
+                )
+                store.saveLedger(
+                    attempting.copy(
+                        phase = ClockInPhase.FAILED,
+                        result = ClockInResult.BUSINESS_REJECTED,
+                        detail = detail,
+                    ),
+                )
+                runLog.append("晚打卡：业务拒绝，转人工（code=${triggered.code}）")
+                ClockInOutcome.NeedsHuman(ClockInHumanReason.BUSINESS_REJECTED, detail)
+            }
+            is ClockInTriggerResult.Rejected -> {
+                val detail = ClockInRedaction.scrub(triggered.detail)
+                store.saveLedger(
+                    attempting.copy(
+                        phase = ClockInPhase.FAILED,
+                        result = ClockInResult.NEEDS_HUMAN,
+                        detail = detail,
+                    ),
+                )
+                ClockInOutcome.NeedsHuman(triggered.reason, detail)
+            }
+            is ClockInTriggerResult.TransportFailed -> {
+                val detail = ClockInRedaction.scrub(triggered.detail)
+                store.saveLedger(
+                    attempting.copy(
+                        phase = ClockInPhase.FAILED,
+                        result = ClockInResult.TRANSPORT_FAILED,
+                        detail = detail,
+                    ),
+                )
+                // 不重试提交：下一轮先查状态（若已落上，status().isClock 会先收口）。
+                runLog.append("晚打卡：提交传输失败，不重试")
+                ClockInOutcome.Failed(detail)
+            }
+        }
+    }
+
+    /**
+     * 账本损坏：先核验今天到底有没有记录，核验不到就转人工，**绝不重新提交**。
+     *
+     * 损坏本身已经是「同一自然日最多提交一次」这条规则的破口；再写一条 Attempting
+     * 等于把破口直接变成第二次提交。
+     */
+    private suspend fun handleCorruptLedger(
+        today: LocalDate,
+        now: LocalDateTime,
+        point: ClockInPoint,
+        error: ClockInLedgerCorrupt,
+    ): ClockInOutcome {
+        runLog.append("晚打卡：本地账本损坏（" + error.javaClass.simpleName + "），先核验，不重提")
+        val record = safeVerify(today)
+        if (record != null) {
+            store.saveLedger(
+                ClockInLedgerEntry(
+                    date = today,
+                    attemptAt = now,
+                    point = point,
+                    phase = ClockInPhase.VERIFIED,
+                    result = ClockInResult.SUCCESS,
+                    verifiedAt = now,
+                    detail = "账本损坏后核验到记录，已重新收口",
+                ),
+            )
+            return ClockInOutcome.Submitted(record)
+        }
+        return ClockInOutcome.NeedsHuman(
+            ClockInHumanReason.LEDGER_CORRUPT,
+            "本地账本损坏，本次没有提交；请先到官方入口核对今天是否已经打过卡",
+        )
+    }
+
+    /** 服务端 `isClock = true` 时收口未完成的账本，避免界面一直显示「待核对」。 */
+    private suspend fun closeLedgerByStatus(today: LocalDate, now: LocalDateTime) {
+        // 状态查询已经确认打过卡：账本损坏也不影响这个结论，忽略即可。
+        val existing = try {
+            store.loadLedger(today)
+        } catch (corrupt: ClockInLedgerCorrupt) {
+            runLog.append("晚打卡：账本损坏（" + corrupt.javaClass.simpleName + "），但服务端已确认打卡")
+            return
+        } ?: return
+        if (existing.phase != ClockInPhase.ATTEMPTING &&
+            existing.phase != ClockInPhase.SUBMITTED
+        ) {
+            return
+        }
+        store.saveLedger(
+            existing.copy(
+                phase = ClockInPhase.VERIFIED,
+                result = ClockInResult.SUCCESS,
+                verifiedAt = now,
+                detail = "状态查询确认今天已打卡",
+            ),
+        )
+    }
+
+    /** `Attempting` 后进程被杀：下一次运行先核验记录，确认已提交就不再提交。 */
+    private suspend fun resumeFromLedger(
+        entry: ClockInLedgerEntry,
+        today: LocalDate,
+        now: LocalDateTime,
+    ): ClockInOutcome = when (entry.phase) {
+        ClockInPhase.ATTEMPTING -> {
+            runLog.append("晚打卡：发现未完成的 Attempting，先核验记录")
+            val record = safeVerify(today)
+            if (record != null) {
+                store.saveLedger(
+                    entry.copy(
+                        phase = ClockInPhase.VERIFIED,
+                        result = ClockInResult.SUCCESS,
+                        verifiedAt = now,
+                        detail = "进程中断后核验到记录",
+                    ),
+                )
+                ClockInOutcome.Submitted(record)
+            } else {
+                // 不知道上次到底有没有落上；宁可让人去官方入口核对，也不冒第二次提交的风险。
+                ClockInOutcome.SubmittedUnverified(
+                    "上一次提交中断，核验未找到记录；未重复提交，请到官方入口核对",
+                )
+            }
+        }
+        ClockInPhase.VERIFIED -> ClockInOutcome.AlreadyDone
+        ClockInPhase.SUBMITTED -> ClockInOutcome.SubmittedUnverified(
+            "今天已提交，记录待核对",
+        )
+        ClockInPhase.FAILED -> when (entry.result) {
+            ClockInResult.TRANSPORT_FAILED -> ClockInOutcome.Failed(
+                entry.detail.ifBlank { "今天的提交传输失败，未重试" },
+            )
+            ClockInResult.BUSINESS_REJECTED -> ClockInOutcome.NeedsHuman(
+                ClockInHumanReason.BUSINESS_REJECTED,
+                entry.detail.ifBlank { "今天的提交被业务拒绝" },
+            )
+            ClockInResult.NEEDS_HUMAN -> ClockInOutcome.NeedsHuman(
+                ClockInHumanReason.UNKNOWN,
+                entry.detail.ifBlank { "今天的提交需要人工处理" },
+            )
+            else -> ClockInOutcome.Failed(entry.detail.ifBlank { "今天的提交失败" })
+        }
+    }
+
+    /** `code == 0` 之后必须核验；核验不到不显示成功。 */
+    private suspend fun finishAccepted(
+        attempting: ClockInLedgerEntry,
+        today: LocalDate,
+    ): ClockInOutcome {
+        val submittedAt = clock.currentLocalDateTime()
+        store.saveLedger(
+            attempting.copy(
+                phase = ClockInPhase.SUBMITTED,
+                result = ClockInResult.SUBMITTED_UNVERIFIED,
+                detail = "回包成功，等待核验",
+            ),
+        )
+        val record = safeVerify(today)
+        return if (record != null) {
+            val verifiedAt = clock.currentLocalDateTime()
+            store.saveLedger(
+                attempting.copy(
+                    phase = ClockInPhase.VERIFIED,
+                    result = ClockInResult.SUCCESS,
+                    verifiedAt = verifiedAt,
+                    detail = "已核验到当天记录",
+                ),
+            )
+            runLog.append("晚打卡：提交成功且已核验（提交于 ${submittedAt.toLocalTime()}）")
+            ClockInOutcome.Submitted(record)
+        } else {
+            runLog.append("晚打卡：提交回包成功，但核验不到记录")
+            ClockInOutcome.SubmittedUnverified("提交回包成功，但核验不到当天记录")
+        }
+    }
+
+    private suspend fun resolvePoint(): ClockInPoint =
+        store.loadPoint() ?: ClockInPoint.DEFAULT
+
+    private suspend fun newSeed(today: LocalDate): Long {
+        val seed = (randomUnit.next().coerceIn(0.0, 0.9999999999) * Long.MAX_VALUE).toLong()
+        store.saveRandomSeed(today, seed)
+        return seed
+    }
+
+    private sealed class WindowLookup {
+        data class Published(val window: ClockInWindow) : WindowLookup()
+        data object Absent : WindowLookup()
+        data object Failed : WindowLookup()
+    }
+
+    /**
+     * 区分「今天没有时段」与「时段查询失败」。
+     *
+     * 这两件事在界面上是两句不同的话（「今日无晚打卡时段」 vs 「时段未取到，可重试」），
+     * 压成一个 `null` 就只能猜。适配器用 [ClockInWindowUnavailable] 表示失败，
+     * 返回 `null` 表示服务端明确没有时段。
+     */
+    private suspend fun lookupWindow(today: LocalDate): WindowLookup = try {
+        gateway.window(today)?.let { WindowLookup.Published(it) } ?: WindowLookup.Absent
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: ClockInWindowUnavailable) {
+        runLog.append("晚打卡：时段查询失败（" + error.message.orEmpty() + "）")
+        WindowLookup.Failed
+    } catch (error: Exception) {
+        runLog.append("晚打卡：时段查询异常（" + error.javaClass.simpleName + "）")
+        WindowLookup.Failed
+    }
+
+    private suspend fun safeStatus(): ClockInStatusFacts? = try {
+        gateway.status()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        runLog.append("晚打卡：状态查询异常（" + error.javaClass.simpleName + "）")
+        null
+    }
+
+    private suspend fun safeVerify(today: LocalDate): ClockInRecord? = try {
+        gateway.verifyRecord(today)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        runLog.append("晚打卡：核验异常（" + error.javaClass.simpleName + "）")
+        null
+    }
+
+    private fun endOfDay(window: ClockInWindow, date: LocalDate): LocalDateTime =
+        LocalDateTime.of(date, window.end)
+
+    private fun HumanReason.toClockInReason(): ClockInHumanReason = when (this) {
+        HumanReason.NO_CREDENTIAL -> ClockInHumanReason.NO_CREDENTIAL
+        HumanReason.CREDENTIAL_CORRUPT -> ClockInHumanReason.CREDENTIAL_CORRUPT
+        HumanReason.CREDENTIAL_REJECTED -> ClockInHumanReason.CREDENTIAL_REJECTED
+        HumanReason.SHIELD_BLOCKED -> ClockInHumanReason.SHIELD_BLOCKED
+        HumanReason.SESSION_EXPIRED -> ClockInHumanReason.SESSION_EXPIRED
+        HumanReason.PAGE_CONTRACT_BROKEN -> ClockInHumanReason.PAGE_CONTRACT_BROKEN
+    }
+}
+
+/** `targetAt` 的纯计算：时段开始 + 有上限的随机延迟，且至少早于结束 15 分钟。 */
+object ClockInTiming {
+
+    /**
+     * @param seed 按日期持久化的随机种子；同一天重排必须得到同一个 [LocalDateTime]。
+     */
+    fun targetAt(
+        date: LocalDate,
+        window: ClockInWindow,
+        maxDelayMinutes: Int,
+        seed: Long,
+    ): LocalDateTime {
+        val start = LocalDateTime.of(date, window.start)
+        val end = LocalDateTime.of(date, window.end)
+        // 最迟提交时刻：结束前 15 分钟。窗口本身比 15 分钟还短时，退化为「一开始就提交」。
+        val latest = maxOf(start, end.minusMinutes(ClockInConfig.MIN_TAIL_MINUTES))
+        val availableMinutes = java.time.Duration.between(start, latest).toMinutes()
+        val upper = minOf(
+            maxDelayMinutes.coerceAtLeast(0).toLong(),
+            availableMinutes.coerceAtLeast(0L),
+        )
+        if (upper <= 0L) return start
+        val unit = Random(seed).nextDouble()
+        // 上限是闭区间：`upper = 10` 时允许抽到 10 分钟，而不是永远最多 9 分钟。
+        val delayMinutes = (unit * (upper + 1)).toLong().coerceAtMost(upper)
+        return start.plusMinutes(delayMinutes)
+    }
+}

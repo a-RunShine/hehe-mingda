@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 冷启动窗口的占位图标：全透明。
+     系统 splash 只能居中放大显示图标，启动页图标却在内容区 40.5%。
+     这里什么都不画，交给 Compose 第一帧从设计位淡入。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+    <size android:width="1dp" android:height="1dp" />
+</shape>

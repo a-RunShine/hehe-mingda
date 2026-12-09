@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 纯课表版同样只声明下限，不写死尺寸：宽 ≥ 200dp 时组件自己切双栏。 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_swun_canvas"
+    android:previewImage="@drawable/widget_preview_plain_2x2"
+    android:description="@string/widget_plain_2x2_description" />

@@ -1,0 +1,703 @@
+{
+  "schemaVersion": 1,
+  "description": "可签时段 CourseWindow / 连堂合并 / 时段补全的共享契约向量（双端同源：tools/signer.py:compute_course_window / build_window_spans / enrich_courses_with_info）",
+  "windowConfig": {
+    "beforeMinutes": 10,
+    "afterMinutes": 5
+  },
+  "computeCases": [
+    {
+      "name": "standard_window",
+      "now": "2026-11-25T09:00:00",
+      "course": {
+        "kssj": "10:00",
+        "jssj": "11:30"
+      },
+      "expected": {
+        "start": "2026-11-25T09:50:00",
+        "stop": "2026-11-25T11:35:00"
+      },
+      "note": "beforeMinutes=10 / afterMinutes=5：10:00-10min=09:50，11:30+5min=11:35"
+    },
+    {
+      "name": "now_exactly_at_window_start",
+      "now": "2026-11-25T09:50:00",
+      "course": {
+        "kssj": "10:00",
+        "jssj": "11:30"
+      },
+      "expected": {
+        "start": "2026-11-25T09:50:00",
+        "stop": "2026-11-25T11:35:00"
+      },
+      "note": "边界含等号：窗口起点自身在窗口内"
+    },
+    {
+      "name": "now_one_minute_before_window_start",
+      "now": "2026-11-25T09:49:00",
+      "course": {
+        "kssj": "10:00",
+        "jssj": "11:30"
+      },
+      "expected": {
+        "start": "2026-11-25T09:50:00",
+        "stop": "2026-11-25T11:35:00"
+      },
+      "note": "窗口外一分钟：仍返回当日默认窗口（不返回 null）"
+    },
+    {
+      "name": "now_exactly_at_window_stop",
+      "now": "2026-11-25T11:35:00",
+      "course": {
+        "kssj": "10:00",
+        "jssj": "11:30"
+      },
+      "expected": {
+        "start": "2026-11-25T09:50:00",
+        "stop": "2026-11-25T11:35:00"
+      },
+      "note": "边界含等号：窗口终点自身在窗口内"
+    },
+    {
+      "name": "now_one_minute_after_window_stop",
+      "now": "2026-11-25T11:36:00",
+      "course": {
+        "kssj": "10:00",
+        "jssj": "11:30"
+      },
+      "expected": {
+        "start": "2026-11-25T09:50:00",
+        "stop": "2026-11-25T11:35:00"
+      },
+      "note": "窗口外一分钟：仍返回当日默认窗口"
+    },
+    {
+      "name": "midnight_crossing_before_midnight",
+      "now": "2026-11-25T23:40:00",
+      "course": {
+        "kssj": "23:30",
+        "jssj": "00:30"
+      },
+      "expected": {
+        "start": "2026-11-25T23:20:00",
+        "stop": "2026-11-26T00:35:00"
+      },
+      "note": "jssj <= kssj 视为跨零点：结束落在次日 00:30，加 afterMinutes 后 00:35"
+    },
+    {
+      "name": "midnight_crossing_after_midnight",
+      "now": "2026-11-26T00:10:00",
+      "course": {
+        "kssj": "23:30",
+        "jssj": "00:30"
+      },
+      "expected": {
+        "start": "2026-11-25T23:20:00",
+        "stop": "2026-11-26T00:35:00"
+      },
+      "note": "零点之后仍命中同一段（前一日 23:30 起算）"
+    },
+    {
+      "name": "midnight_crossing_at_stop",
+      "now": "2026-11-26T00:35:00",
+      "course": {
+        "kssj": "23:30",
+        "jssj": "00:30"
+      },
+      "expected": {
+        "start": "2026-11-25T23:20:00",
+        "stop": "2026-11-26T00:35:00"
+      },
+      "note": "跨零点窗口终点边界"
+    },
+    {
+      "name": "missing_start_time",
+      "now": "2026-11-25T09:00:00",
+      "course": {
+        "jssj": "11:30"
+      },
+      "expected": null,
+      "note": "缺 kssj -> null，不猜"
+    },
+    {
+      "name": "malformed_time",
+      "now": "2026-11-25T09:00:00",
+      "course": {
+        "kssj": "25:99",
+        "jssj": "11:30"
+      },
+      "expected": null,
+      "note": "非法时刻 -> null"
+    },
+    {
+      "name": "empty_when_values",
+      "now": "2026-11-25T09:00:00",
+      "course": {
+        "kssj": "",
+        "jssj": ""
+      },
+      "expected": null,
+      "note": "空串 -> null"
+    },
+    {
+      "name": "timestamp_with_seconds",
+      "now": "2026-11-25T18:00:00",
+      "course": {
+        "kssj": "2026-11-25 19:00:00",
+        "jssj": "2026-11-25 21:25:00"
+      },
+      "expected": {
+        "start": "2026-11-25T18:50:00",
+        "stop": "2026-11-25T21:30:00"
+      },
+      "note": "带日期的时间戳只取时分"
+    },
+    {
+      "name": "iso_t_separator",
+      "now": "2026-11-25T07:00:00",
+      "course": {
+        "kssj": "2026-11-25T08:30:00",
+        "jssj": "2026-11-25T10:05:00"
+      },
+      "expected": {
+        "start": "2026-11-25T08:20:00",
+        "stop": "2026-11-25T10:10:00"
+      },
+      "note": "ISO8601 T 分隔同样只取时分"
+    }
+  ],
+  "spanCases": [
+    {
+      "name": "out_of_order_input_is_sorted",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "课程B",
+          "kbid": "KB2",
+          "jxbid": "JXB2",
+          "kssj": "10:05",
+          "jssj": "11:30",
+          "jasmc": "BS-224"
+        },
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:05",
+          "jasmc": "BX-109"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:15:00",
+          "stopAt": "2026-11-25T11:35:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:05",
+              "jasmc": "BX-109",
+              "region": "BW_BX"
+            },
+            {
+              "kcm": "课程B",
+              "kbid": "KB2",
+              "jxbid": "JXB2",
+              "kssj": "10:05",
+              "jssj": "11:30",
+              "jasmc": "BS-224",
+              "region": "BS"
+            }
+          ]
+        }
+      ],
+      "note": "乱序输入必须按可签时段排序后输出"
+    },
+    {
+      "name": "merge_when_gap_equals_merge_gap",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:00",
+          "jasmc": "BX-109"
+        },
+        {
+          "kcm": "课程B",
+          "kbid": "KB2",
+          "jxbid": "JXB2",
+          "kssj": "10:25",
+          "jssj": "11:30",
+          "jasmc": "BS-224"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:15:00",
+          "stopAt": "2026-11-25T11:35:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:00",
+              "jasmc": "BX-109",
+              "region": "BW_BX"
+            },
+            {
+              "kcm": "课程B",
+              "kbid": "KB2",
+              "jxbid": "JXB2",
+              "kssj": "10:25",
+              "jssj": "11:30",
+              "jasmc": "BS-224",
+              "region": "BS"
+            }
+          ]
+        }
+      ],
+      "note": "A 的可签终点 10:05 + mergeGap 10 = 10:15；B 的可签起点 10:25-10=10:15，恰好相等 -> 合并"
+    },
+    {
+      "name": "no_merge_beyond_gap",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:00",
+          "jasmc": "BX-109"
+        },
+        {
+          "kcm": "课程B",
+          "kbid": "KB2",
+          "jxbid": "JXB2",
+          "kssj": "10:26",
+          "jssj": "11:30",
+          "jasmc": "BS-224"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:15:00",
+          "stopAt": "2026-11-25T10:05:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:00",
+              "jasmc": "BX-109",
+              "region": "BW_BX"
+            }
+          ]
+        },
+        {
+          "wakeAt": "2026-11-25T10:11:00",
+          "stopAt": "2026-11-25T11:35:00",
+          "courses": [
+            {
+              "kcm": "课程B",
+              "kbid": "KB2",
+              "jxbid": "JXB2",
+              "kssj": "10:26",
+              "jssj": "11:30",
+              "jasmc": "BS-224",
+              "region": "BS"
+            }
+          ]
+        }
+      ],
+      "note": "B 的可签起点 10:26-10=10:16 > 10:15 -> 不合并，两段各自提前 wakeLead"
+    },
+    {
+      "name": "wake_lead_applied_after_merge",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 20,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:00",
+          "jasmc": "BX-109"
+        },
+        {
+          "kcm": "课程B",
+          "kbid": "KB2",
+          "jxbid": "JXB2",
+          "kssj": "10:10",
+          "jssj": "11:30",
+          "jasmc": "BS-224"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:00:00",
+          "stopAt": "2026-11-25T11:35:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:00",
+              "jasmc": "BX-109",
+              "region": "BW_BX"
+            },
+            {
+              "kcm": "课程B",
+              "kbid": "KB2",
+              "jxbid": "JXB2",
+              "kssj": "10:10",
+              "jssj": "11:30",
+              "jasmc": "BS-224",
+              "region": "BS"
+            }
+          ]
+        }
+      ],
+      "note": "wakeLeadMinutes=20：合并发生在可签时段上，合并完成后才整体前移 20 分钟"
+    },
+    {
+      "name": "skips_missing_times",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "坏课",
+          "kbid": "KBX",
+          "jxbid": "JXBX",
+          "kssj": "",
+          "jssj": "11:30",
+          "jasmc": "BX-109"
+        },
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:05",
+          "jasmc": "群言堂"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:15:00",
+          "stopAt": "2026-11-25T10:10:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:05",
+              "jasmc": "群言堂",
+              "region": "QYT_THT"
+            }
+          ]
+        }
+      ],
+      "note": "起止时间缺失的课跳过，其余照常；region 由 jasmc 匹配"
+    },
+    {
+      "name": "empty_course_list",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [],
+      "expected": [],
+      "note": "空课表 -> 空数组"
+    },
+    {
+      "name": "overlapping_courses_merge",
+      "now": "2026-11-25T07:00:00",
+      "wakeLeadMinutes": 5,
+      "mergeGapMinutes": 10,
+      "courses": [
+        {
+          "kcm": "课程A",
+          "kbid": "KB1",
+          "jxbid": "JXB1",
+          "kssj": "08:30",
+          "jssj": "10:00",
+          "jasmc": "BX-109"
+        },
+        {
+          "kcm": "课程B",
+          "kbid": "KB2",
+          "jxbid": "JXB2",
+          "kssj": "09:00",
+          "jssj": "11:30",
+          "jasmc": "BS-224"
+        }
+      ],
+      "expected": [
+        {
+          "wakeAt": "2026-11-25T08:15:00",
+          "stopAt": "2026-11-25T11:35:00",
+          "courses": [
+            {
+              "kcm": "课程A",
+              "kbid": "KB1",
+              "jxbid": "JXB1",
+              "kssj": "08:30",
+              "jssj": "10:00",
+              "jasmc": "BX-109",
+              "region": "BW_BX"
+            },
+            {
+              "kcm": "课程B",
+              "kbid": "KB2",
+              "jxbid": "JXB2",
+              "kssj": "09:00",
+              "jssj": "11:30",
+              "jasmc": "BS-224",
+              "region": "BS"
+            }
+          ]
+        }
+      ],
+      "note": "重叠时终点取更晚的那个"
+    }
+  ],
+  "enrichCases": [
+    {
+      "name": "by_full_key",
+      "courses": [
+        {
+          "jxbid": "JXB-9",
+          "kbid": "KB-9",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kssj": "19:00",
+          "jssj": "19:45"
+        }
+      ],
+      "courseInfo": [
+        {
+          "list": [
+            {
+              "jxbid": "JXB-9",
+              "kbid": "KB-9",
+              "skxq": 3,
+              "ksjc": 9,
+              "jsjc": 11,
+              "kssj": "2026-11-25 19:00:00",
+              "jssj": "2026-11-25 21:25:00"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "jxbid": "JXB-9",
+          "kbid": "KB-9",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kssj": "19:00",
+          "jssj": "21:25"
+        }
+      ],
+      "note": "四键全等命中：连堂只标首节时间，需要 queryCourseInfo 补全 jssj",
+      "expectedUnmatchedCount": 0
+    },
+    {
+      "name": "by_jxbid_fallback",
+      "courses": [
+        {
+          "jxbid": "JXB-1",
+          "kbid": "KB-OLD",
+          "skxq": 3,
+          "ksjc": 1,
+          "jsjc": 2,
+          "kssj": "08:30",
+          "jssj": "09:15"
+        }
+      ],
+      "courseInfo": [
+        {
+          "list": [
+            {
+              "jxbid": "JXB-1",
+              "kbid": "KB-NEW",
+              "skxq": 3,
+              "ksjc": 1,
+              "jsjc": 2,
+              "kssj": "08:30",
+              "jssj": "10:05"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "jxbid": "JXB-1",
+          "kbid": "KB-OLD",
+          "skxq": 3,
+          "ksjc": 1,
+          "jsjc": 2,
+          "kssj": "08:30",
+          "jssj": "10:05"
+        }
+      ],
+      "note": "kbid 不同时退到 jxbid+节次键",
+      "expectedUnmatchedCount": 0
+    },
+    {
+      "name": "by_kch_kxh_fallback",
+      "courses": [
+        {
+          "jxbid": "JXB-DIFF",
+          "kbid": "",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kch": "56050565",
+          "kxh": "01",
+          "kssj": "19:00",
+          "jssj": "19:45"
+        }
+      ],
+      "courseInfo": [
+        {
+          "kch": "56050565",
+          "kxh": "01",
+          "list": [
+            {
+              "skxq": 3,
+              "ksjc": 9,
+              "jsjc": 11,
+              "kssj": "2026-11-25 19:00:00",
+              "jssj": "2026-11-25 21:25:00"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "jxbid": "JXB-DIFF",
+          "kbid": "",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kch": "56050565",
+          "kxh": "01",
+          "kssj": "19:00",
+          "jssj": "21:25"
+        }
+      ],
+      "note": "既无 jxbid 又无 kbid 时退到 kch+kxh+节次键",
+      "expectedUnmatchedCount": 0
+    },
+    {
+      "name": "unmatched_keeps_original",
+      "courses": [
+        {
+          "jxbid": "JXB-MISS",
+          "kbid": "KB-M",
+          "skxq": 3,
+          "ksjc": 3,
+          "jsjc": 4,
+          "kch": "MISS",
+          "kxh": "01",
+          "kssj": "10:25",
+          "jssj": "11:10"
+        }
+      ],
+      "courseInfo": [
+        {
+          "list": [
+            {
+              "jxbid": "JXB-OTHER",
+              "kbid": "KB-X",
+              "skxq": 1,
+              "ksjc": 1,
+              "jsjc": 2,
+              "kssj": "08:00",
+              "jssj": "09:00"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "jxbid": "JXB-MISS",
+          "kbid": "KB-M",
+          "skxq": 3,
+          "ksjc": 3,
+          "jsjc": 4,
+          "kch": "MISS",
+          "kxh": "01",
+          "kssj": "10:25",
+          "jssj": "11:10"
+        }
+      ],
+      "note": "未匹配：保留 querySchedule 原时段，不猜",
+      "expectedUnmatchedCount": 1
+    },
+    {
+      "name": "invalid_matched_times_keep_original",
+      "courses": [
+        {
+          "jxbid": "JXB-9",
+          "kbid": "KB-9",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kssj": "19:00",
+          "jssj": "19:45"
+        }
+      ],
+      "courseInfo": [
+        {
+          "list": [
+            {
+              "jxbid": "JXB-9",
+              "kbid": "KB-9",
+              "skxq": 3,
+              "ksjc": 9,
+              "jsjc": 11,
+              "kssj": "bad",
+              "jssj": "25:99"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "jxbid": "JXB-9",
+          "kbid": "KB-9",
+          "skxq": 3,
+          "ksjc": 9,
+          "jsjc": 11,
+          "kssj": "19:00",
+          "jssj": "19:45"
+        }
+      ],
+      "note": "命中了但时刻非法：同样保留原时段（不写入半截值）",
+      "expectedUnmatchedCount": 1
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 组件的唯一承载层：整张卡是 Canvas 画出来的一张 Bitmap。
+     为什么不用 XML 拼）：色块 focus、1.5dp 细线勾、环形进度、测量驱动的字号阶梯
+     都不是 RemoteViews 能表达的；用单张 ImageView 才能和 preview 的绘制逐 dp 对齐。
+     点击绑在整张图上（见 WidgetClicks）。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:adjustViewBounds="false"
+        android:contentDescription="@string/widget_talkback_fallback"
+        android:scaleType="fitXY" />
+</FrameLayout>

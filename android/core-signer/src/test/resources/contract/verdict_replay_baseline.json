@@ -1,0 +1,1502 @@
+{
+    "schemaVersion": 1,
+    "fixture": "fix11_union.json",
+    "baselineCommit": "61b1301",
+    "realLocationCount": 15,
+    "locationCount": 40,
+    "caseCount": 80,
+    "cases": [
+        {
+            "location": "",
+            "allowFallback": false,
+            "source": "UNMATCHED",
+            "canSign": false,
+            "coords": null,
+            "displayName": "",
+            "buildingName": null,
+            "rejectReason": "UNMATCHED",
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "",
+            "allowFallback": true,
+            "source": "FALLBACK",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.1,
+                "longitude": 103.1,
+                "accuracy": 25
+            },
+            "displayName": "",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "ASLX1109",
+            "allowFallback": false,
+            "source": "ROOM_TABLE",
+            "canSign": false,
+            "coords": {
+                "latitude": 30.5684,
+                "longitude": 103.9708,
+                "accuracy": 30
+            },
+            "displayName": "ASLX1109",
+            "buildingName": null,
+            "rejectReason": "UNCONFIRMED_LEGACY",
+            "suggestion": null,
+            "confirmed": false,
+            "verified": true,
+            "binding": null
+        },
+        {
+            "location": "ASLX1109",
+            "allowFallback": true,
+            "source": "ROOM_TABLE",
+            "canSign": false,
+            "coords": {
+                "latitude": 30.5684,
+                "longitude": 103.9708,
+                "accuracy": 30
+            },
+            "displayName": "ASLX1109",
+            "buildingName": null,
+            "rejectReason": "UNCONFIRMED_LEGACY",
+            "suggestion": null,
+            "confirmed": false,
+            "verified": true,
+            "binding": null
+        },
+        {
+            "location": "BS-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-101",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-101",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-217",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-217",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-217",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-217",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-224",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-224",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-224",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-224",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-225",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-225",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-225",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-225",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-241",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-241",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-241",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-241",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-329",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-329",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-329",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-329",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-355",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-355",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BS-355",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5656754,
+                "longitude": 103.9730693,
+                "accuracy": 30
+            },
+            "displayName": "BS-355",
+            "buildingName": "博识楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-101",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-101",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-102",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-102",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-102",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-102",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-201",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-201",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-201",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-201",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-210",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-210",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-210",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-210",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-411",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-411",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BW-411",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5663795,
+                "longitude": 103.9719655,
+                "accuracy": 30
+            },
+            "displayName": "BW-411",
+            "buildingName": "博闻楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-101",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-101",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-201",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-201",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-201",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-201",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-309",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-309",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-309",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-309",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-310",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-310",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "BX-310",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5660859,
+                "longitude": 103.9718406,
+                "accuracy": 30
+            },
+            "displayName": "BX-310",
+            "buildingName": "博学楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "H-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565329,
+                "longitude": 103.968814,
+                "accuracy": 30
+            },
+            "displayName": "H-101",
+            "buildingName": "慧智楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "H-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565329,
+                "longitude": 103.968814,
+                "accuracy": 30
+            },
+            "displayName": "H-101",
+            "buildingName": "慧智楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "JWY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5669145,
+                "longitude": 103.9632287,
+                "accuracy": 30
+            },
+            "displayName": "JWY-101",
+            "buildingName": "敬文园南楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "JWY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5669145,
+                "longitude": 103.9632287,
+                "accuracy": 30
+            },
+            "displayName": "JWY-101",
+            "buildingName": "敬文园南楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "JZ-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5662402,
+                "longitude": 103.9736294,
+                "accuracy": 30
+            },
+            "displayName": "JZ-101",
+            "buildingName": "电子信息学院",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "JZ-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5662402,
+                "longitude": 103.9736294,
+                "accuracy": 30
+            },
+            "displayName": "JZ-101",
+            "buildingName": "电子信息学院",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "M-205",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565224,
+                "longitude": 103.968895,
+                "accuracy": 30
+            },
+            "displayName": "M-205",
+            "buildingName": "明德楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "M-205",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565224,
+                "longitude": 103.968895,
+                "accuracy": 30
+            },
+            "displayName": "M-205",
+            "buildingName": "明德楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "M-222",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565224,
+                "longitude": 103.968895,
+                "accuracy": 30
+            },
+            "displayName": "M-222",
+            "buildingName": "明德楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "M-222",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.565224,
+                "longitude": 103.968895,
+                "accuracy": 30
+            },
+            "displayName": "M-222",
+            "buildingName": "明德楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "QY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5646604,
+                "longitude": 103.971014,
+                "accuracy": 30
+            },
+            "displayName": "QY-101",
+            "buildingName": "琴韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "QY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5646604,
+                "longitude": 103.971014,
+                "accuracy": 30
+            },
+            "displayName": "QY-101",
+            "buildingName": "琴韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "SY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5647346,
+                "longitude": 103.9716679,
+                "accuracy": 30
+            },
+            "displayName": "SY-101",
+            "buildingName": "神韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "SY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5647346,
+                "longitude": 103.9716679,
+                "accuracy": 30
+            },
+            "displayName": "SY-101",
+            "buildingName": "神韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "TY-101",
+            "allowFallback": false,
+            "source": "UNMATCHED",
+            "canSign": false,
+            "coords": null,
+            "displayName": "TY-101",
+            "buildingName": null,
+            "rejectReason": "UNMATCHED",
+            "suggestion": {
+                "kind": "PREFIX",
+                "key": "TY",
+                "sample": "TY-101"
+            },
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "TY-101",
+            "allowFallback": true,
+            "source": "FALLBACK",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.1,
+                "longitude": 103.1,
+                "accuracy": 25
+            },
+            "displayName": "TY-101",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "WY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5645462,
+                "longitude": 103.9713018,
+                "accuracy": 30
+            },
+            "displayName": "WY-101",
+            "buildingName": "舞韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "WY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5645462,
+                "longitude": 103.9713018,
+                "accuracy": 30
+            },
+            "displayName": "WY-101",
+            "buildingName": "舞韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "XY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5648323,
+                "longitude": 103.9712397,
+                "accuracy": 30
+            },
+            "displayName": "XY-101",
+            "buildingName": "心韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "XY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5648323,
+                "longitude": 103.9712397,
+                "accuracy": 30
+            },
+            "displayName": "XY-101",
+            "buildingName": "心韵楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "ZX-101",
+            "allowFallback": false,
+            "source": "UNMATCHED",
+            "canSign": false,
+            "coords": null,
+            "displayName": "ZX-101",
+            "buildingName": null,
+            "rejectReason": "PENDING_ROOM",
+            "suggestion": {
+                "kind": "PREFIX",
+                "key": "ZX",
+                "sample": "ZX-101"
+            },
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "ZX-101",
+            "allowFallback": true,
+            "source": "UNMATCHED",
+            "canSign": false,
+            "coords": null,
+            "displayName": "ZX-101",
+            "buildingName": null,
+            "rejectReason": "PENDING_ROOM",
+            "suggestion": {
+                "kind": "PREFIX",
+                "key": "ZX",
+                "sample": "ZX-101"
+            },
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "ZY-101",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5662135,
+                "longitude": 103.9683612,
+                "accuracy": 30
+            },
+            "displayName": "ZY-101",
+            "buildingName": "智远楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "ZY-101",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5662135,
+                "longitude": 103.9683612,
+                "accuracy": 30
+            },
+            "displayName": "ZY-101",
+            "buildingName": "智远楼",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "体育馆",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5693,
+                "longitude": 103.9617,
+                "accuracy": 30
+            },
+            "displayName": "体育馆",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "体育馆",
+                "sample": "体育馆"
+            }
+        },
+        {
+            "location": "体育馆",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5693,
+                "longitude": 103.9617,
+                "accuracy": 30
+            },
+            "displayName": "体育馆",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "体育馆",
+                "sample": "体育馆"
+            }
+        },
+        {
+            "location": "北区看台",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5696,
+                "longitude": 103.962,
+                "accuracy": 30
+            },
+            "displayName": "北区看台",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "北区看台",
+                "sample": "北区看台"
+            }
+        },
+        {
+            "location": "北区看台",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5696,
+                "longitude": 103.962,
+                "accuracy": 30
+            },
+            "displayName": "北区看台",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "北区看台",
+                "sample": "北区看台"
+            }
+        },
+        {
+            "location": "南区看台东",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5665937,
+                "longitude": 103.9658266,
+                "accuracy": 30
+            },
+            "displayName": "南区看台东",
+            "buildingName": "南区看台东",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "南区看台东",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5665937,
+                "longitude": 103.9658266,
+                "accuracy": 30
+            },
+            "displayName": "南区看台东",
+            "buildingName": "南区看台东",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "南区看台西",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5695,
+                "longitude": 103.9619,
+                "accuracy": 30
+            },
+            "displayName": "南区看台西",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "南区看台西",
+                "sample": "南区看台西"
+            }
+        },
+        {
+            "location": "南区看台西",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5695,
+                "longitude": 103.9619,
+                "accuracy": 30
+            },
+            "displayName": "南区看台西",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "南区看台西",
+                "sample": "南区看台西"
+            }
+        },
+        {
+            "location": "博才楼",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5691,
+                "longitude": 103.9615,
+                "accuracy": 30
+            },
+            "displayName": "博才楼",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "博才楼",
+                "sample": "博才楼"
+            }
+        },
+        {
+            "location": "博才楼",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5691,
+                "longitude": 103.9615,
+                "accuracy": 30
+            },
+            "displayName": "博才楼",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "博才楼",
+                "sample": "博才楼"
+            }
+        },
+        {
+            "location": "同辉堂",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5649406,
+                "longitude": 103.9696791,
+                "accuracy": 30
+            },
+            "displayName": "同辉堂",
+            "buildingName": "同辉堂",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "同辉堂",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5649406,
+                "longitude": 103.9696791,
+                "accuracy": 30
+            },
+            "displayName": "同辉堂",
+            "buildingName": "同辉堂",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "室内运动中心",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5694,
+                "longitude": 103.9618,
+                "accuracy": 30
+            },
+            "displayName": "室内运动中心",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "室内运动中心",
+                "sample": "室内运动中心"
+            }
+        },
+        {
+            "location": "室内运动中心",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5694,
+                "longitude": 103.9618,
+                "accuracy": 30
+            },
+            "displayName": "室内运动中心",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "室内运动中心",
+                "sample": "室内运动中心"
+            }
+        },
+        {
+            "location": "建筑学院",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5692,
+                "longitude": 103.9616,
+                "accuracy": 30
+            },
+            "displayName": "建筑学院",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "建筑学院",
+                "sample": "建筑学院"
+            }
+        },
+        {
+            "location": "建筑学院",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5692,
+                "longitude": 103.9616,
+                "accuracy": 30
+            },
+            "displayName": "建筑学院",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": false,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "建筑学院",
+                "sample": "建筑学院"
+            }
+        },
+        {
+            "location": "群言堂",
+            "allowFallback": false,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5650575,
+                "longitude": 103.96943,
+                "accuracy": 30
+            },
+            "displayName": "群言堂",
+            "buildingName": "群言堂",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "群言堂",
+            "allowFallback": true,
+            "source": "BUILDING_PREFIX",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5650575,
+                "longitude": 103.96943,
+                "accuracy": 30
+            },
+            "displayName": "群言堂",
+            "buildingName": "群言堂",
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": false,
+            "verified": false,
+            "binding": null
+        },
+        {
+            "location": "风雨球场",
+            "allowFallback": false,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5697,
+                "longitude": 103.9621,
+                "accuracy": 30
+            },
+            "displayName": "风雨球场",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "风雨球场",
+                "sample": "风雨球场"
+            }
+        },
+        {
+            "location": "风雨球场",
+            "allowFallback": true,
+            "source": "MANUAL_BINDING",
+            "canSign": true,
+            "coords": {
+                "latitude": 30.5697,
+                "longitude": 103.9621,
+                "accuracy": 30
+            },
+            "displayName": "风雨球场",
+            "buildingName": null,
+            "rejectReason": null,
+            "suggestion": null,
+            "confirmed": true,
+            "verified": true,
+            "binding": {
+                "kind": "EXACT_NAME",
+                "key": "风雨球场",
+                "sample": "风雨球场"
+            }
+        }
+    ]
+}

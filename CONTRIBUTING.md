@@ -1,30 +1,29 @@
-# 参与方式
+# 参与贡献
 
-这个仓库只用来发布 Android App 的公开源码，**只接受 issue，不承诺合并 PR**。
+欢迎提交 Issue 与 Pull Request 共同改进 **民大,Hehe**（`com.hehe.mingda`）。
 
 ## 可以做什么
 
-- 提交 issue：报告 bug、描述复现步骤、提出使用中的问题。
-- Fork 之后自行修改：MIT 许可证允许你复制、修改与再分发。
+- 提交 Issue：报告 Bug、附带复现步骤或脱敏后的日志、提出功能建议。
+- 提交 Pull Request：修复 Bug、完善单元测试、优化界面或无障碍体验。
+- Fork 后在 MIT 协议范围内自由修改与再分发。
 
-## 不做什么
+## 安全底线
 
-- 不承诺审阅或合并外部 Pull Request。维护者可能直接关闭未经邀请的 PR。
-- 不提供账号、Cookie、抓包样本或任何校园系统的登录凭据。
+- **不要提交任何个人凭据或抓包原件**：包括真实学号、姓名、Cookie（`JSESSIONID` / `CASTGC`）、Token（`Bearer` / `appToken`）、TOTP 密钥、正式签名密钥（`.jks` / `.keystore`）或未脱敏的校园系统响应。
+- 维护者对外部 PR 保留最终审阅与合入决定权。
 
 ## 本地构建与测试
 
-需要 JDK 17 与 Gradle 8.11.1（工程不提交 wrapper jar）。Python 3.12 用来跑源码结构守门。
+需要 JDK 17、Android SDK、Gradle 8.11.1（工程不提交 wrapper jar）与 Python 3.12：
 
-```sh
+```bash
 python -m pip install -r requirements.txt
-python -m pytest tests -q
+python scripts/install_hooks.py
+python scripts/check_all.py
 
-gradle -p android :core-signer:test
-gradle -p android :core-campus:test
-gradle -p android :core-clockin:test
-gradle -p android :app:testDebugUnitTest
+gradle -p android :core-signer:test :core-campus:test :core-clockin:test :app:testDebugUnitTest
 gradle -p android :app:assembleDebug
 ```
 
-debug APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`。
+Debug APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`。

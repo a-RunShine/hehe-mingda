@@ -99,6 +99,24 @@ CREDENTIAL_RULES = [
     ),
 ]
 
+# 内联图片的 base64 载荷不是凭据。
+#
+# 为什么必须单独掩掉：JPEG 的量化表 / 霍夫曼表是固定字节序列（01 01 01 ...、
+# FF C4 ...），编码成 base64 后必然出现 24 位以上的 base32 连续串
+# （典型如量化表开头 ``AAAQUBA`` 的那一长串），一内联卡面图就会撞上 TOTP 规则。
+# 误报的代价是把整份原型判成泄漏，逼人要么关守门、要么往图片里塞垃圾字节。
+#
+# 只掩 ``data:image/...;base64,<载荷>`` 这一段，同一行 URI 之外的文本照扫——
+# 把种子写在图片标签旁边仍然会被抓。
+_IMAGE_DATA_URI = re.compile(
+    r"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+", re.IGNORECASE
+)
+
+
+def mask_image_payloads(line: str) -> str:
+    """把内联图片的 base64 载荷换成占位符，供三条规则共用。"""
+    return _IMAGE_DATA_URI.sub("data:image/…;base64,<payload>", line)
+
 
 def find_unsafe_matches(
     line: str,
@@ -111,6 +129,7 @@ def find_unsafe_matches(
     只有「枚举哪些文件」各自保留。以后若改放行口径（例如改成前缀匹配），
     只改这里，三处不会漂移。
     """
+    line = mask_image_payloads(line)
     allowed_set = frozenset(allowed)
     hits: list[tuple[str, str]] = []
     for name, pattern, hint in rules:

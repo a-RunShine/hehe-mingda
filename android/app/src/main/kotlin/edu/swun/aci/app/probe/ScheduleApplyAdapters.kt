@@ -31,6 +31,7 @@ import java.time.ZoneId
 class AndroidScheduleAlarmAdapter(
     context: Context,
     private val maxWeek: () -> Int,
+    private val preserveActiveWatchdog: () -> Boolean = { false },
 ) : ScheduleAlarmPort {
 
     private val appContext: Context = context.applicationContext
@@ -48,6 +49,7 @@ class AndroidScheduleAlarmAdapter(
             now,
             zoneId,
             maxWeek = maxWeek(),
+            preserveActiveWatchdog = preserveActiveWatchdog(),
         )
         if (config.dutyEnabled) {
             MorningSyncWorker.enqueuePeriodicDaily(appContext)

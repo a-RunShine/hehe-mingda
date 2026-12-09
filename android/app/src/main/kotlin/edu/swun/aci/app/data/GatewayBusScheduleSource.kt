@@ -83,6 +83,8 @@ class GatewayBusScheduleSource(
         if (payload == null) return BusFetch.NoData(ReadoutReason.NO_DATA)
         val dataObj = payload["data"] as? JsonObject
         val items = (payload["data"] as? JsonArray)
+            ?: (dataObj?.get("busTimeList") as? JsonArray)
+            ?: (payload["busTimeList"] as? JsonArray)
             ?: (payload["list"] as? JsonArray)
             ?: (payload["items"] as? JsonArray)
             ?: (dataObj?.get("list") as? JsonArray)
@@ -109,17 +111,22 @@ class GatewayBusScheduleSource(
                 ?: obj.str("typeName")
                 ?: obj.str("bc")
                 ?: ""
-            val direction = if (dirRaw.contains("武侯") && !dirRaw.startsWith("武侯")) {
-                BusDirection.AIRPORT_TO_WUHOU
-            } else if (dirRaw.startsWith("武侯")) {
-                BusDirection.WUHOU_TO_AIRPORT
-            } else {
-                BusDirection.AIRPORT_TO_WUHOU
+            val direction = when {
+                dirRaw.contains("武侯") && !dirRaw.startsWith("武侯") -> BusDirection.AIRPORT_TO_WUHOU
+                dirRaw.startsWith("武侯") -> BusDirection.WUHOU_TO_AIRPORT
+                else -> return BusFetch.Failure(
+                    ReadoutReason.CORRUPT,
+                    "校车方向字段缺失或无法识别",
+                )
             }
-            val dayType = if (dayRaw.contains("双休") || dayRaw.contains("周末") || dayRaw.contains("节假")) {
-                BusDayType.WEEKEND_HOLIDAY
-            } else {
-                BusDayType.WEEKDAY
+            val dayType = when {
+                dayRaw.contains("双休") || dayRaw.contains("周末") || dayRaw.contains("节假") ->
+                    BusDayType.WEEKEND_HOLIDAY
+                dayRaw.contains("工作日") || dayRaw.contains("平时") -> BusDayType.WEEKDAY
+                else -> return BusFetch.Failure(
+                    ReadoutReason.CORRUPT,
+                    "校车日期类型字段缺失或无法识别",
+                )
             }
             rows += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
         }

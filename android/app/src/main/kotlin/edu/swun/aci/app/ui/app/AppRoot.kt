@@ -556,6 +556,10 @@ fun AppRoot(
                     entry = PopupEntry.VISIBLE_TRIGGER,
                     onAction = dispatchSignFailure,
                     listDiff = diff,
+                    onReportIssue = {
+                        popups.dismiss(SIGN_FAILURE_CARD_ID)
+                        actions.onReportIssue()
+                    },
                 )?.let { popups.updateSameObject(it) }
             }
         }

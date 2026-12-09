@@ -59,7 +59,14 @@ class MorningSyncWorker(
      */
     private val scheduleApply: ScheduleApply by lazy {
         ScheduleApply(
-            alarms = AndroidScheduleAlarmAdapter(applicationContext, maxWeek = { maxWeekCeiling }),
+            alarms = AndroidScheduleAlarmAdapter(
+                applicationContext,
+                maxWeek = { maxWeekCeiling },
+                preserveActiveWatchdog = {
+                    ProbeForegroundService.isRunningInProcess &&
+                        ProbeForegroundService.activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
+                },
+            ),
             reports = AndroidScheduleReportAdapter(applicationContext),
             widgets = AndroidWidgetRefreshAdapter(applicationContext),
         )
@@ -137,10 +144,23 @@ class MorningSyncWorker(
                     now = now,
                 )
             ) {
-                RecentRunLogStore.append(
-                    applicationContext,
-                    "早间同步兜底：检测到今日 ${now.toLocalDate()} 错过计划时刻（${cfgForSync.morningSyncLocalTime}），正在补跑",
-                )
+                val detail = "早间同步兜底：检测到今日 ${now.toLocalDate()} 错过计划时刻（${cfgForSync.morningSyncLocalTime}），正在补跑"
+                RecentRunLogStore.append(applicationContext, detail)
+                runCatching {
+                    store.appendDailyEvent(
+                        edu.swun.aci.signer.DailyEvent(
+                            System.currentTimeMillis(),
+                            "morning_sync_missed",
+                            detail,
+                        ),
+                    )
+                }
+            }
+            if (ProbeForegroundService.isRunningInProcess &&
+                ProbeForegroundService.activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
+            ) {
+                RecentRunLogStore.append(applicationContext, "早间同步兜底：当前正在课堂值守窗口内，跳过打断")
+                return Result.success()
             }
             val orchestrator = AttendanceOrchestrator(
                 AndroidPageTransport(probe),

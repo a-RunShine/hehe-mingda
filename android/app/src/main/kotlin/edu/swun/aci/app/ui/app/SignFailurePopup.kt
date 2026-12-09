@@ -74,8 +74,28 @@ internal fun signFailureRequest(
             kicker = list.kicker,
             title = list.title,
             body = {
-                SignFailureListBody(list, listDiff) { row ->
-                    row.primaryAction?.let { onAction(it, row.roomName) }
+                Column {
+                    SignFailureListBody(list, listDiff) { row ->
+                        row.primaryAction?.let { onAction(it, row.roomName) }
+                    }
+                    if (onReportIssue != null) {
+                        Box(
+                            Modifier
+                                .padding(horizontal = 22.dp)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onReportIssue() },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                "上报问题",
+                                color = AppColors.PrimaryInk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             },
             dismissLabel = list.dismissLabel,

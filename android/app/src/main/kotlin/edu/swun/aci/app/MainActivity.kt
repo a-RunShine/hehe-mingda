@@ -1838,6 +1838,7 @@ class MainActivity : ComponentActivity() {
                 val readout = edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(
                     source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(
                         session = edu.swun.aci.app.web.JwxtCampusSession(),
+                        scrub = edu.swun.aci.signer.RedactedSummary::scrub,
                         weekProvider = { date ->
                             val snap = snapshotState
                             if (snap != null) {
@@ -2824,46 +2825,14 @@ class MainActivity : ComponentActivity() {
         optionalCoordsText: String? = null,
     ) {
         scope.launch {
-            val today = java.time.LocalDate.now()
-            val nowMs = System.currentTimeMillis()
-            val logs = RecentRunLogStore.read(this@MainActivity).takeLast(30).map {
-                "${it.clock} ${it.text}"
-            }
-            val events = runCatching {
-                withContext(Dispatchers.IO) {
-                    stateStore.loadDailySummary(today).events.map { "${it.kind}: ${it.detail}" }
-                }
-            }.getOrDefault(emptyList())
-            val failures = runCatching {
-                withContext(Dispatchers.IO) {
-                    stateStore.loadSignFailures(today, nowMs).map { "${it.courseName} (${it.reason}): ${it.detail}" }
-                }
-            }.getOrDefault(emptyList())
-            val ledger = runCatching {
-                withContext(Dispatchers.IO) { stateStore.loadDutyRuntime() }
-            }.getOrNull()
-            val runtimeSummary = buildString {
-                append("dutyEnabled=${configState.dutyEnabled}, ")
-                append("lastSyncDate=${ledger?.sync?.lastSyncDate ?: "none"}, ")
-                append("pollingActive=${ledger?.windowRuntime?.pollingActive ?: false}")
-            }
-            val (androidVer, model) = edu.swun.aci.app.ui.app.buildDeviceInfoSummary()
-            val appVer = runCatching {
-                packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-            }.getOrDefault("")
-            pendingIssueReport = edu.swun.aci.app.report.IssueReportBuilder.IssueReportInput(
-                appVersion = appVer,
-                androidVersion = androidVer,
-                deviceModel = model,
+            pendingIssueReport = edu.swun.aci.app.report.IssueReportCollector.collect(
+                context = this@MainActivity,
+                stateStore = stateStore,
+                config = configState,
                 errorType = errorType,
                 errorDetail = errorDetail,
-                recentRunLogs = logs,
-                dailyEvents = events,
-                signFailures = failures,
-                runtimeSummary = runtimeSummary,
                 optionalRoomName = optionalRoomName,
                 optionalCoordsText = optionalCoordsText,
-                includeLocationInfo = false,
             )
         }
     }
@@ -3261,7 +3230,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 初始坐标只来自手动绑定。保存仍只走 [savePickedRoomPoint]。 */
+    /** 仅展示已校准楼栋与用户覆盖位置；不再直接写入地图原始坐标（#347）。 */
     @Composable
     private fun BuildingMapSheet(
         roomName: String,
@@ -4161,61 +4130,6 @@ class MainActivity : ComponentActivity() {
             } else {
                 showToast("自动值守已开启")
                 reconcileDutyForeground()
-            }
-        }
-    }
-
-    /**
-     * 地图选点结果落盘：写真坐标，并**同时**算作一次位置确认。
-     *
-     * 手填经纬度的入口已于 2026-12-01 撤掉（用户：不再需要手动填写坐标），
-     * 所以这里是**唯一**能改教室坐标的路径；表里没有的教室也会被新增进来。
-     */
-    private fun savePickedRoomPoint(roomName: String, coords: SignCoordinates) {
-        scope.launch {
-            when (
-                val outcome = applyPickedRoomPoint(
-                    configState,
-                    roomName,
-                    coords.latitude,
-                    coords.longitude,
-                    coords.accuracy,
-                )
-            ) {
-                is ValidationOutcome.Invalid -> {
-                    statusText = "选点未保存：" + outcome.message
-                    showToast(outcome.message)
-                }
-                is ValidationOutcome.Valid -> {
-                    val cfg = try {
-                        withContext(Dispatchers.IO) {
-                            stateStore.saveConfig(outcome.value)
-                            outcome.value
-                        }
-                    } catch (e: CorruptionException) {
-                        recordCorruption("地图选点", e)
-                        statusText = "本地配置损坏：选点没能保存。"
-                        return@launch
-                    }
-                    configState = cfg
-                    corruptStateMessage = null
-                    mapPickerRoom = null
-                    mapPickerFocus = null
-                    sheetMapRoom = null
-                    val rule = RoomRegistry.bindingRuleOf(roomName)
-                    val saved = if (rule == null) {
-                        "已保存手动绑定。"
-                    } else {
-                        when (rule.kind) {
-                            LocationBindingKind.PREFIX -> "已保存手动绑定：整栋前缀 " + rule.key + "。"
-                            LocationBindingKind.EXACT_NAME -> "已保存手动绑定：仅原名 " + rule.key + "。"
-                            LocationBindingKind.BUILDING -> "已保存坐标覆盖：整栋 " + rule.key + "。"
-                        }
-                    }
-                    afterConfigChanged(cfg, "手动绑定")
-                    statusText = saved
-                    showToast(saved)
-                }
             }
         }
     }

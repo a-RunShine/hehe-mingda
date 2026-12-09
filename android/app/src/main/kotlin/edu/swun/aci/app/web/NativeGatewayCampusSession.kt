@@ -34,6 +34,7 @@ class NativeGatewayCampusSession(
     private val tokenProvider: () -> String?,
     private val baseUrl: String = GATEWAY_BASE_URL,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val ssoBridge: suspend () -> Boolean = { false },
 ) : CampusSession {
 
     constructor(context: Context) : this(
@@ -41,6 +42,7 @@ class NativeGatewayCampusSession(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_TOKEN, null)
         },
+        ssoBridge = { CampusSsoBridge(context).ensureNativeGatewayToken() },
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -52,7 +54,11 @@ class NativeGatewayCampusSession(
                 "当前适配器仅支持 NATIVE_GATEWAY 站点",
             )
         }
-        val token = tokenProvider()?.trim().orEmpty()
+        var token = tokenProvider()?.trim().orEmpty()
+        if (token.isEmpty()) {
+            ssoBridge()
+            token = tokenProvider()?.trim().orEmpty()
+        }
         if (token.isEmpty()) {
             return SiteReadiness.NeedsHuman(
                 HumanReason.SESSION_EXPIRED,

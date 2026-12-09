@@ -60,6 +60,10 @@ fun IssueReportDialog(
     val popups = LocalPopupController.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val pendingDir = remember(context) { File(context.filesDir, "pending-issue-reports") }
+    var pendingFiles by remember(baseInput) {
+        mutableStateOf(IssueReportBuilder.loadPendingReports(pendingDir))
+    }
     var includeLocation by remember(baseInput) { mutableStateOf(false) }
     var previewText by remember(baseInput) {
         mutableStateOf(IssueReportBuilder.buildPreviewText(baseInput.copy(includeLocationInfo = false)))
@@ -75,6 +79,52 @@ fun IssueReportDialog(
         onCancel = onDismiss,
         body = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (pendingFiles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppColors.Sel)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "离线暂存报告：${pendingFiles.size} 份",
+                            color = AppColors.Ink2,
+                            fontSize = 12.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "载入",
+                                color = AppColors.PrimaryInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable {
+                                    val latest = pendingFiles.firstOrNull() ?: return@clickable
+                                    val loaded = runCatching { latest.readText(Charsets.UTF_8) }.getOrNull()
+                                    if (loaded != null) {
+                                        previewText = loaded
+                                        runCatching { latest.delete() }
+                                        pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
+                                        onMessage("已载入离线暂存报告")
+                                    }
+                                },
+                            )
+                            Text(
+                                "删除",
+                                color = AppColors.Ink3,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    val latest = pendingFiles.firstOrNull() ?: return@clickable
+                                    runCatching { latest.delete() }
+                                    pendingFiles = IssueReportBuilder.loadPendingReports(pendingDir)
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Text(
                     "提交前可自行检查并编辑；姓名、学号、Cookie、Token、TOTP 种子均已自动打码。",
                     color = AppColors.Ink3,

@@ -81,8 +81,7 @@ import kotlinx.coroutines.sync.withLock
  * 3. **底图缺失即全禁**：`image == null` 时 22 个 chip 全禁用、手势全关、确认按钮禁用，
  *    并显示明确失败提示（保留并强化 #113 `37545a0` 的保证）。未选中楼栋时确认同样禁用。
  *
- * 选点结果一律经 [CampusMap.coordsOf] 原样吐出地图原始坐标，已经是可提交给教务的 WGS-84，
- * 与内置楼栋同一基准面（#183 / #188）。
+ * 选点只用于选定楼栋并回填该楼栋的已校准默认点到手动坐标覆盖流程，不再直接写入未校准的地图原始坐标（#347）。
  *
  * #237 起不再自己开全屏 `Dialog`：本函数只组装 [BottomSheetRequest]，遮罩、滑入滑出、
  * 顶部圆角、拖拽把手、×、返回键、焦点回归都由根部 [edu.swun.aci.app.ui.app.popup.PopupHost]

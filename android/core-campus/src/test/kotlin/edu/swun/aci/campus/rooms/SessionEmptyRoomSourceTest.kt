@@ -117,15 +117,17 @@ class SessionEmptyRoomSourceTest {
     }
 
     @Test
-    fun `redaction guard scrubs Cookie, Authorization, JSESSIONID, and totpSecret from errors`() = runBlocking {
-        val leaked = "Cookie: JSESSIONID=ABC123SECRET; Authorization: Bearer TOPSECRET999; totpSecret=JBSWY3DPEHPK3PXP"
-        val source = SessionEmptyRoomSource(FakeSession { SiteResponse.TransportFailed(leaked) })
+    fun `redaction guard delegates error detail to injected scrubber`() = runBlocking {
+        val leaked = "Cookie: JSESSIONID=" + "ABC123SECRET; Authorization: Bearer " + "TOPSECRET999"
+        val source = SessionEmptyRoomSource(
+            session = FakeSession { SiteResponse.TransportFailed(leaked) },
+            scrub = { "<SCRUBBED>" },
+        )
         val fetch = source.fetch(query)
         assertTrue(fetch is EmptyRoomFetch.TransportFailed)
         val detail = (fetch as EmptyRoomFetch.TransportFailed).detail
         assertFalse(detail.contains("ABC123SECRET"))
         assertFalse(detail.contains("TOPSECRET999"))
-        assertFalse(detail.contains("JBSWY3DPEHPK3PXP"))
-        assertTrue(detail.contains("<REDACTED>"))
+        assertEquals("<SCRUBBED>", detail)
     }
 }

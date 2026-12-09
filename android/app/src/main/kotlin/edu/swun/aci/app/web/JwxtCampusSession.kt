@@ -31,6 +31,7 @@ class JwxtCampusSession(
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
     },
     private val baseUrl: String = JWXT_BASE_URL,
+    private val ssoBridge: suspend () -> Boolean = { CampusSsoBridge().ensureJwxtSession() },
 ) : CampusSession {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -42,7 +43,11 @@ class JwxtCampusSession(
                 "当前会话适配器仅支持 JWXT 站点",
             )
         }
-        val cookie = cookieProvider(JWXT_COOKIE_URL).orEmpty()
+        var cookie = cookieProvider(JWXT_COOKIE_URL).orEmpty()
+        if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
+            ssoBridge()
+            cookie = cookieProvider(JWXT_COOKIE_URL).orEmpty()
+        }
         if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
             return SiteReadiness.NeedsHuman(
                 HumanReason.SESSION_EXPIRED,

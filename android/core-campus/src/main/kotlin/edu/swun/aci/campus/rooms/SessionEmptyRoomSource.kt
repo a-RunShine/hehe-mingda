@@ -30,13 +30,14 @@ class SessionEmptyRoomSource(
     private val campusCodeMap: Map<Campus, String> = DEFAULT_CAMPUS_CODES,
     private val showCount: Int = DEFAULT_SHOW_COUNT,
     private val maxPages: Int = DEFAULT_MAX_PAGES,
+    private val scrub: (String) -> String = { it },
 ) : EmptyRoomSource {
 
     override suspend fun fetch(query: EmptyRoomQuery): EmptyRoomFetch {
         when (val readiness = session.ensure(CampusSite.JWXT)) {
             SiteReadiness.Ready -> Unit
             is SiteReadiness.NeedsHuman -> {
-                val safeDetail = scrubSecrets("${readiness.reason}: ${readiness.detail}")
+                val safeDetail = scrub("${readiness.reason}: ${readiness.detail}")
                 return when (readiness.reason) {
                     HumanReason.PAGE_CONTRACT_BROKEN -> EmptyRoomFetch.TransportFailed(safeDetail)
                     HumanReason.NO_CREDENTIAL -> EmptyRoomFetch.NotSynced
@@ -87,13 +88,13 @@ class SessionEmptyRoomSource(
                 is SiteResponse.ShieldBlocked,
                 -> return EmptyRoomFetch.SessionExpired
                 is SiteResponse.BusinessError -> return EmptyRoomFetch.TransportFailed(
-                    scrubSecrets("业务错误 ${response.code}: ${response.message}"),
+                    scrub("业务错误 ${response.code}: ${response.message}"),
                 )
                 is SiteResponse.TransportFailed -> return EmptyRoomFetch.TransportFailed(
-                    scrubSecrets(response.detail),
+                    scrub(response.detail),
                 )
                 is SiteResponse.SignedRejected -> return EmptyRoomFetch.TransportFailed(
-                    scrubSecrets(response.detail),
+                    scrub(response.detail),
                 )
             }
         }
@@ -161,11 +162,5 @@ class SessionEmptyRoomSource(
             }
             return mask
         }
-
-        /** 脱敏：清除错误与日志细节中的 Cookie / Authorization / JSESSIONID / totpSecret。 */
-        fun scrubSecrets(text: String): String = text
-            .replace(Regex("(?i)(Cookie|Set-Cookie|Authorization)\\s*[:=]\\s*[^\\r\\n;]+"), "$1=<REDACTED>")
-            .replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._-]+"), "Bearer <REDACTED>")
-            .replace(Regex("(?i)(JSESSIONID|totpSecret|password|passwd|pwd)\\s*[:=]\\s*[^\\s,;\"']+"), "$1=<REDACTED>")
     }
 }

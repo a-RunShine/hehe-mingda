@@ -130,17 +130,44 @@ class GatewayCalendarReadout(
             val res = CalendarSourceParser.parseCalendar(calendarObj, termNameFallback)
             if (res is CalendarSourceParser.CalendarParseResult.Parsed) out += res.term
         }
-        val list = (payload["data"] as? JsonArray)
+        val list = (payload["xnXqList"] as? JsonArray)
+            ?: (payload["data"] as? JsonArray)
             ?: (payload["list"] as? JsonArray)
+            ?: (dataObj?.get("xnXqList") as? JsonArray)
             ?: (dataObj?.get("list") as? JsonArray)
         if (list != null) {
             for (elem in list) {
                 val obj = elem as? JsonObject ?: continue
                 val res = CalendarSourceParser.parseCalendar(obj, termNameFallback)
-                if (res is CalendarSourceParser.CalendarParseResult.Parsed) out += res.term
+                if (res is CalendarSourceParser.CalendarParseResult.Parsed) {
+                    out += res.term
+                } else {
+                    parseGatewayXnXqItem(obj)?.let { out += it }
+                }
             }
         }
         return out
+    }
+
+    private fun parseGatewayXnXqItem(obj: JsonObject): CalendarTerm? {
+        val xn = (obj["xn"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val xq = (obj["xq"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val describe = (obj["describe"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val startMs = (obj["startTime"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return null
+        val endMs = (obj["endTime"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val startDate = java.time.Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
+            .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        val weeks = if (endMs != null && endMs > startMs) {
+            val endDate = java.time.Instant.ofEpochMilli(endMs).atZone(zone).toLocalDate()
+            val days = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate).toInt() + 1
+            ((days + 6) / 7).coerceIn(1, 30)
+        } else {
+            20
+        }
+        val id = if (xq.isNotEmpty()) "$xn-$xq" else xn
+        val name = if (describe.isNotEmpty()) "$xn $describe" else id
+        return CalendarTerm(id = id, name = name, start = startDate, weeks = weeks)
     }
 
     private fun buildBoard(query: CalendarQuery, terms: List<CalendarTerm>): Readout<CalendarBoard> {
@@ -175,6 +202,7 @@ class GatewayCalendarReadout(
                     weeks = it.weeks,
                 )
             }
+            if (terms.isEmpty()) return null
             dto.fetchedAtEpochMillis to terms
         } catch (_: Exception) {
             null

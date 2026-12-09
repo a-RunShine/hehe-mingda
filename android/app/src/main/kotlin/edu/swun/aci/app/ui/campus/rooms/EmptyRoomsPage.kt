@@ -390,26 +390,24 @@ private fun SlotFilter(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        var pairIndex = 0
         EmptyRoomsFilters.rows.forEachIndexed { bandIndex, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEachIndexed { cellIndex, choice ->
+                row.forEach { choice ->
                     val isBand = choice.isBand
                     val selected = if (isBand) {
                         selectedBand == bandIndex
                     } else {
-                        selectedBand == null && selectedPair == pairIndex
+                        selectedBand == null && selectedPair == choice.index
                     }
                     SlotChip(
                         text = choice.label,
                         selected = selected,
-                        showCurrent = !isBand && pairIndex == currentPair,
+                        showCurrent = !isBand && choice.index == currentPair,
                         modifier = Modifier.weight(if (isBand) 1.06f else 1f),
                         onClick = {
-                            if (isBand) onBand(bandIndex) else onPair(pairIndex)
+                            if (isBand) onBand(choice.index) else onPair(choice.index)
                         },
                     )
-                    if (!isBand) pairIndex++
                 }
             }
         }

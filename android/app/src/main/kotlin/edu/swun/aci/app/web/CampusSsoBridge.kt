@@ -81,8 +81,11 @@ class CampusSsoBridge(
             if (existing.contains("JSESSIONID=", ignoreCase = true)) return true
         }
 
-        val casCookie = cookieProvider(CAS_COOKIE_URL).orEmpty()
-        if (!casCookie.contains("CASTGC=", ignoreCase = true)) return false
+        val casCookie = readCasCookie()
+        if (!casCookie.contains("CASTGC=", ignoreCase = true)) {
+            logInfo("jwxt bridge skipped: missing CASTGC")
+            return false
+        }
 
         return try {
             var obtainedJsession = false
@@ -90,9 +93,11 @@ class CampusSsoBridge(
                 entryUrl = JWXT_CAS_ENTRY_URL,
                 casCookie = casCookie,
                 onHop = { hop ->
+                    logInfo("jwxt hop host=${hop.host} code=${hop.result.statusCode} next=${hop.nextUrl != null} cookies=${hop.cookiePairs.size}")
                     if (hop.host.endsWith("jwxt.swun.edu.cn")) {
                         for (pair in hop.cookiePairs) {
                             cookieSetter(JWXT_COOKIE_URL, pair)
+                            cookieSetter("https://jwxt.swun.edu.cn/", pair)
                             if (pair.startsWith("JSESSIONID=", ignoreCase = true)) {
                                 obtainedJsession = true
                             }
@@ -100,10 +105,13 @@ class CampusSsoBridge(
                     }
                 },
             )
-            obtainedJsession || cookieProvider(JWXT_COOKIE_URL).orEmpty().contains("JSESSIONID=", ignoreCase = true)
+            val ready = obtainedJsession || cookieProvider(JWXT_COOKIE_URL).orEmpty().contains("JSESSIONID=", ignoreCase = true)
+            logInfo("jwxt bridge result=$ready")
+            ready
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logInfo("jwxt bridge error=${e.javaClass.simpleName}")
             false
         }
     }
@@ -119,62 +127,84 @@ class CampusSsoBridge(
             if (existing.isNotEmpty()) return true
         }
 
-        val casCookie = cookieProvider(CAS_COOKIE_URL).orEmpty()
-        if (!casCookie.contains("CASTGC=", ignoreCase = true)) return false
+        val casCookie = readCasCookie()
+        if (!casCookie.contains("CASTGC=", ignoreCase = true)) {
+            logInfo("native bridge skipped: missing CASTGC")
+            return false
+        }
+
+        val casOnly = casCookie.split(';')
+            .map { it.trim() }
+            .filter { it.startsWith("CASTGC=", ignoreCase = true) }
+            .joinToString("; ")
+            .ifBlank { casCookie }
 
         return try {
-            var ticket: String? = extractTicket(NATIVE_CAS_ENTRY_URL)
-            if (ticket == null) {
+            var mobileCode: String? = extractMobileCode(NATIVE_CAS_ENTRY_URL)
+            if (mobileCode == null) {
                 followRedirects(
                     entryUrl = NATIVE_CAS_ENTRY_URL,
-                    casCookie = casCookie,
-                    onHop = { hop -> ticket = ticket ?: hop.nextUrl?.let(::extractTicket) },
-                    stopWhen = { ticket != null },
+                    casCookie = casOnly,
+                    onHop = { hop ->
+                        val found = hop.nextUrl?.let(::extractMobileCode)
+                            ?: extractMobileCode(hop.result.body)
+                        mobileCode = mobileCode ?: found
+                    },
+                    stopWhen = { mobileCode != null },
                 )
             }
-            if (ticket.isNullOrBlank()) return false
+            if (mobileCode.isNullOrBlank()) {
+                logInfo("native bridge failed: no mobile_code")
+                return false
+            }
 
-            val paramJson = buildJsonObject { put("ticket", ticket) }.toString()
-            val timeMs = nowMillis()
-            val envelope = NativeGatewayCampusSession.signedEnvelope(param = paramJson, time = timeMs)
-
+            val formBody = "mobileCode=" + java.net.URLEncoder.encode(mobileCode, "UTF-8")
             val loginResult = httpExecutor(
                 HttpStep(
                     url = NATIVE_LOGIN_URL,
                     method = "POST",
                     headers = mapOf(
-                        "Content-Type" to "application/json; charset=UTF-8",
+                        "Content-Type" to "application/x-www-form-urlencoded; charset=UTF-8",
                         "Accept" to "application/json",
                     ),
-                    body = envelope,
+                    body = formBody,
                 ),
             )
-            if (loginResult.statusCode !in 200..299 || loginResult.body.isBlank()) return false
+            logInfo("native login code=${loginResult.statusCode}")
+            if (loginResult.statusCode !in 200..299 || loginResult.body.isBlank()) {
+                return false
+            }
             val root = runCatching { json.parseToJsonElement(loginResult.body).jsonObject }.getOrNull()
                 ?: return false
-            val token = extractNativeToken(root) ?: return false
+            val token = extractNativeToken(root)
+            if (token == null) {
+                logInfo("native login rejected errorCode=${root.str("errorCode")}")
+                return false
+            }
+            logInfo("native login hasToken=true")
             tokenSaver(token)
             true
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logInfo("native bridge error=${e.javaClass.simpleName}")
             false
         }
     }
 
-    private fun extractTicket(url: String): String? {
-        val match = TICKET_RE.find(url) ?: return null
+    private fun extractMobileCode(urlOrText: String): String? {
+        val match = MOBILE_CODE_RE.find(urlOrText) ?: return null
         return match.groupValues[1].takeIf { it.isNotBlank() }
     }
 
     private fun extractNativeToken(root: JsonObject): String? {
         val data = root["data"] as? JsonObject
         val candidates = listOf(
-            root.str("mobileToken"),
             root.str("appToken"),
+            root.str("mobileToken"),
             root.str("token"),
-            data?.str("mobileToken"),
             data?.str("appToken"),
+            data?.str("mobileToken"),
             data?.str("token"),
         )
         return candidates.firstOrNull { !it.isNullOrBlank() }
@@ -213,6 +243,10 @@ class CampusSsoBridge(
         for (hop in 0 until MAX_REDIRECTS) {
             val host = runCatching { URL(currentUrl).host.lowercase() }.getOrNull() ?: break
             val headers = buildMap {
+                put(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                )
                 cookieHeaderFor(jar, host)?.let { put("Cookie", it) }
             }
             val result = httpExecutor(HttpStep(url = currentUrl, method = "GET", headers = headers))
@@ -225,7 +259,12 @@ class CampusSsoBridge(
                 }
             }
             val nextUrl = if (result.statusCode in 300..399 && !result.location.isNullOrBlank()) {
-                URL(URL(currentUrl), result.location).toString()
+                val resolved = URL(URL(currentUrl), result.location).toString()
+                if (resolved.startsWith("http://") && resolved.contains(".swun.edu.cn")) {
+                    "https://" + resolved.removePrefix("http://")
+                } else {
+                    resolved
+                }
             } else {
                 null
             }
@@ -270,17 +309,46 @@ class CampusSsoBridge(
         return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
+    private fun readCasCookie(): String {
+        val merged = linkedMapOf<String, String>()
+        for (url in CAS_COOKIE_URLS) {
+            val raw = cookieProvider(url).orEmpty()
+            if (raw.isBlank()) continue
+            for (part in raw.split(';')) {
+                val trimmed = part.trim()
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) continue
+                val name = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (name.isNotEmpty() && !merged.containsKey(name)) {
+                    merged[name] = value
+                }
+            }
+        }
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun logInfo(msg: String) {
+        runCatching { android.util.Log.i("CampusSsoBridge", msg) }
+    }
+
     companion object {
         private const val CAS_HOST = "authserver.swun.edu.cn"
         const val CAS_COOKIE_URL = "https://authserver.swun.edu.cn"
+        private val CAS_COOKIE_URLS = listOf(
+            "https://authserver.swun.edu.cn/authserver/login",
+            "https://authserver.swun.edu.cn/authserver/",
+            "https://authserver.swun.edu.cn/",
+            CAS_COOKIE_URL,
+        )
         const val JWXT_COOKIE_URL = "https://jwxt.swun.edu.cn/jwglxt/"
         const val JWXT_CAS_ENTRY_URL =
             "https://authserver.swun.edu.cn/authserver/login?service=https%3A%2F%2Fjwxt.swun.edu.cn%2Fsso%2Fjziotlogin"
         const val NATIVE_CAS_ENTRY_URL =
-            "https://authserver.swun.edu.cn/authserver/login?service=https%3A%2F%2Fapp.swun.edu.cn%2Fwma%2Fwma_login.html"
+            "https://authserver.swun.edu.cn/authserver/mobile/auth?appId=953598782195335168"
         const val NATIVE_LOGIN_URL = "https://app.swun.edu.cn/casCampusWma/wisWma/187/login"
         private const val MAX_REDIRECTS = 8
-        private val TICKET_RE = Regex("""[?&]ticket=([^&#]+)""")
+        private val MOBILE_CODE_RE = Regex("""[?&#](?:mobile_code|mobileCode)=([^&#\s"']+)""")
 
         private suspend fun defaultHttpExecutor(step: HttpStep): HttpResult = withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null

@@ -58,6 +58,17 @@ class GatewayBusScheduleSource(
             }
         }
 
+        val typesResp = session.call(
+            CampusSite.NATIVE_GATEWAY,
+            SiteRequest(path = PATH_BUS_TYPES, method = Method.POST, idempotent = true),
+        )
+        if (typesResp is SiteResponse.Ok) {
+            val typeList = (typesResp.json?.get("busTypeList") as? JsonArray)
+            if (typeList != null && typeList.isNotEmpty()) {
+                return fetchCascade(typeList)
+            }
+        }
+
         val request = SiteRequest(path = timesPath, method = Method.POST, idempotent = true)
         return when (val resp = session.call(CampusSite.NATIVE_GATEWAY, request)) {
             is SiteResponse.Ok -> parsePayload(resp.json)
@@ -77,6 +88,120 @@ class GatewayBusScheduleSource(
                 RedactedSummary.scrub(resp.detail),
             )
         }
+    }
+
+    private suspend fun fetchCascade(typeList: JsonArray): BusFetch {
+        val allRows = mutableListOf<BusSourceDeparture>()
+        for (typeElem in typeList) {
+            val typeObj = runCatching { typeElem.jsonObject }.getOrNull() ?: continue
+            val typeId = (typeObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
+            val typeName = typeObj.str("typeName").orEmpty()
+            val dayType = when {
+                typeName.contains("周六") || typeName.contains("周日") ||
+                    typeName.contains("双休") || typeName.contains("周末") ||
+                    typeName.contains("节假") ->
+                    BusDayType.WEEKEND_HOLIDAY
+                else -> BusDayType.WEEKDAY
+            }
+            val dateArg = if (dayType == BusDayType.WEEKEND_HOLIDAY) "周六" else "周一"
+
+            val stationResp = session.call(
+                CampusSite.NATIVE_GATEWAY,
+                SiteRequest(
+                    path = PATH_BUS_STATION,
+                    method = Method.POST,
+                    body = edu.swun.aci.signer.session.RequestBody.Json(
+                        """{"type":$typeId,"newVersion":1}""",
+                    ),
+                    idempotent = true,
+                ),
+            )
+            val stations = ((stationResp as? SiteResponse.Ok)?.json?.get("stationList") as? JsonArray) ?: continue
+
+            for (stElem in stations) {
+                val stObj = runCatching { stElem.jsonObject }.getOrNull() ?: continue
+                val id = (stObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
+                val otherId = (stObj["otherId"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
+                val startStation = stObj.str("startStation").orEmpty()
+                val endStation = stObj.str("endStation").orEmpty()
+                // 航空港-武侯 往返：站点名可能是「武侯校区 -> 南区校医院旁」或「航空港校区 -> 武侯校区」
+                val involvesWuhou = startStation.contains("武侯") || endStation.contains("武侯")
+                val involvesAirport = startStation.contains("航空港") || endStation.contains("航空港") ||
+                    startStation.contains("南区") || endEndContainsAirport(endStation)
+                if (!involvesWuhou || !involvesAirport) continue
+
+                val forwardDir = if (startStation.contains("武侯")) {
+                    BusDirection.WUHOU_TO_AIRPORT
+                } else {
+                    BusDirection.AIRPORT_TO_WUHOU
+                }
+                val reverseDir = if (forwardDir == BusDirection.WUHOU_TO_AIRPORT) {
+                    BusDirection.AIRPORT_TO_WUHOU
+                } else {
+                    BusDirection.WUHOU_TO_AIRPORT
+                }
+
+                fetchBusDirection(id = id, otherId = otherId, typeId = typeId, dateArg = dateArg, direction = forwardDir, dayType = dayType, out = allRows)
+                fetchBusDirection(id = otherId, otherId = id, typeId = typeId, dateArg = dateArg, direction = reverseDir, dayType = dayType, out = allRows)
+            }
+        }
+        if (allRows.isEmpty()) return BusFetch.NoData(ReadoutReason.NO_DATA)
+        val deduped = allRows.distinctBy { Triple(it.direction, it.dayType, it.time) }
+        return when (val parsed = BusScheduleParser.parse(deduped)) {
+            is BusScheduleParse.Ok -> BusFetch.Ok(parsed.schedule)
+            is BusScheduleParse.Malformed -> BusFetch.Failure(
+                ReadoutReason.CORRUPT,
+                parsed.problems.joinToString("; "),
+            )
+        }
+    }
+
+    private fun endEndContainsAirport(s: String): Boolean =
+        s.contains("南区") || s.contains("图书馆") || s.contains("航空港")
+
+    private suspend fun fetchBusDirection(
+        id: Int,
+        otherId: Int,
+        typeId: Int,
+        dateArg: String,
+        direction: BusDirection,
+        dayType: BusDayType,
+        out: MutableList<BusSourceDeparture>,
+    ) {
+        val timesResp = session.call(
+            CampusSite.NATIVE_GATEWAY,
+            SiteRequest(
+                path = timesPath,
+                method = Method.POST,
+                body = edu.swun.aci.signer.session.RequestBody.Json(
+                    """{"id":$id,"otherId":$otherId,"typeId":$typeId,"date":"$dateArg"}""",
+                ),
+                idempotent = true,
+            ),
+        )
+        val timesJson = (timesResp as? SiteResponse.Ok)?.json ?: return
+        val list = (timesJson["busTimeList"] as? JsonArray) ?: return
+        for (item in list) {
+            val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
+            val rawTime = obj.str("startTime")
+                ?: obj.str("departureTime")
+                ?: obj.str("time")
+                ?: obj.str("fcsj")
+                ?: obj.str("busTime")
+                ?: obj.str("fcTime")
+                ?: obj.str("sendTime")
+                ?: continue
+            val timeStr = normalizeBusTime(rawTime) ?: continue
+            out += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
+        }
+    }
+
+    private fun normalizeBusTime(raw: String): String? {
+        val m = TIME_PREFIX_RE.find(raw) ?: return null
+        val hour = m.groupValues[1].toIntOrNull() ?: return null
+        val minute = m.groupValues[2].toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return "%02d:%02d".format(hour, minute)
     }
 
     internal fun parsePayload(payload: JsonObject?): BusFetch {
@@ -147,7 +272,10 @@ class GatewayBusScheduleSource(
         (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
     companion object {
+        const val PATH_BUS_TYPES: String = "/baseCampus/bustime/getBusTypes.do"
+        const val PATH_BUS_STATION: String = "/baseCampus/bustime/getBusStation.do"
         const val PATH_BUS_TIMES: String = "/baseCampus/bustime/getBusTimes.do"
+        private val TIME_PREFIX_RE = Regex("""^\s*(\d{1,2})[:：](\d{2})""")
     }
 }
 

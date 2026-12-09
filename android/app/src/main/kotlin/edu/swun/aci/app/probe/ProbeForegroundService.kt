@@ -407,6 +407,14 @@ class ProbeForegroundService : Service() {
             return START_NOT_STICKY
         }
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_PROBE
+        if (mode == ScheduleAlarmPlanner.MODE_WINDOW_WATCHDOG &&
+            activeServiceMode == MODE_COURSE_WINDOW &&
+            runningJob?.isActive == true
+        ) {
+            // #342：窗口正在跑时看门狗不能排进串行命令队列等整窗结束，必须立即并发巡检心跳并续排下一跳。
+            scope.launch { handleLiveWatchdogCheck() }
+            return START_NOT_STICKY
+        }
         val command = ServiceCommand(
             mode = mode,
             week = intent?.getIntExtra(ScheduleAlarmPlanner.EXTRA_WEEK, 0) ?: 0,
@@ -1028,6 +1036,68 @@ class ProbeForegroundService : Service() {
                 null
             }
             ServiceRuntimeLogic.SnapshotSource.Missing -> null
+        }
+    }
+
+    /** 窗口运行期间看门狗的并发心跳检查（不进串行队列，#342）。 */
+    private suspend fun handleLiveWatchdogCheck() {
+        val config = try {
+            stateStore.loadConfig()
+        } catch (_: CorruptionException) {
+            return
+        }
+        val now = clock.currentLocalDateTime()
+        val snapshot = loadActiveSnapshotForWindow(config, now, notifyOnExpired = false)
+        val ledger = try {
+            stateStore.loadDutyRuntime()
+        } catch (_: CorruptionException) {
+            null
+        }
+        when (
+            val decision = ServiceRuntimeLogic.evaluateWindowWatchdog(
+                dutyEnabled = config.dutyEnabled,
+                snapshot = snapshot,
+                now = now,
+                nowEpochMillis = System.currentTimeMillis(),
+                pollIntervalMillis = config.pollIntervalMillis,
+                windowRuntime = ledger?.windowRuntime ?: edu.swun.aci.app.data.WindowRuntimeState(),
+                isServiceLiveInProcess = isRunningInProcess,
+                activeServiceMode = activeServiceMode,
+            )
+        ) {
+            is ServiceRuntimeLogic.WatchdogDecision.CancelAndStop -> {
+                ScheduleAlarmPlanner.cancelWindowWatchdog(this)
+            }
+            is ServiceRuntimeLogic.WatchdogDecision.KeepAliveAndReschedule -> {
+                ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                    context = this,
+                    week = decision.week,
+                    stopAt = decision.stopAt,
+                    now = now,
+                    zoneId = ZoneId.systemDefault(),
+                )
+            }
+            is ServiceRuntimeLogic.WatchdogDecision.RestartWindow -> {
+                // 协程卡死 / 心跳超时：取消卡住的运行任务并重新排队拉起窗口。
+                ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                    context = this,
+                    week = decision.week,
+                    stopAt = decision.stopAt,
+                    now = now,
+                    zoneId = ZoneId.systemDefault(),
+                )
+                RecentRunLogStore.append(
+                    this,
+                    "窗口看门狗检测到心跳停滞，正在重启窗口值守（收口 ${ClockText.hhmm(decision.stopAt)}）",
+                )
+                runningJob?.cancel()
+                start(
+                    this,
+                    MODE_COURSE_WINDOW,
+                    week = decision.week,
+                    stopAtIso = decision.stopAt.toString(),
+                )
+            }
         }
     }
 

@@ -365,8 +365,10 @@ object ScheduleAlarmPlanner {
     }
 
     /** 取消全部窗口闹钟。重注册之前必须先调，否则旧的过期时段会一直留着。 */
-    fun cancelWindowAlarms(context: Context) {
-        cancelWindowWatchdog(context)
+    fun cancelWindowAlarms(context: Context, cancelWatchdog: Boolean = true) {
+        if (cancelWatchdog) {
+            cancelWindowWatchdog(context)
+        }
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         for (index in 0 until MAX_WINDOW_ALARMS) {
             val requestCode = requestCodeForWindow(index)
@@ -427,6 +429,7 @@ object ScheduleAlarmPlanner {
          * 不会让哪一节课不掉队 —— 夹小了最多是学期末尾几周显示得更晚。
          */
         maxWeek: Int = DEFAULT_WEEK_CEILING,
+        preserveActiveWatchdog: Boolean = false,
     ): ScheduleSyncResult {
         if (!config.dutyEnabled) {
             // 自动值守总开关已关：取消全部闹钟并显式报告「一条都没排」，
@@ -441,7 +444,7 @@ object ScheduleAlarmPlanner {
                 exactAlarmGranted = false,
             )
         }
-        cancelWindowAlarms(context)
+        cancelWindowAlarms(context, cancelWatchdog = !preserveActiveWatchdog)
         // 权限在这里只读一次：后续每条排程的 Boolean 都要与它结合才有意义。
         val exactAlarmGranted = ProbeScheduler.canScheduleExactAlarms(context)
         val morningSyncAt = nextMorningSyncTriggerMillis(config.morningSyncLocalTime, now, zoneId)

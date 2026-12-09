@@ -81,6 +81,24 @@ class CampusAdaptersTest {
     }
 
     @Test
+    fun `bus source parses data busTimeList and rejects unknown direction without fabricating`() = runBlocking {
+        val validPayload = Json.parseToJsonElement(
+            """{"data":{"busTimeList":[{"startTime":"07:45","lineName":"航空港-武侯","busType":"工作日"}]}}""",
+        ).jsonObject
+        val validSource = GatewayBusScheduleSource(FakeGatewaySession { SiteResponse.Ok(200, validPayload, null) })
+        val validFetch = validSource.fetch()
+        assertTrue(validFetch is BusFetch.Ok)
+        assertEquals(1, (validFetch as BusFetch.Ok).schedule.days.size)
+
+        val missingDirPayload = Json.parseToJsonElement(
+            """{"data":{"busTimeList":[{"startTime":"07:45","busType":"工作日"}]}}""",
+        ).jsonObject
+        val badSource = GatewayBusScheduleSource(FakeGatewaySession { SiteResponse.Ok(200, missingDirPayload, null) })
+        val badFetch = badSource.fetch()
+        assertTrue(badFetch is BusFetch.Failure)
+    }
+
+    @Test
     fun `score file cache persists and throws ScoreCacheCorruptException on corruption`() = runBlocking {
         val dir = createTempDirectory("score-cache-test").toFile()
         try {

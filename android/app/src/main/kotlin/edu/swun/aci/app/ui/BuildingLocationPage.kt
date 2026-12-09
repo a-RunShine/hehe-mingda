@@ -44,6 +44,8 @@ data class MatchedBuildingRow(
     val courseCount: Int,
     val detail: String,
     val clickable: Boolean = false,
+    val overridden: Boolean = false,
+    val coords: SignCoordinates? = null,
 )
 
 /** 教学楼位置页的两段。某一段为空时对应卡片不占高度。 */
@@ -119,6 +121,8 @@ fun projectBuildingLocationPage(scan: SemesterLocationScan?): BuildingLocationPr
             courseCount = building.courseCount,
             detail = matchedBuildingDetail(building.locations, building.courseCount),
             clickable = false,
+            overridden = building.overridden,
+            coords = building.coords,
         )
     }
     return BuildingLocationProjection(unexpected, matched)
@@ -151,6 +155,14 @@ fun courseRoomPresentation(verdict: RoomVerdict?): CourseRoomPresentation {
             signable = verdict.canSign,
             pickButtonLabel = null,
             statusText = "已自动匹配 · " + verdict.buildingName.orEmpty(),
+            editable = false,
+        )
+        RoomVerdictSource.BUILT_IN_OVERRIDE -> CourseRoomPresentation(
+            kind = CourseRoomKind.BUILT_IN,
+            buildingName = verdict.buildingName.orEmpty(),
+            signable = verdict.canSign,
+            pickButtonLabel = null,
+            statusText = "手动改点 · " + verdict.buildingName.orEmpty(),
             editable = false,
         )
         RoomVerdictSource.MANUAL_BINDING -> {
@@ -232,6 +244,7 @@ fun coursePickFooter(kind: CourseRoomKind): String = when (kind) {
 fun bindingGranularityNote(rule: LocationRuleSpec): String = when (rule.kind) {
     LocationBindingKind.PREFIX -> "整栋前缀 " + rule.key
     LocationBindingKind.EXACT_NAME -> "仅原名 " + rule.key
+    LocationBindingKind.BUILDING -> "整栋覆盖 " + rule.key
 }
 
 /**
@@ -250,10 +263,12 @@ fun mapPickerCopy(roomName: String): MapPickerCopy {
     val memory = when (rule.kind) {
         LocationBindingKind.PREFIX -> "本次会记住整栋前缀 " + rule.key
         LocationBindingKind.EXACT_NAME -> "本次只记住原名 " + rule.key
+        LocationBindingKind.BUILDING -> "本次会覆盖整栋 " + rule.key
     }
     val short = when (rule.kind) {
         LocationBindingKind.PREFIX -> "整栋前缀 " + rule.key
         LocationBindingKind.EXACT_NAME -> "仅原名 " + rule.key
+        LocationBindingKind.BUILDING -> "整栋覆盖 " + rule.key
     }
     return MapPickerCopy(
         title = "给 " + rule.sampleLocation + " 选所在楼栋（" + short + "）",
@@ -271,6 +286,7 @@ fun mapPickerInitial(config: SignerConfig, roomName: String): SignCoordinates? {
     val wanted = when (rule.kind) {
         LocationBindingKind.PREFIX -> rule.key.trim().uppercase()
         LocationBindingKind.EXACT_NAME -> BuildingRegistry.normalizeName(rule.key)
+        LocationBindingKind.BUILDING -> BuildingRegistry.match(rule.key)?.name ?: rule.key.trim()
     }
     val binding = config.manualBindings.firstOrNull {
         it.kind == rule.kind && it.normalizedKey == wanted

@@ -129,6 +129,7 @@ internal sealed class LegacyRegionRuleDto {
 internal enum class StoredLocationBindingKind {
     PREFIX,
     EXACT_NAME,
+    BUILDING,
 }
 
 /**
@@ -167,6 +168,7 @@ internal data class LocationBindingDto(
         kind = when (kind) {
             StoredLocationBindingKind.PREFIX -> LocationBindingKind.PREFIX
             StoredLocationBindingKind.EXACT_NAME -> LocationBindingKind.EXACT_NAME
+            StoredLocationBindingKind.BUILDING -> LocationBindingKind.BUILDING
         },
         key = key,
         buildingName = buildingName,
@@ -181,6 +183,7 @@ internal data class LocationBindingDto(
             kind = when (binding.kind) {
                 LocationBindingKind.PREFIX -> StoredLocationBindingKind.PREFIX
                 LocationBindingKind.EXACT_NAME -> StoredLocationBindingKind.EXACT_NAME
+                LocationBindingKind.BUILDING -> StoredLocationBindingKind.BUILDING
             },
             key = binding.key,
             buildingName = binding.buildingName,

@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.datastore.core.CorruptionException
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
 import edu.swun.aci.app.data.AppStateStoreProvider
 import edu.swun.aci.app.data.DataStoreStateStore
 import edu.swun.aci.app.notify.AndroidNotifier
@@ -116,6 +119,29 @@ class MorningSyncWorker(
                 return Result.success()
             }
 
+            val cfgForSync = try {
+                store.loadConfig()
+            } catch (_: CorruptionException) {
+                null
+            }
+            val ledgerForSync = try {
+                store.loadDutyRuntime()
+            } catch (_: CorruptionException) {
+                null
+            }
+            if (cfgForSync != null && ServiceRuntimeLogic.shouldTriggerMissedMorningSync(
+                    dutyEnabled = cfgForSync.dutyEnabled,
+                    syncTimeText = cfgForSync.morningSyncLocalTime,
+                    todaySnapshotDate = null,
+                    lastMorningSyncDate = ledgerForSync?.sync?.lastSyncDate,
+                    now = now,
+                )
+            ) {
+                RecentRunLogStore.append(
+                    applicationContext,
+                    "早间同步兜底：检测到今日 ${now.toLocalDate()} 错过计划时刻（${cfgForSync.morningSyncLocalTime}），正在补跑",
+                )
+            }
             val orchestrator = AttendanceOrchestrator(
                 AndroidPageTransport(probe),
                 clock,
@@ -306,9 +332,30 @@ class MorningSyncWorker(
         /** 唯一任务名：`ExistingWorkPolicy.KEEP` 靠它去重，换名等于允许排队几十次。 */
         const val UNIQUE_WORK_NAME: String = "swun-aci-morning-sync"
 
+        /** 周期性兜底任务名：防止 07:30 精确闹钟被系统回收后整天失联（#342）。 */
+        const val UNIQUE_PERIODIC_WORK_NAME: String = "swun-aci-morning-sync-periodic"
+
         /** 自动值守关闭时撤销尚未执行的兜底任务，避免它下次又把闹钟排回来。 */
         fun cancel(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(UNIQUE_WORK_NAME)
+            wm.cancelUniqueWork(UNIQUE_PERIODIC_WORK_NAME)
+        }
+
+        /** 周期性早间同步兜底：每 6 小时检查一次当日快照是否缺失并补跑（#342）。 */
+        fun enqueuePeriodicDaily(context: Context) {
+            val request = PeriodicWorkRequestBuilder<MorningSyncWorker>(6, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                UNIQUE_PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request,
+            )
         }
 
         /** 由开机接收器调用：只入队，绝不在这里拉起前台服务。 */

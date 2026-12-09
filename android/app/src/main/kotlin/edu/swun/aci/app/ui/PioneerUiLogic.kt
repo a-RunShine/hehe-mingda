@@ -169,6 +169,7 @@ private fun sourceLabelOf(verdict: RoomVerdict): String = when (verdict.source) 
     RoomVerdictSource.ROOM_TABLE -> if (verdict.verified) "教室表 · 已实测" else "教室表 · 未实测"
     RoomVerdictSource.MANUAL_BINDING -> if (verdict.verified) "手动绑定 · 已实测" else "手动绑定"
     RoomVerdictSource.BUILDING_PREFIX -> "楼栋估算 · " + (verdict.buildingName ?: "未知楼栋")
+    RoomVerdictSource.BUILT_IN_OVERRIDE -> "手动改点 · " + (verdict.buildingName ?: "未知楼栋")
     RoomVerdictSource.FALLBACK, RoomVerdictSource.UNMATCHED -> "未知楼栋 · 需选点"
 }
 
@@ -195,6 +196,8 @@ fun roomConfirmStatusLabel(row: RoomConfirmRow): String = if (row.allowed) "可�
 fun debugRoomLabel(verdict: RoomVerdict): String = when (verdict.source) {
     RoomVerdictSource.BUILDING_PREFIX -> "教室 " + verdict.displayName +
         "（楼栋估算 " + (verdict.buildingName ?: "未知楼栋") + "）"
+    RoomVerdictSource.BUILT_IN_OVERRIDE -> "教室 " + verdict.displayName +
+        "（手动改点 " + (verdict.buildingName ?: "未知楼栋") + "）"
     RoomVerdictSource.MANUAL_BINDING -> "教室 " + verdict.displayName
     RoomVerdictSource.ROOM_TABLE -> "教室 " + verdict.displayName +
         (verdict.buildingName?.let { "（推测" + it + "）" }.orEmpty()) + " · 未匹配，拒签"

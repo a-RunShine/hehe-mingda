@@ -565,6 +565,7 @@ class ProbeForegroundService : Service() {
             ServiceRuntimeLogic.ServiceMode.RELOGIN -> runSelectiveClearAndRelogin()
             ServiceRuntimeLogic.ServiceMode.MORNING_SYNC -> runMorningSync(command.manual)
             ServiceRuntimeLogic.ServiceMode.COURSE_WINDOW -> runCourseWindow(command)
+            ServiceRuntimeLogic.ServiceMode.WINDOW_WATCHDOG -> runWindowWatchdog(command)
             // 晚打卡与课堂窗口并列：走独立模块，不复用 runCourseWindow 的任何判定。
             ServiceRuntimeLogic.ServiceMode.LATE_CLOCK_IN -> runLateClockIn(command.manual)
             // 只有探活这一条走 runProbeRounds；上面已排除其余三种，这里是穷尽的。
@@ -654,6 +655,7 @@ class ProbeForegroundService : Service() {
             else ->
                 alert("锁屏探活完成：有异常（${firstAbnormal.state.wire}）", summary)
         }
+        resumeActiveWindowIfNeeded("锁屏探活")
     }
 
     /**
@@ -734,7 +736,10 @@ class ProbeForegroundService : Service() {
             this,
             "自动重登 ${result.outcome.wire}" + if (result.detail.isBlank()) "" else " · " + result.detail,
         )
-        reportRelogin(result)
+        val outcome = reportRelogin(result)
+        if (outcome.state == HealthState.OK) {
+            resumeActiveWindowIfNeeded("自动重登")
+        }
     }
 
     // ------------------------------------------------------------ 晚打卡
@@ -954,6 +959,178 @@ class ProbeForegroundService : Service() {
      *  3. 无论循环怎么退出，`duty.close()` 一定在 `finally` 里执行 —— 收口摘要与
      *     常驻条清理是这个窗口对用户的唯一交代。
      */
+    /** 加载当前可用的课表快照（今日实时 / 跨零点昨日 / 整学期兜底），供窗口值守与看门狗共用。 */
+    private suspend fun loadActiveSnapshotForWindow(
+        config: edu.swun.aci.signer.SignerConfig,
+        now: LocalDateTime,
+        notifyOnExpired: Boolean,
+    ): edu.swun.aci.signer.DailyScheduleSnapshot? {
+        val todaySnapshot = try {
+            stateStore.loadDailySchedule(now.toLocalDate())
+        } catch (e: CorruptionException) {
+            reportCorruption("课表窗口值守", e)
+            return null
+        }
+        val yesterdaySnapshot = if (todaySnapshot != null) {
+            null
+        } else {
+            try {
+                stateStore.loadDailySchedule(now.toLocalDate().minusDays(1))
+            } catch (e: CorruptionException) {
+                reportCorruption("课表窗口值守（昨日快照）", e)
+                return null
+            }
+        }
+        val fallback = try {
+            SemesterFallbackSource.derive(
+                context = this,
+                today = now.toLocalDate(),
+                now = now,
+                config = config,
+                maxWeek = maxWeekCeiling,
+                zoneId = ZoneId.systemDefault(),
+            )
+        } catch (e: CorruptionException) {
+            reportCorruption("课表窗口值守（整学期缓存）", e)
+            return null
+        }
+        return when (
+            val source = ServiceRuntimeLogic.resolveSnapshotSource(
+                todaySnapshot = todaySnapshot,
+                yesterdaySnapshot = yesterdaySnapshot,
+                fallback = fallback,
+                now = now,
+            )
+        ) {
+            is ServiceRuntimeLogic.SnapshotSource.Live -> source.snapshot
+            is ServiceRuntimeLogic.SnapshotSource.Fallback -> {
+                if (notifyOnExpired) {
+                    RecentRunLogStore.append(
+                        this,
+                        "窗口值守：今日无实时快照，改用整学期缓存兜底（同步于 " + source.ageDays +
+                            " 天前，第 " + source.rawWeek + " 周）",
+                    )
+                }
+                source.snapshot
+            }
+            is ServiceRuntimeLogic.SnapshotSource.Expired -> {
+                if (notifyOnExpired) {
+                    ScheduleAlarmPlanner.cancelWindowAlarms(this)
+                    val notice = SemesterFallbackSource.toExpiryNotice(fallback)
+                    val detail = notice?.message ?: ""
+                    RecentRunLogStore.append(this, "跳过值守：本地课表已过期（" + detail + "）")
+                    RuntimeNotifications.reportScheduleFailed(
+                        context = this,
+                        title = "本地课表已过期，本次窗口未值守",
+                        body = detail + "请打开应用联网同步一次本学期课表。",
+                    )
+                }
+                null
+            }
+            ServiceRuntimeLogic.SnapshotSource.Missing -> null
+        }
+    }
+
+    /** 窗口看门狗闹钟触发：若仍在可签时段内且窗口已停止/心跳超时，则拉起恢复；出窗则取消看门狗（#342）。 */
+    private suspend fun runWindowWatchdog(command: ServiceCommand) {
+        val config = try {
+            stateStore.loadConfig()
+        } catch (e: CorruptionException) {
+            return reportCorruption("窗口看门狗（读配置）", e)
+        }
+        val now = clock.currentLocalDateTime()
+        val snapshot = loadActiveSnapshotForWindow(config, now, notifyOnExpired = false)
+        val ledger = try {
+            stateStore.loadDutyRuntime()
+        } catch (_: CorruptionException) {
+            null
+        }
+        val decision = ServiceRuntimeLogic.evaluateWindowWatchdog(
+            dutyEnabled = config.dutyEnabled,
+            snapshot = snapshot,
+            now = now,
+            nowEpochMillis = System.currentTimeMillis(),
+            pollIntervalMillis = config.pollIntervalMillis,
+            windowRuntime = ledger?.windowRuntime ?: edu.swun.aci.app.data.WindowRuntimeState(),
+            isServiceLiveInProcess = isRunningInProcess,
+            activeServiceMode = activeServiceMode,
+        )
+        when (decision) {
+            is ServiceRuntimeLogic.WatchdogDecision.CancelAndStop -> {
+                ScheduleAlarmPlanner.cancelWindowWatchdog(this)
+                RecentRunLogStore.append(this, "窗口看门狗收口：${decision.reason}")
+            }
+            is ServiceRuntimeLogic.WatchdogDecision.KeepAliveAndReschedule -> {
+                ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                    context = this,
+                    week = decision.week,
+                    stopAt = decision.stopAt,
+                    now = now,
+                    zoneId = ZoneId.systemDefault(),
+                )
+            }
+            is ServiceRuntimeLogic.WatchdogDecision.RestartWindow -> {
+                ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                    context = this,
+                    week = decision.week,
+                    stopAt = decision.stopAt,
+                    now = now,
+                    zoneId = ZoneId.systemDefault(),
+                )
+                RecentRunLogStore.append(
+                    this,
+                    "窗口看门狗检测到值守中断，自动拉起恢复（收口 ${ClockText.hhmm(decision.stopAt)}）",
+                )
+                runCourseWindow(
+                    command.copy(
+                        mode = MODE_COURSE_WINDOW,
+                        week = decision.week,
+                        stopAtIso = decision.stopAt.toString(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 辅助命令（探活 / 自动重登）结束后，若人已在可签时段内且窗口未在跑，直接拉起（#342）。 */
+    private suspend fun resumeActiveWindowIfNeeded(sourceLabel: String) {
+        val config = try {
+            stateStore.loadConfig()
+        } catch (_: CorruptionException) {
+            return
+        }
+        val now = clock.currentLocalDateTime()
+        val snapshot = loadActiveSnapshotForWindow(config, now, notifyOnExpired = false) ?: return
+        val span = ServiceRuntimeLogic.findActiveWindowToResumeAfterAuxiliaryRun(
+            dutyEnabled = config.dutyEnabled,
+            snapshot = snapshot,
+            now = now,
+            isCourseWindowRunning = activeServiceMode == MODE_COURSE_WINDOW,
+            hasQueuedCourseWindow = commands.any { it.mode == MODE_COURSE_WINDOW },
+        ) ?: return
+        RecentRunLogStore.append(
+            this,
+            sourceLabel + "完成后仍在可签时段内，自动拉起窗口值守（收口 " + ClockText.hhmm(span.stopAt) + "）",
+        )
+        try {
+            start(
+                this,
+                MODE_COURSE_WINDOW,
+                week = snapshot.week,
+                stopAtIso = span.stopAt.toString(),
+            )
+        } catch (e: Exception) {
+            recordLedger {
+                RuntimeLedgerRecorder.onServiceStartRefused(
+                    store = it,
+                    mode = MODE_COURSE_WINDOW,
+                    reason = e.javaClass.simpleName,
+                    nowEpochMillis = System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
     private suspend fun runCourseWindow(command: ServiceCommand) {
         val config = try {
             stateStore.loadConfig()
@@ -970,70 +1147,7 @@ class ProbeForegroundService : Service() {
         }
         startInForeground("课表窗口：正在读取当日排期…")
         val now = clock.currentLocalDateTime()
-        // 跨零点场景：一节课 23:50~次日 00:30，00:05 进程被杀后重启时「今天」已经是新的一天，
-        // loadDailySchedule(今天) 为 null。旧实现直接判「无今日快照」跳过，这节课后半段整段失守，
-        // 而日志只会说「本地没有今日课表快照」。用纯函数把「昨日快照是否仍有效」显式判出来。
-        val todaySnapshot = try {
-            stateStore.loadDailySchedule(now.toLocalDate())
-        } catch (e: CorruptionException) {
-            return reportCorruption("课表窗口值守", e)
-        }
-        val yesterdaySnapshot = if (todaySnapshot != null) {
-            null
-        } else {
-            try {
-                stateStore.loadDailySchedule(now.toLocalDate().minusDays(1))
-            } catch (e: CorruptionException) {
-                return reportCorruption("课表窗口值守（昨日快照）", e)
-            }
-        }
-        // 整学期缓存兜底（#154）：闹钟可能是昨天排的、今天的实时快照还没生成。
-        // 损坏绝不静默：reportCorruption 之后直接中止本轮，不拿坏数据排窗口。
-        val fallback = try {
-            SemesterFallbackSource.derive(
-                context = this,
-                today = now.toLocalDate(),
-                now = now,
-                config = config,
-                maxWeek = maxWeekCeiling,
-                zoneId = ZoneId.systemDefault(),
-            )
-        } catch (e: CorruptionException) {
-            return reportCorruption("课表窗口值守（整学期缓存）", e)
-        }
-        val source = ServiceRuntimeLogic.resolveSnapshotSource(
-            todaySnapshot = todaySnapshot,
-            yesterdaySnapshot = yesterdaySnapshot,
-            fallback = fallback,
-            now = now,
-        )
-        val snapshot = when (source) {
-            is ServiceRuntimeLogic.SnapshotSource.Live -> source.snapshot
-            is ServiceRuntimeLogic.SnapshotSource.Fallback -> {
-                RecentRunLogStore.append(
-                    this,
-                    "窗口值守：今日无实时快照，改用整学期缓存兜底（同步于 " + source.ageDays +
-                        " 天前，第 " + source.rawWeek + " 周）",
-                )
-                source.snapshot
-            }
-            is ServiceRuntimeLogic.SnapshotSource.Expired -> {
-                // 缓存过期：清掉窗口闹钟、写屏内日志，**并且大声告警**（#150 P1 #5）。
-                // 另外三个壳都调了 reportScheduleFailed，只有这里不吭声 —— 用户付出的是
-                // 「闹钟响了但什么都没发生」。
-                ScheduleAlarmPlanner.cancelWindowAlarms(this)
-                val notice = SemesterFallbackSource.toExpiryNotice(fallback)
-                val detail = notice?.message ?: ""
-                RecentRunLogStore.append(this, "跳过值守：本地课表已过期（" + detail + "）")
-                RuntimeNotifications.reportScheduleFailed(
-                    context = this,
-                    title = "本地课表已过期，本次窗口未值守",
-                    body = detail + "请打开应用联网同步一次本学期课表。",
-                )
-                return
-            }
-            ServiceRuntimeLogic.SnapshotSource.Missing -> null
-        }
+        val snapshot = loadActiveSnapshotForWindow(config, now, notifyOnExpired = true)
 
         val plan = ServiceRuntimeLogic.resolveWindowStartParams(
             extraWeek = command.week,
@@ -1079,13 +1193,27 @@ class ProbeForegroundService : Service() {
             return
         }
 
+        if (config.dutyEnabled) {
+            ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                context = this,
+                week = plan.week,
+                stopAt = plan.stopAt,
+                now = clock.currentLocalDateTime(),
+                zoneId = ZoneId.systemDefault(),
+            )
+        }
+        var normalWindowExit = false
         try {
             val result: WindowSessionResult = windowSession.run(plan, duty, config, manual)
+            normalWindowExit = true
             // 与旧 runWindow 一致：提前收口在 logcat 留一行，屏内日志已由会话写过。
             if (result.haltReason != null) {
                 Log.w(TAG, "窗口提前收口：${result.haltReason}")
             }
         } finally {
+            if (normalWindowExit || !clock.currentLocalDateTime().isBefore(plan.stopAt)) {
+                ScheduleAlarmPlanner.cancelWindowWatchdog(this)
+            }
             // 出窗立刻释放 WebView：它是本进程最贵的一坨内存。旧实现只在队列全空时销毁，
             // 于是「早间同步 + 三个连续课时」排队时 WebView 会跨窗口常驻 3~4 小时，
             // 低端机上直接被系统连渲染器一起回收。
@@ -1516,6 +1644,26 @@ class ProbeForegroundService : Service() {
         wakeLock = null
         // 到期时刻必须一起清零：留着旧值会让下一次 acquire 误判成「已经覆盖了」。
         wakeLockExpiresAtMs = 0L
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val current = runningCommand
+        val isCourseWindow = activeServiceMode == MODE_COURSE_WINDOW || current?.mode == MODE_COURSE_WINDOW
+        if (isCourseWindow && current != null) {
+            val stopAt = current.stopAtIso?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
+            val now = clock.currentLocalDateTime()
+            if (stopAt != null && now.isBefore(stopAt)) {
+                ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                    context = this,
+                    week = current.week,
+                    stopAt = stopAt,
+                    now = now,
+                    zoneId = ZoneId.systemDefault(),
+                    intervalMinutes = 1L,
+                )
+            }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

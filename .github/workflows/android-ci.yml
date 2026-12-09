@@ -54,6 +54,10 @@ jobs:
         working-directory: .
         run: python -m pip install -r requirements.txt
 
+      - name: 公开版凭据守门
+        working-directory: .
+        run: python scripts/check_public_secrets.py .
+
       - name: 公开测试（源码结构守门）
         working-directory: .
         run: python -m pytest tests -q

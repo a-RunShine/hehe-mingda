@@ -87,6 +87,12 @@ object ScheduleAlarmPlanner {
     const val MODE_COURSE_WINDOW = "course_window"
     const val REQUEST_CODE_WINDOW_BASE = 2101
 
+    /** 窗口内周期性看门狗：服务被杀/锁屏停止后，在窗内自动拉起失守窗口（#342）。 */
+    const val MODE_WINDOW_WATCHDOG = "window_watchdog"
+    const val REQUEST_CODE_WINDOW_WATCHDOG = 2150
+    const val URI_WINDOW_WATCHDOG = "swun-aci://schedule-alarm/window-watchdog"
+    const val WINDOW_WATCHDOG_INTERVAL_MINUTES = 5L
+
     /** 一天最多排多少条窗口闹钟。超出的部分由 planWindowAlarms 截断（序号连续，便于取消）。 */
     const val MAX_WINDOW_ALARMS = 32
 
@@ -240,6 +246,8 @@ object ScheduleAlarmPlanner {
             .putExtra(EXTRA_WEEK, week)
         if (mode == MODE_MORNING_SYNC) {
             intent.setData(Uri.parse(URI_MORNING_SYNC))
+        } else if (mode == MODE_WINDOW_WATCHDOG) {
+            intent.setData(Uri.parse(URI_WINDOW_WATCHDOG))
         } else {
             val index = (requestCode - REQUEST_CODE_WINDOW_BASE).coerceAtLeast(0)
             intent.putExtra(EXTRA_WINDOW_INDEX, index)
@@ -304,8 +312,61 @@ object ScheduleAlarmPlanner {
         )
     }
 
+    /**
+     * 计算下一次窗口看门狗闹钟的触发时刻（纯函数，不读系统墙钟）。
+     *
+     * 仅当 `now + intervalMinutes < stopAt` 时排下一跳；若窗口已结束或剩余时间不足一个间隔，
+     * 返回 null，避免在窗口收口后无意义唤醒。
+     */
+    fun nextWatchdogTriggerAt(
+        now: LocalDateTime,
+        stopAt: LocalDateTime,
+        intervalMinutes: Long = WINDOW_WATCHDOG_INTERVAL_MINUTES,
+    ): LocalDateTime? {
+        if (!now.isBefore(stopAt)) return null
+        val candidate = now.plusMinutes(intervalMinutes.coerceAtLeast(1L))
+        return if (candidate.isBefore(stopAt)) candidate else null
+    }
+
+    /** 排定当前可签时段内的周期性看门狗闹钟；若已近收口则取消旧看门狗并返回 false。 */
+    fun scheduleWindowWatchdog(
+        context: Context,
+        week: Int,
+        stopAt: LocalDateTime,
+        now: LocalDateTime,
+        zoneId: ZoneId,
+        intervalMinutes: Long = WINDOW_WATCHDOG_INTERVAL_MINUTES,
+    ): Boolean {
+        val triggerAt = nextWatchdogTriggerAt(now, stopAt, intervalMinutes)
+        if (triggerAt == null) {
+            cancelWindowWatchdog(context)
+            return false
+        }
+        val triggerAtMillis = triggerAt.atZone(zoneId).toInstant().toEpochMilli()
+        val intent = alarmIntent(context, MODE_WINDOW_WATCHDOG, REQUEST_CODE_WINDOW_WATCHDOG, week)
+            .putExtra(EXTRA_WINDOW_STOP_AT_ISO, stopAt.toString())
+        return scheduleExact(context, triggerAtMillis, intent, REQUEST_CODE_WINDOW_WATCHDOG)
+    }
+
+    /** 取消窗口内看门狗闹钟。正常收口或关闭自动值守时调用。 */
+    fun cancelWindowWatchdog(context: Context) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_WINDOW_WATCHDOG,
+            alarmIntent(context, MODE_WINDOW_WATCHDOG, REQUEST_CODE_WINDOW_WATCHDOG),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        try {
+            manager.cancel(pending)
+        } catch (e: Exception) {
+            Log.w(TAG, "取消窗口看门狗闹钟失败：" + e.javaClass.simpleName)
+        }
+    }
+
     /** 取消全部窗口闹钟。重注册之前必须先调，否则旧的过期时段会一直留着。 */
     fun cancelWindowAlarms(context: Context) {
+        cancelWindowWatchdog(context)
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         for (index in 0 until MAX_WINDOW_ALARMS) {
             val requestCode = requestCodeForWindow(index)

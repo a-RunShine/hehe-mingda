@@ -79,9 +79,16 @@ fun ScoresScreen(
     onSelectTerm: (ScoreTerm) -> Unit,
     onAction: (ScoresActionKind) -> Unit,
     onBack: () -> Unit,
+    loadAsync: (suspend (String) -> Readout<ScoreBoard>)? = null,
 ) {
     var blurred by rememberSaveable { mutableStateOf(false) }
-    val readout = remember(selectedTermId, load) { load(selectedTermId) }
+    var asyncReadout by remember(selectedTermId, loadAsync) { mutableStateOf<Readout<ScoreBoard>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(selectedTermId, loadAsync) {
+        if (loadAsync != null) {
+            asyncReadout = loadAsync(selectedTermId)
+        }
+    }
+    val readout = asyncReadout ?: remember(selectedTermId, load) { load(selectedTermId) }
     val ui = ScoresPageProjector.project(
         readout = readout,
         terms = terms,

@@ -4,8 +4,11 @@ package edu.swun.aci.signer
  * 一栋楼：教室名的字母前缀 + 中文名 + 楼体坐标 + 教务里可能的其它写法。
  *
  * [latitude] / [longitude] 逐字取自 `docs/shared-assets/buildings.js` 的校园地图
- * 标注点。**内置直签链路把这些数字当作教务接受的 WGS-84 原样提交，不要再做
- * GCJ-02 → WGS-84 纠偏。** 这个判断目前的真实实签证据有明德楼、慧智楼两栋，见下。
+ * 标注点，只用于地图展示。**提交点以 [submitOverride] 为准；没有覆盖时才原样
+ * 提交地图原始值，且不得再做 GCJ-02 → WGS-84 纠偏。** 原始点是否等于教务接受的
+ * WGS-84 逐栋不同：明德楼、慧智楼已实测可用；博识楼、博学楼已由实签证据改为
+ * 覆盖点；博闻楼、智远楼、电子信息学院、神韵楼、舞韵楼、琴韵楼、群言堂使用
+ * 2026-12-08 用户提供的实际可签点，见下。
  *
  * 2026-12-04 实签反证：M-222 提交 [明德楼] 的纠偏点
  * `30.5683323, 103.9669622` 后，`checkAllowSign` 返回 `NOT_IN_SCOPE`；
@@ -15,11 +18,20 @@ package edu.swun.aci.signer
  *
  * 2026-12-04 14:00 复核：H-302 用 [慧智楼] 的原始点
  * `30.565329, 103.968814`（未纠偏）签到成功，是第二个独立楼栋的实测支撑。
- * 完整取证与「只有明德楼、慧智楼有实签证据」的验证边界见
+ * 完整取证与当时的验证边界（只有明德楼、慧智楼有实签证据）见
  * `docs/investigation/m222-not-in-scope-2026-12-04.md`。
  *
- * [submitOverride] 只给「地图标注点与用户实签点差得稍远、但已拿到用户确认点」
- * 的楼栋用（目前只有明德楼）。没有覆盖时直接提交地图原始值。
+ * 2026-12-08 反证：BX-109 提交 [博学楼] 原始点 `30.5660859, 103.9718406`
+ * 后 `checkAllowSign` 返回 `NOT_IN_SCOPE`；2026-11-26 同一门线性代数用
+ * `30.568142, 103.969406`（旧 BW_BX 片区实测点）签成功。原始点与实测点
+ * 相差 326 m，纠偏后只差 75 m —— `buildings.js` 的原始点不是同一基准。
+ * 2026-12-08 用户又提供 7 组实际可签点（博闻楼、群言堂、电子信息学院、神韵楼、
+ * 舞韵楼、琴韵楼、智远楼），确认 100% 准确，一并写入默认点；完整对照见
+ * `docs/investigation/builtin-default-points-2026-12-08.md`。
+ *
+ * [submitOverride] 给「地图标注点与用户实签点差得稍远、但已拿到实测点」的
+ * 楼栋用（目前有明德楼、博识楼、博学楼、博闻楼、智远楼、电子信息学院、神韵楼、
+ * 舞韵楼、琴韵楼、群言堂）。没有覆盖时直接提交地图原始值。
  */
 data class Building(
     /** 教室名的字母前缀（大写）；中文楼名没有前缀时为空串。 */
@@ -79,14 +91,33 @@ object BuildingRegistry {
 
     /**
      * 15 个点位：12 栋带字母前缀的楼 + 3 个教务直接用中文名的场馆/看台。
-     * 坐标均为 buildings.js 原始标注点（按 2026-12-04 实签证据视为教务接受的 WGS-84，
-     * 不再纠偏）；明德楼另有用户实签确认的 M-222 可签点覆盖。**明德楼与慧智楼有真实
-     * `signin/sign` 证据，其余 13 个原始点尚未逐栋实签**，见同目录 investigation 记录。
+     * 展示坐标均为 buildings.js 原始标注点；提交点按逐栋实签/用户确认证据决定。
+     * **明德楼、慧智楼直接提交原始点；博识楼、博学楼、博闻楼、智远楼、电子信息学院、
+     * 神韵楼、舞韵楼、琴韵楼、群言堂使用实测或用户确认点覆盖**（2026-12-08 BX-109
+     * 反证与用户提供的 7 组坐标）；心韵楼、敬文园南楼、同辉堂、南区看台东仍用原始点，
+     * 没有逐栋实签证据。见同目录 investigation 记录。
      */
     val all: List<Building> = listOf(
-        Building(prefix = "BS", name = "博识楼", latitude = 30.5656754, longitude = 103.9730693),
-        Building(prefix = "BX", name = "博学楼", latitude = 30.5660859, longitude = 103.9718406),
-        Building(prefix = "BW", name = "博闻楼", latitude = 30.5663795, longitude = 103.9719655),
+        Building(
+            prefix = "BS", name = "博识楼",
+            latitude = 30.5656754, longitude = 103.9730693,
+            // 2026-11-25 08:30 BS-241 实签成功用的是 30.567822,103.97127；
+            // 地图原始点离它 294 m，按 2026-12-08 BX-109 的反证不能再直接提交。
+            submitOverride = SignCoordinates(30.567822, 103.97127, 30),
+        ),
+        Building(
+            prefix = "BX", name = "博学楼",
+            latitude = 30.5660859, longitude = 103.9718406,
+            // 2026-11-26 19:00 线性代数 BX-112 用 BW_BX 实测点签成功；
+            // 2026-12-08 08:30 BX-109 提交地图原始点被判 NOT_IN_SCOPE（差 326 m）。
+            submitOverride = SignCoordinates(30.568142, 103.969406, 30),
+        ),
+        Building(
+            prefix = "BW", name = "博闻楼",
+            latitude = 30.5663795, longitude = 103.9719655,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点；不再借用 BX 的点。
+            submitOverride = SignCoordinates(30.568222, 103.96968, 30),
+        ),
         Building(
             prefix = "M", name = "明德楼",
             latitude = 30.5656219, longitude = 103.9691558,
@@ -95,12 +126,37 @@ object BuildingRegistry {
             submitOverride = SignCoordinates(30.565224, 103.968895, 30),
         ),
         Building(prefix = "H", name = "慧智楼", latitude = 30.565329, longitude = 103.968814),
-        Building(prefix = "ZY", name = "智远楼", latitude = 30.5662135, longitude = 103.9683612),
-        Building(prefix = "JZ", name = "电子信息学院", latitude = 30.5662402, longitude = 103.9736294),
-        Building(prefix = "SY", name = "神韵楼", latitude = 30.5647346, longitude = 103.9716679),
-        Building(prefix = "WY", name = "舞韵楼", latitude = 30.5645462, longitude = 103.9713018),
+        Building(
+            prefix = "ZY", name = "智远楼",
+            latitude = 30.5662135, longitude = 103.9683612,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点（离原始点 147.6 m）。
+            submitOverride = SignCoordinates(30.565598, 103.966995, 30),
+        ),
+        Building(
+            prefix = "JZ", name = "电子信息学院",
+            latitude = 30.5662402, longitude = 103.9736294,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点。
+            submitOverride = SignCoordinates(30.568842, 103.970604, 30),
+        ),
+        Building(
+            prefix = "SY", name = "神韵楼",
+            latitude = 30.5647346, longitude = 103.9716679,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点。
+            submitOverride = SignCoordinates(30.565691, 103.9718, 30),
+        ),
+        Building(
+            prefix = "WY", name = "舞韵楼",
+            latitude = 30.5645462, longitude = 103.9713018,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点。
+            submitOverride = SignCoordinates(30.56525, 103.97188, 30),
+        ),
         Building(prefix = "XY", name = "心韵楼", latitude = 30.5648323, longitude = 103.9712397),
-        Building(prefix = "QY", name = "琴韵楼", latitude = 30.5646604, longitude = 103.971014),
+        Building(
+            prefix = "QY", name = "琴韵楼",
+            latitude = 30.5646604, longitude = 103.971014,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点。
+            submitOverride = SignCoordinates(30.565195, 103.97135, 30),
+        ),
         Building(
             prefix = "JWY", name = "敬文园南楼",
             latitude = 30.5669145, longitude = 103.9632287,
@@ -109,6 +165,8 @@ object BuildingRegistry {
         Building(
             prefix = "", name = "群言堂",
             latitude = 30.5650575, longitude = 103.96943,
+            // 2026-12-08 用户提供并确认 100% 准确的实际可签点（离原始点约 55 m）。
+            submitOverride = SignCoordinates(30.564669, 103.96982, 30),
         ),
         Building(
             prefix = "", name = "同辉堂",

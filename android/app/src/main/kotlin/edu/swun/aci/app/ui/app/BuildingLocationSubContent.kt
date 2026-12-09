@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -33,6 +35,10 @@ fun BuildingLocationSubContent(
     onPick: (name: String, triggerFocus: FocusRequester) -> Unit,
     /** 功能引导的锚点等修饰符；页面只挂锚点，不画遮罩。 */
     modifier: Modifier = Modifier,
+    /** 内置楼栋行点击回调：打开手动输入坐标覆盖弹层（#345）。 */
+    onPickBuilding: ((buildingName: String, triggerFocus: FocusRequester) -> Unit)? = null,
+    /** 内置楼栋恢复默认回调（仅当该楼栋已有用户覆盖时可用）。 */
+    onRestoreBuilding: ((buildingName: String) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         if (projection.showUnexpectedCard) {
@@ -71,8 +77,40 @@ fun BuildingLocationSubContent(
             SubSection("本学期已自动匹配教学楼")
             SubCard {
                 projection.matchedBuildings.forEachIndexed { index, row ->
-                    SubRow(row.buildingName, row.detail, divider = index > 0) {
-                        SubBadge("已自动匹配", ok = true)
+                    val buildingFocus = remember(row.buildingName) { FocusRequester() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(buildingFocus)
+                            .then(
+                                if (onPickBuilding != null) {
+                                    Modifier.clickable { onPickBuilding(row.buildingName, buildingFocus) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        SubRow(row.buildingName, row.detail, divider = index > 0) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (row.overridden && onRestoreBuilding != null) {
+                                    Text(
+                                        "恢复默认",
+                                        color = AppColors.PrimaryInk,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clickable { onRestoreBuilding(row.buildingName) }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
+                                SubBadge(
+                                    if (row.overridden) "手动改点" else "已自动匹配",
+                                    ok = true,
+                                )
+                            }
+                        }
                     }
                 }
             }

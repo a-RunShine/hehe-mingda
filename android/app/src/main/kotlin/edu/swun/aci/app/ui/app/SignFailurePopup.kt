@@ -1,5 +1,18 @@
 package edu.swun.aci.app.ui.app
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
 import edu.swun.aci.app.ui.app.popup.PopupEntry
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
@@ -52,6 +65,7 @@ internal fun signFailureRequest(
     entry: PopupEntry,
     onAction: (SignFailureAction, String?) -> Unit,
     listDiff: SignFailureListDiff = SignFailureListDiff.baseline(projection.list.rows),
+    onReportIssue: (() -> Unit)? = null,
 ): FloatingCardRequest? {
     val list = projection.list
     if (list.rows.size > 1) {
@@ -86,7 +100,29 @@ internal fun signFailureRequest(
             .filter { it.isNotBlank() }
             .joinToString(" · ")
             .takeIf { it.isNotBlank() },
-        body = { SignFailureCardBody(dialog) },
+        body = {
+            Column {
+                SignFailureCardBody(dialog)
+                if (onReportIssue != null) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = 22.dp)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReportIssue() },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            "上报问题",
+                            color = AppColors.PrimaryInk,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        },
         confirmLabel = dialog.primaryLabel,
         dismissLabel = dialog.secondaryLabel,
         // 单条卡片本身不插行；保留「向下长」与标题交叉淡入，

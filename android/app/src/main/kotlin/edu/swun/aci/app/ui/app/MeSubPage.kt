@@ -428,6 +428,7 @@ fun AboutSubContent(
     /** 检查更新状态；默认空闲，截图夹具与旧调用点无需改动。 */
     update: UpdateUiState = UpdateUiState(),
     onCheckUpdate: () -> Unit = {},
+    onReportIssue: (() -> Unit)? = null,
 ) {
     val popups = LocalPopupController.current
     // 关闭确认框后焦点回到这一行；它比弹窗活得久，进入弹窗之前就记住。
@@ -473,6 +474,14 @@ fun AboutSubContent(
             divider = true,
             onClick = onReplayGuide,
         )
+        if (onReportIssue != null) {
+            AboutLinkRow(
+                "上报问题",
+                AppColors.PrimaryInk,
+                divider = true,
+                onClick = onReportIssue,
+            )
+        }
         if (loggedIn) {
             AboutLinkRow(
                 "清除本机凭据并退出登录",

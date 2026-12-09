@@ -21,16 +21,17 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * 生产空闲教室来源（#365）：走 [CampusSession] 的 [CampusSite.JWXT] 站点，
- * 负责正方翻页、楼栋与教室字段拆分及响应/错误脱敏。
+ * 负责正方翻页、楼栋与教室字段拆分，并把响应/错误交给调用方注入的
+ * [scrub] 脱敏——脱敏函数没有默认值，凭据类处理必须默认安全，调用方不能靠「记得传」。
  */
 class SessionEmptyRoomSource(
     private val session: CampusSession,
+    private val scrub: (String) -> String,
     private val path: String = DEFAULT_PATH,
     private val weekProvider: (LocalDate) -> Int = { 1 },
     private val campusCodeMap: Map<Campus, String> = DEFAULT_CAMPUS_CODES,
     private val showCount: Int = DEFAULT_SHOW_COUNT,
     private val maxPages: Int = DEFAULT_MAX_PAGES,
-    private val scrub: (String) -> String = { it },
 ) : EmptyRoomSource {
 
     override suspend fun fetch(query: EmptyRoomQuery): EmptyRoomFetch {

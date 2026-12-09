@@ -153,7 +153,7 @@ import edu.swun.aci.app.ui.app.SubRow
 import edu.swun.aci.app.ui.app.SubSection
 import edu.swun.aci.app.ui.app.SubSwitchRow
 import edu.swun.aci.app.ui.app.SubValueArrow
-import edu.swun.aci.app.ui.applyPickedRoomPoint
+import edu.swun.aci.app.ui.app.SignFailureReportContext
 import edu.swun.aci.app.ui.app.CampusMapSheet
 import edu.swun.aci.app.ui.bindingGranularityNote
 import edu.swun.aci.app.ui.courseRoomPresentation
@@ -1057,6 +1057,17 @@ class MainActivity : ComponentActivity() {
             }
             scope.launch {
             applySessionHygiene(edu.swun.aci.signer.SessionHygiene.Reason.LOGOUT)
+            // 原生网关 token 与教务 Cookie 是两条会话：退出登录时一并清掉，避免残留可继续调用网关。
+            withContext(Dispatchers.IO) {
+                applicationContext
+                    .getSharedPreferences(
+                        edu.swun.aci.app.web.NativeGatewayCampusSession.PREFS_NAME,
+                        Context.MODE_PRIVATE,
+                    )
+                    .edit()
+                    .clear()
+                    .apply()
+            }
             try {
                 stateStore.updateDutyRuntime { ledger ->
                     ledger.copy(sync = ledger.sync.copy(lastSyncFailure = null))
@@ -1094,10 +1105,24 @@ class MainActivity : ComponentActivity() {
             guideReplayRequest++
         }
 
-        override fun onReportIssue() {
+        override fun onReportIssue(report: SignFailureReportContext?) {
+            if (report == null) {
+                openIssueReport(
+                    errorType = "运行反馈",
+                    errorDetail = "用户主动反馈问题",
+                )
+                return
+            }
+            // 失败卡入口带真实课堂上下文，标题/摘要不再一律是通用「运行反馈」（#346）。
+            val courseName = report.courseName.ifBlank { "签到失败" }
+            val detail = buildString {
+                append(report.reason.ifBlank { "签到失败" })
+                if (report.roomName.isNotBlank()) append("（教室：${report.roomName}）")
+            }
             openIssueReport(
-                errorType = "运行反馈",
-                errorDetail = "用户主动反馈问题",
+                errorType = "签到失败 · $courseName",
+                errorDetail = detail,
+                optionalRoomName = report.roomName.takeIf { it.isNotBlank() },
             )
         }
 
@@ -1833,7 +1858,7 @@ class MainActivity : ComponentActivity() {
             pendingSignFailureOpen = pendingSignFailureOpen,
             pendingSignFailureOpenSource = pendingSignFailureOpenSource,
             onSignFailureOpenConsumed = { pendingSignFailureOpen = false },
-            // 空闲教室已接入 JWXT 生产数据源 + 持久化缓存（#365）；校车/成绩/校历待后续接入。
+            // 空闲教室、成绩、校历均已接生产数据源与缓存（#365 / #366）；校车在 MeSub.BUS 装配。
             roomsLoader = { query, now ->
                 val readout = edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(
                     source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(

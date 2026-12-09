@@ -22,12 +22,14 @@ import edu.swun.aci.app.web.RecentRunLogStore
 import edu.swun.aci.signer.AlertKind
 import edu.swun.aci.signer.AttendanceOrchestrator
 import edu.swun.aci.signer.Clock
+import edu.swun.aci.signer.DailyEvent
 import edu.swun.aci.signer.DeepLinkTarget
 import edu.swun.aci.signer.MorningSyncOutcome
 import edu.swun.aci.signer.RedactedSummary
 import edu.swun.aci.signer.ScheduleApply
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -108,59 +110,88 @@ class MorningSyncWorker(
             } catch (e: CorruptionException) {
                 return corrupt(e, clock.currentLocalDateTime())
             }
-            if (cached != null) {
-                val config = try {
-                    store.loadConfig()
-                } catch (e: CorruptionException) {
-                    return corrupt(e, clock.currentLocalDateTime())
-                }
-                // 排钟 / 报告 / 刷组件 / 完成日志统一由 module 按固定顺序执行。
-                scheduleApply.apply(
-                    cached, config, now, zoneId, where = "早间同步兜底重排",
-                )
-                // 完成日志由 module 写；这里只补「为什么这次不拉接口」的触发上下文。
-                RecentRunLogStore.append(
-                    applicationContext,
-                    "早间同步兜底：已有今日课表，按缓存快照重排窗口闹钟",
-                )
-                return Result.success()
-            }
-
+            var configError: CorruptionException? = null
             val cfgForSync = try {
                 store.loadConfig()
-            } catch (_: CorruptionException) {
+            } catch (e: CorruptionException) {
+                configError = e
                 null
             }
-            val ledgerForSync = try {
-                store.loadDutyRuntime()
-            } catch (_: CorruptionException) {
-                null
-            }
-            if (cfgForSync != null && ServiceRuntimeLogic.shouldTriggerMissedMorningSync(
-                    dutyEnabled = cfgForSync.dutyEnabled,
-                    syncTimeText = cfgForSync.morningSyncLocalTime,
-                    todaySnapshotDate = null,
-                    lastMorningSyncDate = ledgerForSync?.sync?.lastSyncDate,
-                    now = now,
-                )
-            ) {
-                val detail = "早间同步兜底：检测到今日 ${now.toLocalDate()} 错过计划时刻（${cfgForSync.morningSyncLocalTime}），正在补跑"
-                RecentRunLogStore.append(applicationContext, detail)
-                runCatching {
-                    store.appendDailyEvent(
-                        edu.swun.aci.signer.DailyEvent(
-                            System.currentTimeMillis(),
-                            "morning_sync_missed",
-                            detail,
-                        ),
-                    )
+            // 已有今日快照时不会走「补跑」分支：不必多读一次账本（与旧路径的读盘次数一致）。
+            val ledgerForSync = if (cached == null && cfgForSync != null) {
+                try {
+                    store.loadDutyRuntime()
+                } catch (_: CorruptionException) {
+                    null
                 }
+            } else {
+                null
             }
-            if (ProbeForegroundService.isRunningInProcess &&
-                ProbeForegroundService.activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
-            ) {
-                RecentRunLogStore.append(applicationContext, "早间同步兜底：当前正在课堂值守窗口内，跳过打断")
-                return Result.success()
+            val windowRunning = ServiceRuntimeLogic.isCourseWindowRunning(
+                isRunningInProcess = ProbeForegroundService.isRunningInProcess,
+                activeServiceMode = ProbeForegroundService.activeServiceMode,
+            )
+            // 分派顺序由纯函数固定（#342 H1/M3）：窗口运行中先于「错过计划时刻补跑」判定，
+            // 跳过分支在结构上不可能再先落一条「正在补跑」。
+            val routing = ServiceRuntimeLogic.routeMorningSyncFallback(
+                hasCachedSnapshot = cached != null,
+                isActiveCourseWindow = windowRunning,
+                missedScheduledTime = cached == null && cfgForSync != null &&
+                    ServiceRuntimeLogic.shouldTriggerMissedMorningSync(
+                        dutyEnabled = cfgForSync.dutyEnabled,
+                        syncTimeText = cfgForSync.morningSyncLocalTime,
+                        todaySnapshotDate = null,
+                        lastMorningSyncDate = ledgerForSync?.sync?.lastSyncDate,
+                        now = now,
+                    ),
+            )
+            when (routing) {
+                ServiceRuntimeLogic.MorningSyncRouting.ReArmFromCache -> {
+                    val config = cfgForSync
+                    if (config == null) {
+                        // 快照在、配置却读不出来：和旧路径一致显式损坏失败，不拿坏配置盲排。
+                        return corrupt(
+                            configError ?: CorruptionException("读取配置失败", IllegalStateException()),
+                            clock.currentLocalDateTime(),
+                        )
+                    }
+                    val snapshot = cached ?: return Result.success()
+                    // 排钟 / 报告 / 刷组件 / 完成日志统一由 module 按固定顺序执行。
+                    scheduleApply.apply(
+                        snapshot, config, now, zoneId, where = "早间同步兜底重排",
+                    )
+                    // 完成日志由 module 写；这里只补「为什么这次不拉接口」的触发上下文。
+                    val detail = "早间同步兜底：已有今日课表，按缓存快照重排窗口闹钟"
+                    RecentRunLogStore.append(applicationContext, detail)
+                    appendDailyEventSafely(
+                        store,
+                        ServiceRuntimeLogic.MorningSyncEventKind.REARMED,
+                        detail,
+                    )
+                    return Result.success()
+                }
+                ServiceRuntimeLogic.MorningSyncRouting.SkipActiveWindow -> {
+                    // #342 H1：窗口在跑就整轮跳过，绝不在跳过之前先写「正在补跑」。
+                    val detail = "早间同步兜底：当前正在课堂值守窗口内，跳过打断"
+                    RecentRunLogStore.append(applicationContext, detail)
+                    appendDailyEventSafely(
+                        store,
+                        ServiceRuntimeLogic.MorningSyncEventKind.SKIPPED_WINDOW,
+                        detail,
+                    )
+                    return Result.success()
+                }
+                is ServiceRuntimeLogic.MorningSyncRouting.RunLiveSync -> {
+                    if (routing.writeMissedEvent && cfgForSync != null) {
+                        val detail = "早间同步兜底：检测到今日 ${now.toLocalDate()} 错过计划时刻（${cfgForSync.morningSyncLocalTime}），正在补跑"
+                        RecentRunLogStore.append(applicationContext, detail)
+                        appendDailyEventSafely(
+                            store,
+                            ServiceRuntimeLogic.MorningSyncEventKind.MISSED,
+                            detail,
+                        )
+                    }
+                }
             }
             val orchestrator = AttendanceOrchestrator(
                 AndroidPageTransport(probe),
@@ -287,6 +318,26 @@ class MorningSyncWorker(
         } finally {
             // WebView 是本进程最贵的一坨内存；Worker 退出前必须释放（顺序与规范一致）。
             withContext(Dispatchers.Main.immediate) { probe.destroy() }
+        }
+    }
+
+    /**
+     * 写一条 `signer-events` 诊断事件（#342）。
+     *
+     * 只服务「记录」页回看：写失败不改主流程结论，所以吞掉普通异常；
+     * 但协程取消必须原样抛出 —— 被 `runCatching` 吞掉的取消会让 Worker 停不下来。
+     */
+    private suspend fun appendDailyEventSafely(
+        store: DataStoreStateStore,
+        kind: String,
+        detail: String,
+    ) {
+        try {
+            store.appendDailyEvent(DailyEvent(System.currentTimeMillis(), kind, detail))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 见上：日事件只服务展示。
         }
     }
 

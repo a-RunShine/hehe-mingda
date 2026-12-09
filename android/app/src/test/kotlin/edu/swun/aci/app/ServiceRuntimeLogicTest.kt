@@ -901,4 +901,112 @@ class ServiceRuntimeLogicTest {
         ) as ServiceRuntimeLogic.MorningFallbackDecision.MissingFailure
         assertTrue(retryable.retry)
     }
+
+    // ------------------------------------------------------------------
+    // #342 H2：窗口重启竞态 —— 过期协调协程收口不得反杀新窗口
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `协调协程收口_当前代才允许停服务_过期代必须交给重启流程`() {
+        assertEquals(
+            ServiceRuntimeLogic.CoordinatorExitAction.CLEAN_STOP,
+            ServiceRuntimeLogic.decideCoordinatorExit(coordinatorGeneration = 3, currentGeneration = 3),
+        )
+        assertEquals(
+            ServiceRuntimeLogic.CoordinatorExitAction.DEFER_TO_RESTART,
+            ServiceRuntimeLogic.decideCoordinatorExit(coordinatorGeneration = 3, currentGeneration = 4),
+        )
+        // 红证明：旧实现没有代际判断，被取消的旧协程一律 stopSelfCleanly，
+        // 于是新窗口刚拉起就被旧收口停掉（H2）。两代不同却被判成 CLEAN_STOP 就是回归。
+        assertTrue(
+            "过期代绝不能按当前代收口",
+            ServiceRuntimeLogic.decideCoordinatorExit(0, 1) !=
+                ServiceRuntimeLogic.CoordinatorExitAction.CLEAN_STOP,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // #342 H1/M3：早间同步分派顺序与诊断事件
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `早间同步_窗口运行中必须整轮跳过且不得先落补跑事件`() {
+        // 有今日快照时按缓存重排（re-arm），不受窗口运行影响。
+        assertEquals(
+            ServiceRuntimeLogic.MorningSyncRouting.ReArmFromCache,
+            ServiceRuntimeLogic.routeMorningSyncFallback(
+                hasCachedSnapshot = true,
+                isActiveCourseWindow = true,
+                missedScheduledTime = true,
+            ),
+        )
+        // 没有快照且窗口在跑：即便也「错过计划时刻」，也只能是跳过，绝不能再补跑。
+        assertEquals(
+            ServiceRuntimeLogic.MorningSyncRouting.SkipActiveWindow,
+            ServiceRuntimeLogic.routeMorningSyncFallback(
+                hasCachedSnapshot = false,
+                isActiveCourseWindow = true,
+                missedScheduledTime = true,
+            ),
+        )
+        // 红证明：H1 的根因是「先判错过、后判窗口」。顺序一旦反过来，
+        // 这个用例会退化成 RunLiveSync，于是日志先写「正在补跑」再写「跳过」。
+        assertEquals(
+            ServiceRuntimeLogic.MorningSyncRouting.RunLiveSync(writeMissedEvent = true),
+            ServiceRuntimeLogic.routeMorningSyncFallback(
+                hasCachedSnapshot = false,
+                isActiveCourseWindow = false,
+                missedScheduledTime = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `早间同步_未错过计划时刻时实时同步不写补跑事件`() {
+        assertEquals(
+            ServiceRuntimeLogic.MorningSyncRouting.RunLiveSync(writeMissedEvent = false),
+            ServiceRuntimeLogic.routeMorningSyncFallback(
+                hasCachedSnapshot = false,
+                isActiveCourseWindow = false,
+                missedScheduledTime = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `早间同步诊断事件名_补跑_重排_跳过三类互不相同`() {
+        val kinds = setOf(
+            ServiceRuntimeLogic.MorningSyncEventKind.MISSED,
+            ServiceRuntimeLogic.MorningSyncEventKind.REARMED,
+            ServiceRuntimeLogic.MorningSyncEventKind.SKIPPED_WINDOW,
+        )
+        // M3 要求 re-arm 与 skip 也各有一条可回看的事件，不能与 missed 撞名。
+        assertEquals("三类诊断事件必须各自可区分", 3, kinds.size)
+        assertEquals("morning_sync_missed", ServiceRuntimeLogic.MorningSyncEventKind.MISSED)
+        assertEquals("morning_sync_rearmed", ServiceRuntimeLogic.MorningSyncEventKind.REARMED)
+        assertEquals("morning_sync_skipped_window", ServiceRuntimeLogic.MorningSyncEventKind.SKIPPED_WINDOW)
+    }
+
+    @Test
+    fun `窗口值守判据_只有服务在跑且模式是课表窗口才算`() {
+        assertTrue(
+            ServiceRuntimeLogic.isCourseWindowRunning(
+                isRunningInProcess = true,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_COURSE_WINDOW,
+            ),
+        )
+        assertFalse(
+            "服务没在跑时，残留的 mode 不算窗口值守",
+            ServiceRuntimeLogic.isCourseWindowRunning(
+                isRunningInProcess = false,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_COURSE_WINDOW,
+            ),
+        )
+        assertFalse(
+            ServiceRuntimeLogic.isCourseWindowRunning(
+                isRunningInProcess = true,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_MORNING_SYNC,
+            ),
+        )
+    }
 }

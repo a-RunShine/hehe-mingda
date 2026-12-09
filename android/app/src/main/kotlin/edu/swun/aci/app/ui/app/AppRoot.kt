@@ -216,8 +216,8 @@ interface AppActions {
     /** 「我的 → 关于 → 重新看功能引导」：从第一步重播四步，不写完成记录。 */
     fun onReplayGuide() {}
 
-    /** 问题上报脱敏预览（#346）。 */
-    fun onReportIssue() {}
+    /** 问题上报脱敏预览（#346）。[report] 为失败卡带入的课堂上下文，设置页入口传 null。 */
+    fun onReportIssue(report: SignFailureReportContext? = null) {}
 
     /**
      * 课表里点一门课：弹出「课程档案」抽屉（周次 / 时间 / 教室 / 教师 / 出勤）。
@@ -457,9 +457,9 @@ fun AppRoot(
                 entry = entry,
                 onAction = dispatchSignFailure,
                 listDiff = SignFailureListDiff.baseline(rows),
-                onReportIssue = {
+                onReportIssue = { report ->
                     popups.dismiss(SIGN_FAILURE_CARD_ID)
-                    actions.onReportIssue()
+                    actions.onReportIssue(report)
                 },
             )?.let { request ->
                 popups.show(request)
@@ -556,9 +556,9 @@ fun AppRoot(
                     entry = PopupEntry.VISIBLE_TRIGGER,
                     onAction = dispatchSignFailure,
                     listDiff = diff,
-                    onReportIssue = {
+                    onReportIssue = { report ->
                         popups.dismiss(SIGN_FAILURE_CARD_ID)
-                        actions.onReportIssue()
+                        actions.onReportIssue(report)
                     },
                 )?.let { popups.updateSameObject(it) }
             }

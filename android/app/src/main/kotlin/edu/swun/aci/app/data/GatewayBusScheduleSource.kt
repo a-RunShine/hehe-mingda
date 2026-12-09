@@ -111,24 +111,27 @@ class GatewayBusScheduleSource(
                 ?: obj.str("typeName")
                 ?: obj.str("bc")
                 ?: ""
+            // 单行认不出「方向 / 日期类型」时跳过这一行，不拿一行坏数据否决整张时刻表：
+            // 真实网关只要混进「教职工班车」这类标签就会发生。全部行都认不出才算 CORRUPT。
             val direction = when {
                 dirRaw.contains("武侯") && !dirRaw.startsWith("武侯") -> BusDirection.AIRPORT_TO_WUHOU
                 dirRaw.startsWith("武侯") -> BusDirection.WUHOU_TO_AIRPORT
-                else -> return BusFetch.Failure(
-                    ReadoutReason.CORRUPT,
-                    "校车方向字段缺失或无法识别",
-                )
-            }
+                else -> null
+            } ?: continue
             val dayType = when {
                 dayRaw.contains("双休") || dayRaw.contains("周末") || dayRaw.contains("节假") ->
                     BusDayType.WEEKEND_HOLIDAY
                 dayRaw.contains("工作日") || dayRaw.contains("平时") -> BusDayType.WEEKDAY
-                else -> return BusFetch.Failure(
-                    ReadoutReason.CORRUPT,
-                    "校车日期类型字段缺失或无法识别",
-                )
-            }
+                else -> null
+            } ?: continue
             rows += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
+        }
+
+        if (rows.isEmpty()) {
+            return BusFetch.Failure(
+                ReadoutReason.CORRUPT,
+                "校车时刻表所有行都无法识别方向或日期类型",
+            )
         }
 
         return when (val parsed = BusScheduleParser.parse(rows)) {

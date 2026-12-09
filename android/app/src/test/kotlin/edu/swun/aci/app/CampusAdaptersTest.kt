@@ -6,6 +6,7 @@ import edu.swun.aci.app.data.GatewayBusScheduleSource
 import edu.swun.aci.app.data.GatewayCalendarReadout
 import edu.swun.aci.app.web.NativeGatewayCampusSession
 import edu.swun.aci.campus.Readout
+import edu.swun.aci.campus.ReadoutReason
 import edu.swun.aci.campus.bus.BusDayType
 import edu.swun.aci.campus.bus.BusDirection
 import edu.swun.aci.campus.bus.BusFetch
@@ -89,13 +90,51 @@ class CampusAdaptersTest {
         val validFetch = validSource.fetch()
         assertTrue(validFetch is BusFetch.Ok)
         assertEquals(1, (validFetch as BusFetch.Ok).schedule.days.size)
+    }
 
-        val missingDirPayload = Json.parseToJsonElement(
-            """{"data":{"busTimeList":[{"startTime":"07:45","busType":"工作日"}]}}""",
+    @Test
+    fun `bus source skips unparseable rows and keeps the valid schedule`() = runBlocking {
+        val mixedPayload = Json.parseToJsonElement(
+            """{"data":{"busTimeList":[
+                {"startTime":"07:45","lineName":"航空港-武侯","busType":"工作日"},
+                {"startTime":"08:15","lineName":"南门-北门","busType":"工作日"},
+                {"startTime":"08:45","lineName":"航空港-武侯","busType":"教职工班车"},
+                {"startTime":"09:15","lineName":"武侯-航空港","busType":"周末"}
+            ]}}""",
         ).jsonObject
-        val badSource = GatewayBusScheduleSource(FakeGatewaySession { SiteResponse.Ok(200, missingDirPayload, null) })
-        val badFetch = badSource.fetch()
-        assertTrue(badFetch is BusFetch.Failure)
+        val source = GatewayBusScheduleSource(FakeGatewaySession { SiteResponse.Ok(200, mixedPayload, null) })
+        val fetch = source.fetch()
+        assertTrue(fetch is BusFetch.Ok)
+        val schedule = (fetch as BusFetch.Ok).schedule
+        assertEquals(2, schedule.days.size)
+        assertTrue(
+            schedule.days.any {
+                it.direction == BusDirection.AIRPORT_TO_WUHOU &&
+                    it.dayType == BusDayType.WEEKDAY &&
+                    it.times.map { t -> t.toString() } == listOf("07:45")
+            },
+        )
+        assertTrue(
+            schedule.days.any {
+                it.direction == BusDirection.WUHOU_TO_AIRPORT && it.dayType == BusDayType.WEEKEND_HOLIDAY
+            },
+        )
+    }
+
+    @Test
+    fun `bus source reports CORRUPT only when every row is unparseable`() = runBlocking {
+        val allUnknownPayload = Json.parseToJsonElement(
+            """{"data":{"busTimeList":[
+                {"startTime":"07:45","busType":"工作日"},
+                {"startTime":"08:15","lineName":"南门-北门","busType":"工作日"}
+            ]}}""",
+        ).jsonObject
+        val source = GatewayBusScheduleSource(
+            FakeGatewaySession { SiteResponse.Ok(200, allUnknownPayload, null) },
+        )
+        val fetch = source.fetch()
+        assertTrue(fetch is BusFetch.Failure)
+        assertEquals(ReadoutReason.CORRUPT, (fetch as BusFetch.Failure).reason)
     }
 
     @Test

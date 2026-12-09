@@ -588,6 +588,76 @@ object ServiceRuntimeLogic {
         return ScheduleAlarmPlanner.activeWindowSpans(snap.spans, now).firstOrNull()
     }
 
+    /** 课堂值守窗口是否正在跑（#342；两处调用点共用同一判据，避免各写一遍）。 */
+    fun isCourseWindowRunning(isRunningInProcess: Boolean, activeServiceMode: String?): Boolean =
+        isRunningInProcess && activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
+
+    /**
+     * 协调协程退出时该怎么收口（#342 H2 窗口重启竞态）。
+     *
+     * 窗口内看门狗判定 `RestartWindow` 时，会先把代际 +1 再取消旧协调协程。旧协程的
+     * `finally` 必须据此分辨「我是最后一代，可以复位状态并 stopSelf」还是「我已被一次
+     * 重启取代，绝不能动共享状态或停服务」—— 否则旧协程会在新窗口刚拉起后清空
+     * `activeServiceMode`、销毁共享 probe 甚至 `stopSelf`，把新窗口一起反杀。
+     */
+    enum class CoordinatorExitAction {
+        /** 当前代：复位共享状态并 `stopSelfCleanly()`。 */
+        CLEAN_STOP,
+
+        /** 已被重启取代：不复位共享状态、不 stopSelf，交给重启流程拉起新窗口。 */
+        DEFER_TO_RESTART,
+    }
+
+    fun decideCoordinatorExit(
+        coordinatorGeneration: Int,
+        currentGeneration: Int,
+    ): CoordinatorExitAction =
+        if (coordinatorGeneration == currentGeneration) {
+            CoordinatorExitAction.CLEAN_STOP
+        } else {
+            CoordinatorExitAction.DEFER_TO_RESTART
+        }
+
+    /** 记入 `signer-events` 的早间同步诊断事件名（#342，界面「记录」页可回看）。 */
+    object MorningSyncEventKind {
+        /** 错过了计划时刻、本次正在补跑。 */
+        const val MISSED: String = "morning_sync_missed"
+
+        /** 已有今日快照，按缓存重排窗口闹钟。 */
+        const val REARMED: String = "morning_sync_rearmed"
+
+        /** 课堂值守窗口正在跑，本轮兜底整体跳过（不打断窗口）。 */
+        const val SKIPPED_WINDOW: String = "morning_sync_skipped_window"
+    }
+
+    /**
+     * 早间同步兜底在「要不要拉接口」之前的分派（#342 H1/M3）。
+     *
+     * 判断顺序本身就是契约：**先看有没有今日快照，再看窗口是否在跑，最后才谈补跑**。
+     * 旧实现先写「正在补跑」再写「跳过打断」，同一个「记录」页里两句互相打脸；
+     * 把分派收成这个纯函数后，跳过分支在结构上不可能再落一条「补跑」事件。
+     */
+    sealed class MorningSyncRouting {
+        /** 已有今日快照：按缓存重排窗口闹钟，不拉接口。 */
+        object ReArmFromCache : MorningSyncRouting()
+
+        /** 课堂值守窗口正在跑：整轮跳过，避免打断。 */
+        object SkipActiveWindow : MorningSyncRouting()
+
+        /** 正常执行实时同步；[writeMissedEvent] 为真时先记一条「错过计划时刻」。 */
+        data class RunLiveSync(val writeMissedEvent: Boolean) : MorningSyncRouting()
+    }
+
+    fun routeMorningSyncFallback(
+        hasCachedSnapshot: Boolean,
+        isActiveCourseWindow: Boolean,
+        missedScheduledTime: Boolean,
+    ): MorningSyncRouting = when {
+        hasCachedSnapshot -> MorningSyncRouting.ReArmFromCache
+        isActiveCourseWindow -> MorningSyncRouting.SkipActiveWindow
+        else -> MorningSyncRouting.RunLiveSync(writeMissedEvent = missedScheduledTime)
+    }
+
     /**
      * 判断今天的早间同步是否已经错过了计划时刻且今天尚未成功同步（#342）。
      */

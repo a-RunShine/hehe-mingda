@@ -106,6 +106,12 @@ fun CampusMapSheet(
     onConfirm: (SignCoordinates) -> Unit,
     /** 关闭后焦点回到触发它的控件；从另一个弹窗链式打开时为空。 */
     triggerFocus: FocusRequester? = null,
+    /** 打开手动输入坐标弹层（#345）。 */
+    onManualInput: (() -> Unit)? = null,
+    /** 按楼栋名解析提交坐标（#347：用户覆盖 > 内置默认，绝不直接读 buildings.js 原始点）。 */
+    resolveBuildingSubmitCoords: (String) -> SignCoordinates? = { BuildingRegistry.match(it)?.coords() },
+    /** 点确认后进入手动输入弹层，携带选中的楼栋名（#347）。 */
+    onConfirmBuildingForInput: ((buildingName: String?) -> Unit)? = null,
 ) {
     val popups = LocalPopupController.current
     val copy = remember(roomName) { mapPickerCopy(roomName) }
@@ -164,8 +170,8 @@ fun CampusMapSheet(
 
     fun selectBuilding(point: CampusMapPoint, animate: Boolean) {
         selectedName = point.name
-        // 手动选点与内置楼栋同一基准：直接提交地图原始坐标，不再做 GCJ-02 -> WGS-84 纠偏（#188）。
-        picked = CampusMap.coordsOf(point)
+        // #347：不再直接落盘 buildings.js 原始点，仅按当前提交点（覆盖 > 内置默认）预填展示。
+        picked = resolveBuildingSubmitCoords(point.name)
         labelVisible = false
         val target = MapViewport.PROTOTYPE_ZOOM_MAX.toFloat()
         if (!animate) {
@@ -412,7 +418,14 @@ fun CampusMapSheet(
                 imageLoaded = image != null,
                 picked = picked,
                 selectedName = selectedName,
-                onConfirm = onConfirm,
+                onConfirm = { coords ->
+                    if (onConfirmBuildingForInput != null) {
+                        onConfirmBuildingForInput(selectedName)
+                    } else {
+                        onConfirm(coords)
+                    }
+                },
+                onManualInput = onManualInput,
             )
         },
     )
@@ -430,6 +443,7 @@ private fun MapSheetConfirmBar(
     picked: SignCoordinates?,
     selectedName: String?,
     onConfirm: (SignCoordinates) -> Unit,
+    onManualInput: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         val current = picked
@@ -457,7 +471,24 @@ private fun MapSheetConfirmBar(
                 color = AppColors.Ink3,
             )
         }
-        Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(10.dp))
+        if (onManualInput != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    "手动输入坐标",
+                    color = AppColors.PrimaryInk,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onManualInput() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
         val canConfirm = MapSheetGuard.confirmEnabled(imageLoaded, picked)
         val confirmLabel = MapSheetGuard.confirmLabel(imageLoaded, picked != null)
         val confirmInk = if (canConfirm) AppColors.OnPrimary else AppColors.Ink4

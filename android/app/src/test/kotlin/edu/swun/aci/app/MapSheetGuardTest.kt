@@ -2,6 +2,7 @@ package edu.swun.aci.app
 
 import edu.swun.aci.app.ui.app.MapSheetGuard
 import edu.swun.aci.signer.Building
+import edu.swun.aci.signer.BuildingRegistry
 import edu.swun.aci.signer.CampusMap
 import edu.swun.aci.signer.SignCoordinates
 import org.junit.Assert.assertEquals
@@ -102,11 +103,26 @@ class MapSheetGuardTest {
             )
             assertTrue(point.name + " 的选点坐标必须就是地图原始点，实际偏移 " + shift, shift < 1.0)
         }
-        // 2026-12-04 实签反证后：内置楼栋直接提交地图原始点，不能再纠偏 367 米。
-        // 按名字取没有 submitOverride 的楼；不要依赖 all 的顺序（明德楼有用户实签覆盖点）。
-        val building: Building = edu.swun.aci.signer.BuildingRegistry.all.first { it.name == "博学楼" }
-        val coords = building.coords()
-        val raw = CampusMap.distanceMeters(building.latitude, building.longitude, coords.latitude, coords.longitude)
-        assertTrue(building.name + " 的 Building.coords() 必须就是地图原始点，实际偏移 " + raw, raw < 1.0)
+        // 有实签覆盖点的楼栋提交覆盖点；没有覆盖的直接提交地图原始点。
+        // 两条路径都不做 GCJ→WGS 转换：原始点偏移 <1m，覆盖点逐位相等。
+        for (building: Building in BuildingRegistry.all) {
+            val coords = building.coords()
+            val override = building.submitOverride
+            if (override != null) {
+                assertEquals(building.name + " 必须提交实签覆盖点", override.latitude, coords.latitude, 0.0)
+                assertEquals(building.name + " 必须提交实签覆盖点", override.longitude, coords.longitude, 0.0)
+            } else {
+                val raw = CampusMap.distanceMeters(
+                    building.latitude, building.longitude, coords.latitude, coords.longitude,
+                )
+                assertTrue(building.name + " 没有覆盖时必须就是地图原始点，实际偏移 " + raw, raw < 1.0)
+            }
+        }
+        // 2026-12-08 BX-109 已反证博学楼原始点不可提交：本次必须真的离它 300m 以上。
+        val bx = BuildingRegistry.all.first { it.name == "博学楼" }
+        val bxRaw = CampusMap.distanceMeters(
+            bx.latitude, bx.longitude, bx.coords().latitude, bx.coords().longitude,
+        )
+        assertTrue("博学楼必须使用实测覆盖点，实际仍贴原始点 " + bxRaw + " m", bxRaw > 300.0)
     }
 }

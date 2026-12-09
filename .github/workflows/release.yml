@@ -1,0 +1,118 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: '更新说明（写入 latest.json 与 Release 正文）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install test deps
+        run: python -m pip install -r requirements.txt
+
+      - name: 公开版凭据守门
+        run: python scripts/check_public_secrets.py .
+
+      - name: 公开测试与单测
+        run: |
+          python -m pytest tests -q
+          gradle -p android :core-signer:test :core-campus:test :core-clockin:test :app:testDebugUnitTest --stacktrace
+
+      - name: 解码签名密钥并构建正式签名 APK
+        env:
+          KEYSTORE_B64: ${{ secrets.HEHE_MINGDA_KEYSTORE_BASE64 }}
+          HEHE_MINGDA_KEYSTORE_FILE: /tmp/hehe-mingda-release.jks
+          HEHE_MINGDA_STORE_PASSWORD: ${{ secrets.HEHE_MINGDA_STORE_PASSWORD }}
+          HEHE_MINGDA_KEY_ALIAS: ${{ secrets.HEHE_MINGDA_KEY_ALIAS }}
+          HEHE_MINGDA_KEY_PASSWORD: ${{ secrets.HEHE_MINGDA_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "缺少 HEHE_MINGDA_KEYSTORE_BASE64 Secret" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > "$HEHE_MINGDA_KEYSTORE_FILE"
+          gradle -p android :app:assembleRelease --stacktrace
+
+      - name: 清理临时密钥文件
+        if: always()
+        run: rm -f /tmp/hehe-mingda-release.jks
+
+      - name: 生成 latest.json 与归档 APK
+        id: meta
+        env:
+          INPUT_NOTES: ${{ inputs.notes }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, shutil
+          from pathlib import Path
+
+          gradle_text = Path("android/app/build.gradle.kts").read_text(encoding="utf-8")
+          code = int(re.search(r"versionCode\s*=\s*(\d+)", gradle_text).group(1))
+          name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
+
+          tag = os.environ.get("GITHUB_REF_NAME") or f"v{name}"
+          notes = os.environ.get("INPUT_NOTES", "").strip()
+          page_url = f"https://github.com/a-RunShine/hehe-mingda/releases/tag/{tag}"
+
+          out_dir = Path("release-dist")
+          out_dir.mkdir(exist_ok=True)
+          manifest = {
+              "versionCode": code,
+              "versionName": name,
+              "notes": notes,
+              "pageUrl": page_url,
+          }
+          (out_dir / "latest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+
+          apk_src = Path("android/app/build/outputs/apk/release/app-release.apk")
+          if not apk_src.is_file():
+              raise SystemExit(f"未找到正式签名 APK: {apk_src}")
+          apk_dst = out_dir / f"hehe-mingda-v{name}.apk"
+          shutil.copy2(apk_src, apk_dst)
+          print(f"Prepared {apk_dst} and latest.json (versionCode={code}, versionName={name})")
+          PY
+
+      - name: 发布 GitHub Release（含签名 APK 与 latest.json）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-dist/*.apk
+            release-dist/latest.json
+          generate_release_notes: true

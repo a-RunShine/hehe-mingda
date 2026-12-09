@@ -64,21 +64,28 @@ class RoomVerdictMatrixTest {
     }
 
     @Test
-    @DisplayName("黄金矩阵：ADR-0008 坐标基准冻结（博识楼/慧智楼原始点，明德楼实签点）")
+    @DisplayName("黄金矩阵：坐标基准按实签/用户确认证据逐栋冻结（10 个覆盖点 + H 原始点）")
     fun adrCoordinatesFrozen() {
         val registry = RoomRegistry.builtIn()
-
-        val bs = registry.verdict("BS-241", allowFallback = false)
-        assertEquals(30.5656754, bs.coords!!.latitude, 0.0)
-        assertEquals(103.9730693, bs.coords.longitude, 0.0)
-
-        val h = registry.verdict("H-302", allowFallback = false)
-        assertEquals(30.565329, h.coords!!.latitude, 0.0)
-        assertEquals(103.968814, h.coords.longitude, 0.0)
-
-        val m = registry.verdict("M-222", allowFallback = false)
-        assertEquals(30.565224, m.coords!!.latitude, 0.0)
-        assertEquals(103.968895, m.coords.longitude, 0.0)
+        val expected = listOf(
+            Triple("BS-241", 30.567822 to 103.97127, "博识楼"),
+            Triple("BX-210", 30.568142 to 103.969406, "博学楼"),
+            Triple("BW-201", 30.568222 to 103.96968, "博闻楼"),
+            Triple("M-222", 30.565224 to 103.968895, "明德楼"),
+            Triple("H-302", 30.565329 to 103.968814, "慧智楼"),
+            Triple("ZY-301", 30.565598 to 103.966995, "智远楼"),
+            Triple("JZ-105", 30.568842 to 103.970604, "电子信息学院"),
+            Triple("SY-201", 30.565691 to 103.9718, "神韵楼"),
+            Triple("WY-101", 30.56525 to 103.97188, "舞韵楼"),
+            Triple("QY-103", 30.565195 to 103.97135, "琴韵楼"),
+            Triple("群言堂", 30.564669 to 103.96982, "群言堂"),
+        )
+        for ((sample, coords, name) in expected) {
+            val verdict = registry.verdict(sample, allowFallback = false)
+            assertEquals(name, verdict.buildingName, sample)
+            assertEquals(coords.first, verdict.coords!!.latitude, 0.0, sample)
+            assertEquals(coords.second, verdict.coords.longitude, 0.0, sample)
+        }
     }
 
     // ---- 7 处手动绑定 ---------------------------------------------------------

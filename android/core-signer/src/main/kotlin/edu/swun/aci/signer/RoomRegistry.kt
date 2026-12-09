@@ -57,6 +57,9 @@ enum class LocationBindingKind {
 
     /** 仅原名规则：完整规范化原名（[BuildingRegistry.normalizeName]），含纯中文与无分隔符教室代码。 */
     EXACT_NAME,
+
+    /** 内置楼栋的用户手动坐标覆盖（#345）：key 为楼栋规范名（如「博闻楼」「群言堂」）。 */
+    BUILDING,
 }
 
 /** 课表地点对应的建议/命中绑定规则描述（#160）。 */
@@ -91,6 +94,7 @@ data class LocationBinding(
         get() = when (kind) {
             LocationBindingKind.PREFIX -> key.trim().uppercase()
             LocationBindingKind.EXACT_NAME -> BuildingRegistry.normalizeName(key)
+            LocationBindingKind.BUILDING -> BuildingRegistry.match(key)?.name ?: key.trim()
         }
 }
 
@@ -106,6 +110,8 @@ data class MatchedBuilding(
     val building: Building,
     val locations: List<String>,
     val courseCount: Int = 1,
+    val overridden: Boolean = false,
+    val coords: SignCoordinates = building.coords(),
 )
 
 /** 整学期扫描中一条已由手动规则绑定的意外地点（#160）。 */
@@ -137,6 +143,9 @@ data class SemesterLocationScan(
 enum class RoomVerdictSource {
     /** 内置 15 栋/场馆（[BuildingRegistry]）。 */
     BUILDING_PREFIX,
+
+    /** 内置 15 栋/场馆上的用户手动坐标覆盖（#345）。 */
+    BUILT_IN_OVERRIDE,
 
     /** 用户在地图上保存的前缀/原名手动绑定。 */
     MANUAL_BINDING,
@@ -216,11 +225,13 @@ class RoomRegistry private constructor(
      * `private`，不对外导出，也不再有公开函数返回它。外部只能读 [RoomVerdict]。
      */
     private sealed class LocationResolution {
-        /** 命中内置 15 栋/场馆：永远优先，忽略旧单间配置与手动绑定。 */
+        /** 命中内置 15 栋/场馆：若有用户坐标覆盖则优先用覆盖值，否则用内置默认点。 */
         data class BuiltInBuilding(
             val rawLocation: String,
             val building: Building,
             val coords: SignCoordinates,
+            val overridden: Boolean = false,
+            val verified: Boolean = false,
         ) : LocationResolution()
 
         /** 未命中内置 15 栋，但命中用户手动规则（或未迁出的非内置已确认单间）。 */
@@ -252,6 +263,11 @@ class RoomRegistry private constructor(
             .filter { it.kind == LocationBindingKind.EXACT_NAME && it.normalizedKey.isNotEmpty() }
             .associateBy { it.normalizedKey }
 
+    private val buildingOverrides: Map<String, LocationBinding> =
+        manualBindings
+            .filter { it.kind == LocationBindingKind.BUILDING && it.normalizedKey.isNotEmpty() }
+            .associateBy { it.normalizedKey }
+
     /**
      * 按 #160 教学楼粒度解析地点（不涉及兜底开关）：
      * 1. 内置 15 栋/场馆（中文名 / 别名 / 精确字母前缀）永远优先；
@@ -266,11 +282,22 @@ class RoomRegistry private constructor(
         if (text.isEmpty()) return null
         val building = BuildingRegistry.match(text)
         if (building != null) {
-            return LocationResolution.BuiltInBuilding(
-                rawLocation = text,
-                building = building,
-                coords = building.coords(),
-            )
+            val override = buildingOverrides[building.name]
+            return if (override != null) {
+                LocationResolution.BuiltInBuilding(
+                    rawLocation = text,
+                    building = building,
+                    coords = override.coords(),
+                    overridden = true,
+                    verified = override.verified,
+                )
+            } else {
+                LocationResolution.BuiltInBuilding(
+                    rawLocation = text,
+                    building = building,
+                    coords = building.coords(),
+                )
+            }
         }
         val prefix = canonicalPrefixOf(text)
         if (prefix != null) {
@@ -358,14 +385,19 @@ class RoomRegistry private constructor(
             is LocationResolution.BuiltInBuilding -> return RoomVerdict(
                 rawLocation = text,
                 displayName = text,
-                source = RoomVerdictSource.BUILDING_PREFIX,
+                source = if (resolution.overridden) RoomVerdictSource.BUILT_IN_OVERRIDE else RoomVerdictSource.BUILDING_PREFIX,
                 buildingName = resolution.building.name,
                 coords = resolution.coords,
                 canSign = true,
-                verified = false,
-                confirmed = false,
+                verified = resolution.verified,
+                confirmed = resolution.overridden,
                 rejectReason = null,
                 suggestion = null,
+                binding = if (resolution.overridden) {
+                    LocationRuleSpec(LocationBindingKind.BUILDING, resolution.building.name, text)
+                } else {
+                    null
+                },
             )
             is LocationResolution.ManualBound -> return RoomVerdict(
                 rawLocation = text,
@@ -469,7 +501,11 @@ class RoomRegistry private constructor(
      * - [SemesterLocationScan.manualMatched]：已由用户手动规则承接的非内置地点。
      */
     fun scanSemesterLocations(schedule: SemesterSchedule): SemesterLocationScan {
-        class BuildingAcc(val building: Building) {
+        class BuildingAcc(
+            val building: Building,
+            val overridden: Boolean,
+            val coords: SignCoordinates,
+        ) {
             val locationKeys = HashSet<String>()
             val locations = ArrayList<String>()
             var courseCount = 0
@@ -498,7 +534,7 @@ class RoomRegistry private constructor(
             when (resolution) {
                 is LocationResolution.BuiltInBuilding -> {
                     val acc = buildings.getOrPut(resolution.building.name) {
-                        BuildingAcc(resolution.building)
+                        BuildingAcc(resolution.building, resolution.overridden, resolution.coords)
                     }
                     acc.courseCount += 1
                     if (acc.locationKeys.add(normLocation)) {
@@ -533,7 +569,7 @@ class RoomRegistry private constructor(
         val buildingOrder = BuildingRegistry.all.withIndex().associate { (index, b) -> b.name to index }
         val sortedBuildings = buildings.values
             .sortedBy { buildingOrder[it.building.name] ?: Int.MAX_VALUE }
-            .map { MatchedBuilding(it.building, it.locations.toList(), it.courseCount) }
+            .map { MatchedBuilding(it.building, it.locations.toList(), it.courseCount, it.overridden, it.coords) }
         val sortedUnmatched = unmatched.values
             .sortedBy { it.originalName }
             .map { UnmatchedLocation(it.originalName, it.suggestedRule, it.courseCount) }

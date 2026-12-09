@@ -152,13 +152,31 @@ class VerdictReplayTest {
         val diffs = mutableListOf<String>()
         val actualByKey = LinkedHashMap<Pair<String, Boolean>, Canon>()
 
+        // #341 / #345 有意变更：基线来自 61b1301。2026-12-08 起，凡是
+        // BuildingRegistry 带 submitOverride 的楼栋（BS/BX/BW/M/ZY/JZ/SY/WY/QY/群言堂）
+        // 都改用了实测或用户确认点；这些地点只有 coords 两字段与基线不同，其余字段
+        // 仍必须逐字段一致。取证见 docs/investigation/bx109-not-in-scope-2026-12-08.md
+        // 与 docs/investigation/builtin-default-points-2026-12-08.md。
         for (location in derivedLocations) {
             for (allowFallback in listOf(false, true)) {
                 val expected = index[location to allowFallback]
                     ?: error("基线缺少 case：地点「$location」兜底=$allowFallback")
                 val actual = newCanon(registry, location, allowFallback)
                 actualByKey[location to allowFallback] = actual
-                diffs += compare(expected, actual)
+                val caseDiffs = compare(expected, actual)
+                val building = BuildingRegistry.match(location)
+                val intentional = building
+                    ?.takeIf { it.submitOverride != null && actual.source == RoomVerdictSource.BUILDING_PREFIX.name }
+                    ?.submitOverride
+                if (intentional == null) {
+                    diffs += caseDiffs
+                } else {
+                    assertEquals(intentional.latitude, actual.coords!!.latitude, 0.0, "$location 的 #341 覆盖纬度")
+                    assertEquals(intentional.longitude, actual.coords.longitude, 0.0, "$location 的 #341 覆盖经度")
+                    diffs += caseDiffs.filterNot {
+                        it.contains("字段 coords.latitude") || it.contains("字段 coords.longitude")
+                    }
+                }
             }
         }
 
@@ -179,8 +197,9 @@ class VerdictReplayTest {
             cases.single { it.str("location") == location && it.boolean("allowFallback") == allowFallback }
 
         // 未注入：真实结果与基线一致，比较必须为空。
-        val base = expectedAt("BS-101", false)
-        val actual = newCanon(registry, "BS-101", false)
+        // 用没有覆盖的慧智楼代表名：覆盖楼栋已经有意改过坐标，不再适合做零差异样本。
+        val base = expectedAt("H-101", false)
+        val actual = newCanon(registry, "H-101", false)
         assertTrue(compare(base, actual).isEmpty(), "未注入时不应有差异")
 
         // 逐字段注入一个必被抓的差异，断言消息同时带上字段与地点。
@@ -196,7 +215,7 @@ class VerdictReplayTest {
         for ((field, mutated) in injected) {
             val diffs = compare(base, mutated)
             assertTrue(diffs.any { it.contains("字段 $field") }, "注入 $field 差异未被抓到，实际：$diffs")
-            assertTrue(diffs.any { it.contains("BS-101") }, "差异消息必须带地点，实际：$diffs")
+            assertTrue(diffs.any { it.contains("H-101") }, "差异消息必须带地点，实际：$diffs")
         }
 
         // 规则对象（suggestion / binding）的差异也要能抓到。

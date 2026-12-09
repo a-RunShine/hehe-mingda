@@ -216,6 +216,9 @@ interface AppActions {
     /** 「我的 → 关于 → 重新看功能引导」：从第一步重播四步，不写完成记录。 */
     fun onReplayGuide() {}
 
+    /** 问题上报脱敏预览（#346）。 */
+    fun onReportIssue() {}
+
     /**
      * 课表里点一门课：弹出「课程档案」抽屉（周次 / 时间 / 教室 / 教师 / 出勤）。
      *
@@ -321,6 +324,9 @@ fun AppRoot(
         Readout<edu.swun.aci.campus.calendar.CalendarBoard> = {
         Readout.Missing(ReadoutReason.NO_DATA)
     },
+    scoresLoaderAsync: (suspend (String) -> Readout<edu.swun.aci.campus.scores.ScoreBoard>)? = null,
+    calendarBuildAsync: (suspend (edu.swun.aci.campus.calendar.CalendarQuery) ->
+        Readout<edu.swun.aci.campus.calendar.CalendarBoard>)? = null,
 ) {
     // 「我的」的二级页：整屏滑入，盖住底栏（原型 subpage z-index 25 > pillnav 20）。
     // 叠成栈是为了「课表配置 → 洞察配置」这层三级页（原型 .subpage2 z-index 26）。
@@ -451,6 +457,10 @@ fun AppRoot(
                 entry = entry,
                 onAction = dispatchSignFailure,
                 listDiff = SignFailureListDiff.baseline(rows),
+                onReportIssue = {
+                    popups.dismiss(SIGN_FAILURE_CARD_ID)
+                    actions.onReportIssue()
+                },
             )?.let { request ->
                 popups.show(request)
                 // #264：事件跟触发来源一起发，验收脚本只认 trigger=debug 证明是指令打开的。
@@ -761,6 +771,7 @@ fun AppRoot(
                         terms = emptyList(),
                         selectedTermId = "",
                         load = scoresLoader,
+                        loadAsync = scoresLoaderAsync,
                         onSelectTerm = {},
                         onAction = {},
                         onBack = { scoresOpen = false },
@@ -772,6 +783,7 @@ fun AppRoot(
                     CalendarScreen(
                         today = java.time.LocalDate.now(),
                         build = calendarBuild,
+                        buildAsync = calendarBuildAsync,
                         onBack = { calendarOpen = false },
                         onGoToSchedule = { target ->
                             calendarOpen = false

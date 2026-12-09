@@ -82,6 +82,7 @@ fun CalendarScreen(
     onGoToSchedule: (CalendarScheduleTarget) -> Unit,
     onAction: (CalendarActionKind) -> Unit,
     modifier: Modifier = Modifier,
+    buildAsync: (suspend (CalendarQuery) -> Readout<CalendarBoard>)? = null,
 ) {
     var state by remember(today) {
         mutableStateOf(
@@ -93,7 +94,15 @@ fun CalendarScreen(
         )
     }
     var reloadToken by remember { mutableIntStateOf(0) }
-    val readout = remember(state, reloadToken, build) { build(state.toQuery()) }
+    var asyncReadout by remember(state, reloadToken, buildAsync) {
+        mutableStateOf<Readout<CalendarBoard>?>(null)
+    }
+    androidx.compose.runtime.LaunchedEffect(state, reloadToken, buildAsync) {
+        if (buildAsync != null) {
+            asyncReadout = buildAsync(state.toQuery())
+        }
+    }
+    val readout = asyncReadout ?: remember(state, reloadToken, build) { build(state.toQuery()) }
     val terms = termsOf(readout)
     val activeTermId = activeTermIdOf(readout)
     val view = CalendarPageProjector.project(readout, state)

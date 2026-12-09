@@ -317,7 +317,9 @@ internal class ActivitySignExecutor(
                 warnBuildingEstimate(roomVerdict)
                 roomVerdict.displayName
             }
-            RoomVerdictSource.MANUAL_BINDING -> {
+            RoomVerdictSource.BUILT_IN_OVERRIDE,
+            RoomVerdictSource.MANUAL_BINDING,
+            -> {
                 if (!roomVerdict.verified) {
                     warnUnverifiedRoom(roomVerdict, activityId)
                 }

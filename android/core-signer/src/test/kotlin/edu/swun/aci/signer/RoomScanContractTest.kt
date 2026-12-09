@@ -115,7 +115,7 @@ class RoomScanContractTest {
     // ------------------------------------------------------------------
 
     @Test
-    @DisplayName("#152 冷启动空配置：15 个已知楼栋/场馆全部可直接签，提交地图原始 WGS-84 坐标")
+    @DisplayName("#152 冷启动空配置：15 个已知楼栋/场馆全部可直接签，提交各楼栋的实测提交点")
     fun knownBuildingsSignOutOfTheBoxOnColdStart() {
         val registry = RoomRegistry.builtIn()
         val samples = listOf(
@@ -131,18 +131,28 @@ class RoomScanContractTest {
             assertTrue(verdict.canSign, room + " 冷启动必须能签，实际 " + verdict)
             assertEquals(RoomVerdictSource.BUILDING_PREFIX, verdict.source, room)
             assertEquals(buildingName, verdict.buildingName, room + " 的楼栋")
-            // 红证明：提交坐标就是地图原始点（明德楼有用户实签覆盖点时，应贴它而不是旧纠偏点）。
-            // 取证与验证边界见 docs/investigation/m222-not-in-scope-2026-12-04.md。
+            // 红证明：提交坐标必须取楼栋的提交点。有实测/用户确认覆盖的楼栋
+            // 允许与地图原始点有实测差；没有覆盖的楼栋必须就是原始点。
+            // 取证与验证边界见 docs/investigation/m222-not-in-scope-2026-12-04.md
+            // 与 docs/investigation/bx109-not-in-scope-2026-12-08.md。
             val building = BuildingRegistry.all.first { it.name == buildingName }
             assertEquals(building.submitLatitude, verdict.coords!!.latitude, 1e-12, room + " 纬度不是提交点")
             assertEquals(building.submitLongitude, verdict.coords.longitude, 1e-12, room + " 经度不是提交点")
-            assertTrue(
-                CampusMap.distanceMeters(
-                    building.latitude, building.longitude,
-                    verdict.coords.latitude, verdict.coords.longitude,
-                ) < 100.0,
-                room + " 的提交点不能离地图原始点 100 米以上（旧纠偏是 367 米）",
+            val toRaw = CampusMap.distanceMeters(
+                building.latitude, building.longitude,
+                verdict.coords.latitude, verdict.coords.longitude,
             )
+            if (building.submitOverride == null) {
+                assertTrue(
+                    toRaw < 100.0,
+                    room + " 没有实测覆盖时，提交点不能离地图原始点 100 米以上（本次 $toRaw m）",
+                )
+            } else {
+                assertTrue(
+                    toRaw > 1.0,
+                    room + " 有实测覆盖时必须真的使用覆盖点，不能回落到地图原始点（本次 $toRaw m）",
+                )
+            }
         }
     }
 
@@ -351,19 +361,20 @@ class RoomScanContractTest {
     }
 
     @Test
-    @DisplayName("表里没有的已知楼栋教室按前缀落到楼栋坐标，直接提交地图原始 WGS-84 点")
+    @DisplayName("没有覆盖的已知楼栋教室按前缀落到楼栋坐标，直接提交地图原始 WGS-84 点")
     fun prefixProposalUsesBuildingEstimate() {
-        val verdict = SampleRooms.registry().verdict("ZY-301", allowFallback = true)
+        // 心韵楼还没有实测/用户确认覆盖点，用来看「没有 submitOverride 时回退原始点」。
+        val verdict = SampleRooms.registry().verdict("XY-301", allowFallback = true)
         assertTrue(verdict.canSign, "已知楼栋必须放行，实际 " + verdict)
         assertEquals(RoomVerdictSource.BUILDING_PREFIX, verdict.source)
-        assertEquals("ZY-301", verdict.displayName)
-        assertEquals("智远楼", verdict.buildingName)
+        assertEquals("XY-301", verdict.displayName)
+        assertEquals("心韵楼", verdict.buildingName)
         // 2026-12-04 实签反证后：地图原始点就是可提交的 WGS-84，不再做 GCJ→WGS 纠偏。
-        assertEquals(30.5662135, verdict.coords!!.latitude, 1e-9)
-        assertEquals(103.9683612, verdict.coords.longitude, 1e-9)
+        assertEquals(30.5648323, verdict.coords!!.latitude, 1e-9)
+        assertEquals(103.9712397, verdict.coords.longitude, 1e-9)
         assertTrue(
             CampusMap.distanceMeters(
-                30.5662135, 103.9683612,
+                30.5648323, 103.9712397,
                 verdict.coords.latitude, verdict.coords.longitude,
             ) < 1.0,
             "提交点必须是地图原始点，不能再平移 367 米",

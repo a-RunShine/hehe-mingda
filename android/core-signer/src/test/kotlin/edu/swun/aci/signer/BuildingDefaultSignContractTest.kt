@@ -97,21 +97,59 @@ class BuildingDefaultSignContractTest {
     }
 
     @Test
-    @DisplayName("#152 内置楼栋直接提交地图原始 WGS-84 坐标，不再做 GCJ-02 -> WGS-84 纠偏")
-    fun knownBuildingCoordinatesUseTheMapPointAsIs() {
-        val building = BuildingRegistry.all.first { it.name == "博学楼" }
+    @DisplayName("#341 / #345 提交点按实签/用户确认证据逐栋决定：BS/BX 与 7 组用户点覆盖，M/H 保持原有结论")
+    fun knownBuildingCoordinatesUseVerifiedSubmitPoints() {
         val registry = RoomRegistry.builtIn()
-        val verdict = registry.verdict("BX-210", allowFallback = false)
-        val coords = verdict.coords
-        assertTrue(coords != null, "已知楼栋必须给出坐标，实际 " + verdict)
-        assertEquals(building.submitLatitude, coords!!.latitude, 1e-12)
-        assertEquals(building.submitLongitude, coords.longitude, 1e-12)
+
+        // 2026-12-08 08:30 BX-109 提交原始点 30.5660859,103.9718406 被判 NOT_IN_SCOPE；
+        // 2026-11-26 同一门线性代数用 30.568142,103.969406 实签成功。
+        val bx = BuildingRegistry.all.first { it.name == "博学楼" }
+        val bxCoords = registry.verdict("BX-210", allowFallback = false).coords!!
+        assertEquals(30.568142, bxCoords.latitude, 1e-9, "博学楼必须提交 2026-11-26 实签点")
+        assertEquals(103.969406, bxCoords.longitude, 1e-9, "博学楼必须提交 2026-11-26 实签点")
+        assertEquals(bx.submitLatitude, bxCoords.latitude, 1e-12)
+        assertEquals(bx.submitLongitude, bxCoords.longitude, 1e-12)
         assertTrue(
-            CampusMap.distanceMeters(
-                building.latitude, building.longitude, coords.latitude, coords.longitude,
-            ) < 1.0,
-            "博学楼没有用户覆盖点，提交点必须就是地图原始点",
+            CampusMap.distanceMeters(bx.latitude, bx.longitude, bxCoords.latitude, bxCoords.longitude) > 300.0,
+            "2026-12-08 BX-109 已反证博学楼原始点不可提交",
         )
+
+        // 2026-11-25 08:30 BS-241 实签用的是 30.567822,103.97127；原始点离它 294 m。
+        val bs = BuildingRegistry.all.first { it.name == "博识楼" }
+        val bsCoords = registry.verdict("BS-241", allowFallback = false).coords!!
+        assertEquals(30.567822, bsCoords.latitude, 1e-9, "博识楼必须提交 2026-11-25 实签点")
+        assertEquals(103.97127, bsCoords.longitude, 1e-9, "博识楼必须提交 2026-11-25 实签点")
+        assertEquals(bs.submitLatitude, bsCoords.latitude, 1e-12)
+        assertEquals(bs.submitLongitude, bsCoords.longitude, 1e-12)
+        assertTrue(
+            CampusMap.distanceMeters(bs.latitude, bs.longitude, bsCoords.latitude, bsCoords.longitude) > 250.0,
+            "博识楼原始点与实签点差 294 m",
+        )
+
+        // 2026-12-08 用户提供的 7 组实际可签点：按楼栋逐项落到 submitOverride。
+        val userProvided = listOf(
+            Triple("博闻楼", "BW-201", 30.568222 to 103.96968),
+            Triple("智远楼", "ZY-301", 30.565598 to 103.966995),
+            Triple("电子信息学院", "JZ-105", 30.568842 to 103.970604),
+            Triple("神韵楼", "SY-201", 30.565691 to 103.9718),
+            Triple("舞韵楼", "WY-101", 30.56525 to 103.97188),
+            Triple("琴韵楼", "QY-103", 30.565195 to 103.97135),
+            Triple("群言堂", "群言堂", 30.564669 to 103.96982),
+        )
+        for ((name, sample, expected) in userProvided) {
+            val building = BuildingRegistry.all.first { it.name == name }
+            val coords = registry.verdict(sample, allowFallback = false).coords!!
+            assertEquals(expected.first, coords.latitude, 1e-9, "$name 纬度")
+            assertEquals(expected.second, coords.longitude, 1e-9, "$name 经度")
+            assertEquals(building.submitLatitude, coords.latitude, 1e-12, "$name 纬度必须走 submitOverride")
+            assertEquals(building.submitLongitude, coords.longitude, 1e-12, "$name 经度必须走 submitOverride")
+            assertTrue(
+                CampusMap.distanceMeters(
+                    building.latitude, building.longitude, coords.latitude, coords.longitude,
+                ) > 1.0,
+                "$name 必须与地图原始点不同",
+            )
+        }
     }
 
     @Test

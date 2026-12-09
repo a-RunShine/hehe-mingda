@@ -1,13 +1,16 @@
 package edu.swun.aci.app.probe
 
+import edu.swun.aci.app.data.WindowRuntimeState
 import edu.swun.aci.app.notify.NotificationDeepLinks
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.DailyScheduleSnapshot
 import edu.swun.aci.signer.HealthState
 import edu.swun.aci.signer.RoomRegistry
 import edu.swun.aci.signer.WindowPolicy
+import edu.swun.aci.signer.WindowSpan
 import edu.swun.aci.signer.WindowStartPlan
 import edu.swun.aci.signer.WindowTiming
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
@@ -286,7 +289,8 @@ object ServiceRuntimeLogic {
         incomingMode: String,
     ): Boolean {
         if (incomingMode == ScheduleAlarmPlanner.MODE_MORNING_SYNC ||
-            incomingMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
+            incomingMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW ||
+            incomingMode == ScheduleAlarmPlanner.MODE_WINDOW_WATCHDOG
         ) {
             return true
         }
@@ -321,7 +325,11 @@ object ServiceRuntimeLogic {
         manual: Boolean,
         mode: ServiceMode,
     ): Boolean = !dutyEnabled && !manual &&
-        (mode == ServiceMode.MORNING_SYNC || mode == ServiceMode.COURSE_WINDOW)
+        (
+            mode == ServiceMode.MORNING_SYNC ||
+                mode == ServiceMode.COURSE_WINDOW ||
+                mode == ServiceMode.WINDOW_WATCHDOG
+            )
 
     /**
      * 唤醒锁还该不该再 `acquire` 一次。
@@ -365,6 +373,7 @@ object ServiceRuntimeLogic {
         RELOGIN(ProbeForegroundService.MODE_RELOGIN, "手动测试选择性清 Cookie + 自动重登"),
         MORNING_SYNC(ScheduleAlarmPlanner.MODE_MORNING_SYNC, "早间同步课表"),
         COURSE_WINDOW(ScheduleAlarmPlanner.MODE_COURSE_WINDOW, "课表窗口值守"),
+        WINDOW_WATCHDOG(ScheduleAlarmPlanner.MODE_WINDOW_WATCHDOG, "窗口心跳看门狗"),
 
         /** 晚打卡值守：与课堂窗口并列，不走 `runCourseWindow`。 */
         LATE_CLOCK_IN(
@@ -396,7 +405,9 @@ object ServiceRuntimeLogic {
      */
     fun isScheduledMode(wire: String?): Boolean {
         val mode = ServiceMode.fromWire(wire) ?: return false
-        return mode == ServiceMode.MORNING_SYNC || mode == ServiceMode.COURSE_WINDOW
+        return mode == ServiceMode.MORNING_SYNC ||
+            mode == ServiceMode.COURSE_WINDOW ||
+            mode == ServiceMode.WINDOW_WATCHDOG
     }
 
     /** 屏内日志 / 通知里对 mode 的可读描述。未知 mode 必须写得出它到底是什么。 */
@@ -511,5 +522,87 @@ object ServiceRuntimeLogic {
     fun shouldRetryMorningSyncWork(healthState: HealthState, runAttemptCount: Int): Boolean {
         if (runAttemptCount >= MAX_MORNING_SYNC_RETRY_ATTEMPTS) return false
         return healthState == HealthState.API_ERROR
+    }
+
+    /**
+     * 窗口看门狗闹钟触发后的唯一处置决策（纯函数，#342）。
+     */
+    sealed class WatchdogDecision {
+        /** 服务已不在或心跳已停，且仍在当前可签时段内：立刻重启窗口并续排下一跳看门狗。 */
+        data class RestartWindow(val week: Int, val stopAt: LocalDateTime) : WatchdogDecision()
+
+        /** 当前窗口仍在健康轮询：不打断，只续排下一跳看门狗。 */
+        data class KeepAliveAndReschedule(val week: Int, val stopAt: LocalDateTime) : WatchdogDecision()
+
+        /** 已出窗或总开关已关：取消看门狗并退出。 */
+        data class CancelAndStop(val reason: String) : WatchdogDecision()
+    }
+
+    /**
+     * 判定窗口看门狗闹钟到点时该做什么（#342）。
+     */
+    fun evaluateWindowWatchdog(
+        dutyEnabled: Boolean,
+        snapshot: DailyScheduleSnapshot?,
+        now: LocalDateTime,
+        nowEpochMillis: Long,
+        pollIntervalMillis: Long,
+        windowRuntime: WindowRuntimeState,
+        isServiceLiveInProcess: Boolean,
+        activeServiceMode: String?,
+    ): WatchdogDecision {
+        if (!dutyEnabled) return WatchdogDecision.CancelAndStop("自动值守已关闭")
+        val snap = snapshot ?: return WatchdogDecision.CancelAndStop("本地无有效课表快照")
+        val activeSpan = ScheduleAlarmPlanner.activeWindowSpans(snap.spans, now).firstOrNull()
+            ?: return WatchdogDecision.CancelAndStop("当前不在可签时段内")
+
+        val isCourseWindowRunning = isServiceLiveInProcess &&
+            activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW
+        val heartbeatFresh = DutyStatusEngine.isHeartbeatFresh(
+            window = windowRuntime,
+            pollIntervalMillis = pollIntervalMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+        val sameSpan = windowRuntime.plannedSpanKey == null ||
+            windowRuntime.plannedSpanKey == activeSpan.spanKey
+        return if (isCourseWindowRunning && windowRuntime.pollingActive && heartbeatFresh && sameSpan) {
+            WatchdogDecision.KeepAliveAndReschedule(snap.week, activeSpan.stopAt)
+        } else {
+            WatchdogDecision.RestartWindow(snap.week, activeSpan.stopAt)
+        }
+    }
+
+    /**
+     * 辅助命令（自动重登 / 锁屏探活）结束后，如果当前正落在可签时段内且窗口未在跑，
+     * 返回应该立刻拉起的那一段；否则返回 null（#342）。
+     */
+    fun findActiveWindowToResumeAfterAuxiliaryRun(
+        dutyEnabled: Boolean,
+        snapshot: DailyScheduleSnapshot?,
+        now: LocalDateTime,
+        isCourseWindowRunning: Boolean,
+        hasQueuedCourseWindow: Boolean,
+    ): WindowSpan? {
+        if (!dutyEnabled || isCourseWindowRunning || hasQueuedCourseWindow) return null
+        val snap = snapshot ?: return null
+        return ScheduleAlarmPlanner.activeWindowSpans(snap.spans, now).firstOrNull()
+    }
+
+    /**
+     * 判断今天的早间同步是否已经错过了计划时刻且今天尚未成功同步（#342）。
+     */
+    fun shouldTriggerMissedMorningSync(
+        dutyEnabled: Boolean,
+        syncTimeText: String,
+        todaySnapshotDate: LocalDate?,
+        lastMorningSyncDate: String?,
+        now: LocalDateTime,
+    ): Boolean {
+        if (!dutyEnabled) return false
+        val today = now.toLocalDate()
+        if (todaySnapshotDate == today) return false
+        if (lastMorningSyncDate == today.toString()) return false
+        val syncTime = ScheduleAlarmPlanner.parseLocalTimeOrFallback(syncTimeText)
+        return !now.toLocalTime().isBefore(syncTime)
     }
 }

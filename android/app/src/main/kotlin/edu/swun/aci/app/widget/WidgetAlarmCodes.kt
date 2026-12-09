@@ -24,6 +24,7 @@ object WidgetAlarmCodes {
     /** 这个号是否已经分给探活、早间同步、可签时段或通知深链。 */
     fun overlapsReserved(code: Int): Boolean {
         if (code == ScheduleAlarmPlanner.REQUEST_CODE_MORNING_SYNC) return true
+        if (code == ScheduleAlarmPlanner.REQUEST_CODE_WINDOW_WATCHDOG) return true
         if (code in windowCodes()) return true
         if (code == ProbeScheduler.requestCodeFor(ProbeForegroundService.MODE_PROBE)) return true
         if (code == ProbeScheduler.requestCodeFor(ProbeForegroundService.MODE_RELOGIN)) return true

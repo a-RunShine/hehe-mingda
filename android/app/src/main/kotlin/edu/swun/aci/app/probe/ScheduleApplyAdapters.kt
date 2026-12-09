@@ -49,6 +49,9 @@ class AndroidScheduleAlarmAdapter(
             zoneId,
             maxWeek = maxWeek(),
         )
+        if (config.dutyEnabled) {
+            MorningSyncWorker.enqueuePeriodicDaily(appContext)
+        }
         return ScheduleAlarmOutcome(
             allScheduled = sync.allScheduled,
             windowAlarmCount = sync.windowAlarms.size,

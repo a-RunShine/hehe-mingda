@@ -405,6 +405,10 @@ class MainActivity : ComponentActivity() {
 
     /** 地图选点：非空就打开底部弹层，值是正在选点的教室名。 */
     private var mapPickerRoom by mutableStateOf<String?>(null)
+    private var coordinateOverrideTarget by mutableStateOf<String?>(null)
+    private var coordinateOverrideFocus by mutableStateOf<androidx.compose.ui.focus.FocusRequester?>(null)
+    private var coordinateOverridePrefill by mutableStateOf<SignCoordinates?>(null)
+    private var pendingIssueReport by mutableStateOf<edu.swun.aci.app.report.IssueReportBuilder.IssueReportInput?>(null)
     /** 打开地图的触发控件焦点句柄：关闭后焦点回到它（从另一个弹窗链式打开时为空）。 */
     private var mapPickerFocus by mutableStateOf<androidx.compose.ui.focus.FocusRequester?>(null)
 
@@ -1088,6 +1092,13 @@ class MainActivity : ComponentActivity() {
          */
         override fun onReplayGuide() {
             guideReplayRequest++
+        }
+
+        override fun onReportIssue() {
+            openIssueReport(
+                errorType = "运行反馈",
+                errorDetail = "用户主动反馈问题",
+            )
         }
 
         /**
@@ -1822,21 +1833,61 @@ class MainActivity : ComponentActivity() {
             pendingSignFailureOpen = pendingSignFailureOpen,
             pendingSignFailureOpenSource = pendingSignFailureOpenSource,
             onSignFailureOpenConsumed = { pendingSignFailureOpen = false },
-            // 真实适配器还没接：显式传「未连接」，页面停在诚实空态，不编造数据。
-            roomsLoader = { _, _ ->
-                edu.swun.aci.campus.Readout.Missing(
-                    edu.swun.aci.campus.ReadoutReason.NO_DATA,
+            // 空闲教室已接入 JWXT 生产数据源 + 持久化缓存（#365）；校车/成绩/校历待后续接入。
+            roomsLoader = { query, now ->
+                val readout = edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(
+                    source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(
+                        session = edu.swun.aci.app.web.JwxtCampusSession(),
+                        weekProvider = { date ->
+                            val snap = snapshotState
+                            if (snap != null) {
+                                edu.swun.aci.signer.TeachingWeek.resolve(
+                                    syncedAt = snap.date,
+                                    syncedWeek = snap.week,
+                                    today = date,
+                                    maxWeek = maxWeekState,
+                                )
+                            } else {
+                                1
+                            }
+                        },
+                    ),
+                    cache = edu.swun.aci.app.data.FileEmptyRoomCache(applicationContext),
                 )
+                withContext(Dispatchers.IO) {
+                    readout.emptyRooms(query, now)
+                }
             },
-            scoresLoader = {
-                edu.swun.aci.campus.Readout.Missing(
-                    edu.swun.aci.campus.ReadoutReason.NO_DATA,
+            scoresLoaderAsync = { termId ->
+                val termName = displayTermName().ifBlank { "当前学期" }
+                val term = edu.swun.aci.campus.scores.ScoreTerm(
+                    id = termId.ifBlank { termName },
+                    name = termName,
                 )
+                val readout = edu.swun.aci.campus.scores.ScoresReadout(
+                    source = edu.swun.aci.campus.scores.SessionScoreSource(
+                        session = edu.swun.aci.app.web.JwxtCampusSession(),
+                        path = "/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005",
+                    ),
+                    cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
+                )
+                withContext(Dispatchers.IO) {
+                    readout.scores(
+                        edu.swun.aci.campus.scores.ScoreQuery(
+                            term = term,
+                            nowEpochMillis = System.currentTimeMillis(),
+                        ),
+                    )
+                }
             },
-            calendarBuild = {
-                edu.swun.aci.campus.Readout.Missing(
-                    edu.swun.aci.campus.ReadoutReason.NO_DATA,
+            calendarBuildAsync = { query ->
+                val readout = edu.swun.aci.app.data.GatewayCalendarReadout(
+                    context = applicationContext,
+                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
                 )
+                withContext(Dispatchers.IO) {
+                    readout.calendar(query, System.currentTimeMillis())
+                }
             },
         )
         // 「课程标签与学分」改类型：一项一行的选择框，当前项标「当前」。
@@ -1944,6 +1995,15 @@ class MainActivity : ComponentActivity() {
                 sheetMapRoom = null
                 mapPickerFocus = null
             }
+        }
+        CoordinateOverrideHost()
+        val reportInput = pendingIssueReport
+        if (reportInput != null) {
+            edu.swun.aci.app.ui.app.IssueReportDialog(
+                baseInput = reportInput,
+                onMessage = { msg -> showToast(msg) },
+                onDismiss = { pendingIssueReport = null },
+            )
         }
         // 损坏横幅在三页壳同样必须出现：真实值读不出来不能装成「空」。
         // 正文可能很长（哪一份状态、哪个字段、原始异常），放进可滚动的内容槽，
@@ -2688,7 +2748,15 @@ class MainActivity : ComponentActivity() {
             MeSub.SIM -> SimSubContent()
             MeSub.ROOMS -> RoomsSubContent()
             MeSub.BUS -> CampusBusScreen(
-                loader = BusBoardLoaders.notConnected,
+                loader = BusBoardLoaders.from(
+                    edu.swun.aci.campus.bus.BusReadouts(
+                        source = edu.swun.aci.app.data.GatewayBusScheduleSource(
+                            session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                        ),
+                        cache = edu.swun.aci.app.data.FileBusCache(applicationContext),
+                        clock = edu.swun.aci.signer.Clock.system(),
+                    ),
+                ),
                 onVerify = { appActions.onOpenLogin() },
             )
             MeSub.SEMESTER_INSIGHT -> edu.swun.aci.app.ui.app.SemesterInsightPage(insightHomeState())
@@ -2739,7 +2807,65 @@ class MainActivity : ComponentActivity() {
             onReplayGuide = appActions::onReplayGuide,
             update = updateChecker.state,
             onCheckUpdate = { scope.launch { updateChecker.checkManually() } },
+            onReportIssue = {
+                openIssueReport(
+                    errorType = "运行反馈",
+                    errorDetail = "从设置/关于页发起问题反馈",
+                )
+            },
         )
+    }
+
+    /** 采集脱敏诊断上下文并打开问题上报预览弹窗（#346）。 */
+    private fun openIssueReport(
+        errorType: String,
+        errorDetail: String,
+        optionalRoomName: String? = null,
+        optionalCoordsText: String? = null,
+    ) {
+        scope.launch {
+            val today = java.time.LocalDate.now()
+            val nowMs = System.currentTimeMillis()
+            val logs = RecentRunLogStore.read(this@MainActivity).takeLast(30).map {
+                "${it.clock} ${it.text}"
+            }
+            val events = runCatching {
+                withContext(Dispatchers.IO) {
+                    stateStore.loadDailySummary(today).events.map { "${it.kind}: ${it.detail}" }
+                }
+            }.getOrDefault(emptyList())
+            val failures = runCatching {
+                withContext(Dispatchers.IO) {
+                    stateStore.loadSignFailures(today, nowMs).map { "${it.courseName} (${it.reason}): ${it.detail}" }
+                }
+            }.getOrDefault(emptyList())
+            val ledger = runCatching {
+                withContext(Dispatchers.IO) { stateStore.loadDutyRuntime() }
+            }.getOrNull()
+            val runtimeSummary = buildString {
+                append("dutyEnabled=${configState.dutyEnabled}, ")
+                append("lastSyncDate=${ledger?.sync?.lastSyncDate ?: "none"}, ")
+                append("pollingActive=${ledger?.windowRuntime?.pollingActive ?: false}")
+            }
+            val (androidVer, model) = edu.swun.aci.app.ui.app.buildDeviceInfoSummary()
+            val appVer = runCatching {
+                packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+            }.getOrDefault("")
+            pendingIssueReport = edu.swun.aci.app.report.IssueReportBuilder.IssueReportInput(
+                appVersion = appVer,
+                androidVersion = androidVer,
+                deviceModel = model,
+                errorType = errorType,
+                errorDetail = errorDetail,
+                recentRunLogs = logs,
+                dailyEvents = events,
+                signFailures = failures,
+                runtimeSummary = runtimeSummary,
+                optionalRoomName = optionalRoomName,
+                optionalCoordsText = optionalCoordsText,
+                includeLocationInfo = false,
+            )
+        }
     }
 
     /** 发现新版本对话框：展示版号与说明，两个动作都不做强更。 */
@@ -3061,6 +3187,14 @@ class MainActivity : ComponentActivity() {
             },
             // 功能引导第 2 步在二级页上的落点：本学期教学楼 / 扫描结果区域。
             modifier = Modifier.guideAnchor(GuideStep.LOCATION.id),
+            onPickBuilding = { buildingName, triggerFocus ->
+                coordinateOverrideFocus = triggerFocus
+                coordinateOverridePrefill = null
+                coordinateOverrideTarget = buildingName
+            },
+            onRestoreBuilding = { buildingName ->
+                restoreCoordinateOverridePoint(buildingName)
+            },
         )
         val pickerRoom = mapPickerRoom
         if (pickerRoom != null) {
@@ -3073,6 +3207,42 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+    }
+
+    @Composable
+    private fun CoordinateOverrideHost() {
+        val overrideTarget = coordinateOverrideTarget ?: return
+        val builtIn = edu.swun.aci.signer.BuildingRegistry.match(overrideTarget)
+        val currentCoords = edu.swun.aci.app.ui.CoordinateOverrideLogic.currentCoordsForTarget(
+            configState,
+            overrideTarget,
+        )
+        val hasOverrideOrBinding = if (builtIn != null) {
+            configState.manualBindings.any {
+                it.kind == LocationBindingKind.BUILDING && it.normalizedKey == builtIn.name
+            }
+        } else {
+            edu.swun.aci.app.ui.mapPickerInitial(configState, overrideTarget) != null
+        }
+        edu.swun.aci.app.ui.app.CoordinateOverrideDialog(
+            target = overrideTarget,
+            currentCoords = currentCoords,
+            isBuiltIn = builtIn != null,
+            hasOverrideOrBinding = hasOverrideOrBinding,
+            onSave = { lat, lon -> saveCoordinateOverridePoint(overrideTarget, lat, lon) },
+            onRestoreOrDelete = if (hasOverrideOrBinding) {
+                { restoreCoordinateOverridePoint(overrideTarget) }
+            } else {
+                null
+            },
+            onDismiss = {
+                coordinateOverrideTarget = null
+                coordinateOverrideFocus = null
+                coordinateOverridePrefill = null
+            },
+            triggerFocus = coordinateOverrideFocus,
+            prefillCoords = coordinateOverridePrefill ?: currentCoords,
+        )
     }
 
     /** 内置 15 栋不打开地图。课程抽屉走 [sheetMapRoom]，教学楼位置页走 [mapPickerRoom]。 */
@@ -3109,8 +3279,38 @@ class MainActivity : ComponentActivity() {
             roomName = roomName,
             initial = mapPickerInitial(configState, roomName),
             onDismiss = onDismiss,
-            onConfirm = { coords -> savePickedRoomPoint(roomName, coords) },
+            onConfirm = { _ ->
+                // #347：地图选点不再直接落盘，统一走手动输入弹层确认保存。
+                onDismiss()
+                coordinateOverrideFocus = triggerFocus
+                coordinateOverridePrefill = edu.swun.aci.app.ui.CoordinateOverrideLogic.resolveMapBuildingPrefill(
+                    configState,
+                    roomName,
+                )
+                coordinateOverrideTarget = roomName
+            },
             triggerFocus = triggerFocus,
+            onManualInput = {
+                onDismiss()
+                coordinateOverrideFocus = triggerFocus
+                coordinateOverridePrefill = null
+                coordinateOverrideTarget = roomName
+            },
+            resolveBuildingSubmitCoords = { buildingName ->
+                edu.swun.aci.app.ui.CoordinateOverrideLogic.resolveMapBuildingPrefill(
+                    configState,
+                    buildingName,
+                )
+            },
+            onConfirmBuildingForInput = { selectedBuilding ->
+                onDismiss()
+                coordinateOverrideFocus = triggerFocus
+                coordinateOverridePrefill = edu.swun.aci.app.ui.CoordinateOverrideLogic.resolveMapBuildingPrefill(
+                    configState,
+                    selectedBuilding ?: roomName,
+                )
+                coordinateOverrideTarget = roomName
+            },
         )
     }
 
@@ -4009,6 +4209,7 @@ class MainActivity : ComponentActivity() {
                         when (rule.kind) {
                             LocationBindingKind.PREFIX -> "已保存手动绑定：整栋前缀 " + rule.key + "。"
                             LocationBindingKind.EXACT_NAME -> "已保存手动绑定：仅原名 " + rule.key + "。"
+                            LocationBindingKind.BUILDING -> "已保存坐标覆盖：整栋 " + rule.key + "。"
                         }
                     }
                     afterConfigChanged(cfg, "手动绑定")
@@ -4016,6 +4217,79 @@ class MainActivity : ComponentActivity() {
                     showToast(saved)
                 }
             }
+        }
+    }
+
+    /** 保存手动输入的坐标覆盖（#345）。 */
+    private fun saveCoordinateOverridePoint(target: String, latitude: Double, longitude: Double) {
+        scope.launch {
+            val base = try {
+                withContext(Dispatchers.IO) { stateStore.loadConfig() }
+            } catch (e: CorruptionException) {
+                recordCorruption("手动改点", e)
+                statusText = "本地配置损坏：手动改点没能保存。"
+                return@launch
+            }
+            when (
+                val outcome = edu.swun.aci.app.ui.CoordinateOverrideLogic.saveCoordinateOverride(
+                    config = base,
+                    target = target,
+                    latitude = latitude,
+                    longitude = longitude,
+                )
+            ) {
+                is ValidationOutcome.Invalid -> {
+                    statusText = outcome.message
+                    showToast(outcome.message)
+                }
+                is ValidationOutcome.Valid -> {
+                    val cfg = outcome.value
+                    try {
+                        withContext(Dispatchers.IO) { stateStore.saveConfig(cfg) }
+                    } catch (e: CorruptionException) {
+                        recordCorruption("手动改点", e)
+                        statusText = "本地配置损坏：手动改点没能保存。"
+                        return@launch
+                    }
+                    configState = cfg
+                    corruptStateMessage = null
+                    afterConfigChanged(cfg, "手动改点")
+                    val msg = "已保存「" + target + "」坐标。"
+                    statusText = msg
+                    showToast(msg)
+                }
+            }
+        }
+    }
+
+    /** 恢复内置楼栋默认坐标或删除非内置手动绑定（#345）。 */
+    private fun restoreCoordinateOverridePoint(target: String) {
+        scope.launch {
+            val base = try {
+                withContext(Dispatchers.IO) { stateStore.loadConfig() }
+            } catch (e: CorruptionException) {
+                recordCorruption("恢复默认坐标", e)
+                statusText = "本地配置损坏：操作没能保存。"
+                return@launch
+            }
+            val cfg = edu.swun.aci.app.ui.CoordinateOverrideLogic.deleteCoordinateOverrideOrBinding(base, target)
+            try {
+                withContext(Dispatchers.IO) { stateStore.saveConfig(cfg) }
+            } catch (e: CorruptionException) {
+                recordCorruption("恢复默认坐标", e)
+                statusText = "本地配置损坏：操作没能保存。"
+                return@launch
+            }
+            configState = cfg
+            corruptStateMessage = null
+            afterConfigChanged(cfg, "恢复默认坐标")
+            val msg = if (edu.swun.aci.signer.BuildingRegistry.match(target) != null) {
+                "已恢复「" + target + "」默认坐标。"
+            } else {
+                "已删除「" + target + "」手动绑定。"
+            }
+            statusText = msg
+            showToast(msg)
         }
     }
 

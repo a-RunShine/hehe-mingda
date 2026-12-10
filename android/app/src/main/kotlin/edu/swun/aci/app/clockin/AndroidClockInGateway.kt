@@ -26,8 +26,11 @@ import org.json.JSONObject
 /**
  * `ClockInGateway` 的 Android 适配器：在 gyglxt 页面上下文里查时段 / 状态 / 触发 / 核验。
  *
- * 这里**不拼 AES 密文**，也不存 token：脚本把页面自己的 `CryptoJS`、`localStorage.token`
- * 与 `listAll` 下发的 `interfaceParam` 用起来（见 [GyglxtScripts]）。适配器只负责
+ * 提交链路分两段：页面脚本只准备动态学号与提交明文（见 [GyglxtScripts.prepareTrigger]，
+ * 保持 `type: 'gcj02'` 与 `imgUrl: null`）；AES-128-ECB/PKCS7 加密在 Kotlin 侧用公寓
+ * 系统前端公开固定常量完成（见 `CLOCK_IN_AES_KEY`，与 ADR-0013 一致；不是用户凭据，
+ * 也不是 `listAll` 下发的 `interfaceParam`），密文再交由页面脚本提交。token 仍复用
+ * 页面的 `localStorage`，适配器本身不存 token。适配器只负责
  * 「发脚本 → 解析回包 → 映射成模块的值」。
  *
  * **验证边界**：本适配器没有在真机业务会话下跑通过。`getClockTimeRange` 等接口的字段名
@@ -223,8 +226,19 @@ class AndroidClockInGateway internal constructor(
     }
 
     override suspend fun verifyRecord(today: LocalDate): ClockInRecord? {
-        val reply = session.evaluate(GyglxtScripts::verify)
-        val payload = payloadOf(reply) ?: return null
+        val payload = try {
+            evaluateWithSsoRetry(
+                actionName = "晚打卡记录核验",
+                buildScript = GyglxtScripts::verify,
+                onMissingPayload = {
+                    logger("晚打卡记录核验超时或页面已刷新")
+                    return null
+                },
+            )
+        } catch (expired: ClockInSessionExpired) {
+            logger("晚打卡记录核验会话失效（" + expired.message.orEmpty() + "）")
+            return null
+        }
         val status = payload.optJSONObject("status")
         val facts = status?.let { parseStatus(it) }
         if (facts?.isClock == true) {

@@ -7,7 +7,8 @@ import edu.swun.aci.clockin.ClockInPoint
  *
  * 三条约束写在最前面：
  *  1. 全部在页面上下文里发请求（优先页面自己的 axios，退回 fetch），复用页面写入的
- *     token 与瑞数环境；不硬编码 token、不硬编码 AES 密钥。
+ *     token 与瑞数环境；不硬编码 token。`saveClockRecordByMobileAction` 的 AES 加密
+ *     已移到 Kotlin 侧，用公寓系统前端公开固定常量完成，页面脚本只传明文准备与密文提交。
  *  2. 回传只走 `SwunProbeBridge`（`evaluateJavascript` 的返回值是 Promise，拿不到结果）。
  *  3. 脚本里没有 `$`，避免 Kotlin 字符串插值把 JS 弄坏。
  */

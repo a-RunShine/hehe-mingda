@@ -93,6 +93,9 @@ object AppColors {
     val Now: Color get() = p.now
     val NowInk: Color get() = p.nowInk
 
+    /** 身份码条码区 / 全屏大码页的纯白底：扫描识别要求绝对白，不跟深浅。 */
+    val BarcodeCanvas: Color get() = p.barcodeCanvas
+
     // 其它
     val Cell: Color get() = p.cell
 

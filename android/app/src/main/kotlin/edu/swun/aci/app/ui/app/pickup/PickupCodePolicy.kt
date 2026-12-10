@@ -141,6 +141,18 @@ object PickupCodePolicy {
     }
 
     /**
+     * 点击身份码卡片时该去哪：官方条码已就绪就进全屏大码页，其余状态一律回官方网页。
+     *
+     * 未登录、滑块风控、投影失败与仍在加载都不能硬闯大码页——那会展示空白或过期码。
+     */
+    fun identityTapDecision(state: OfficialIdentityCodeState): PickupIdentityTap =
+        if (state is OfficialIdentityCodeState.Ready) {
+            PickupIdentityTap.ZOOM_PROJECTED_BARCODE
+        } else {
+            PickupIdentityTap.OPEN_OFFICIAL_WEB
+        }
+
+    /**
      * 回前台是否要重载。`pausedAtMillis == null` 表示这一次没有经历过暂停
      * （例如首次进入），不重载；时钟回退（差值为负）也不重载。
      */
@@ -207,6 +219,15 @@ enum class PickupNavigationDecision {
     BLOCK_EXTERNAL_SCHEME,
     BLOCK_HOST_NOT_ALLOWED,
     BLOCK_INVALID,
+}
+
+/** 点击身份码卡片后的去向；见 [PickupCodePolicy.identityTapDecision]。 */
+enum class PickupIdentityTap {
+    /** 官方条码已投影就绪：进入原生全屏纯白高亮大码页。 */
+    ZOOM_PROJECTED_BARCODE,
+
+    /** 未登录、风控或投影失败：打开全屏官方网页，由用户完成登录或兜底出示。 */
+    OPEN_OFFICIAL_WEB,
 }
 
 enum class YishoufaLaunch {

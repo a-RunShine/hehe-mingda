@@ -61,6 +61,9 @@ sealed interface PickupClearOutcome {
 interface PickupCoordinator {
     val state: StateFlow<PickupState>
 
+    /** 官方身份码页的实时投影状态；卡片只读它决定展示条码还是降级提示。 */
+    val officialIdentity: StateFlow<OfficialIdentityCodeState>
+
     suspend fun load(): PickupState
 
     suspend fun importNotification(text: String): PickupImportOutcome
@@ -70,6 +73,18 @@ interface PickupCoordinator {
     suspend fun markPickedUp(id: String): PickupMarkOutcome
 
     suspend fun clearAll(): PickupClearOutcome
+
+    /** 点击身份码卡片：进全屏大码页，还是回官方网页。 */
+    fun identityTap(): PickupIdentityTap
+
+    /** 宿主页面切后台；`atMillis` 用同一个单调时钟，回前台时算离开时长。 */
+    fun onHostPaused(atMillis: Long)
+
+    /** 宿主页面回前台；返回是否因离开超过 60 秒而触发了官方网页重载。 */
+    fun onHostResumed(atMillis: Long): Boolean
+
+    /** 离开「快递驿站」页：释放并销毁官方 WebView。 */
+    fun release()
 }
 
 /**
@@ -86,11 +101,21 @@ class DefaultPickupCoordinator(
     private val store: ParcelStore,
     private val sessionCleaner: ScopedSessionCleaner,
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val officialBridge: OfficialPickupWebBridge? = null,
 ) : PickupCoordinator {
 
     private val mutex = Mutex()
     private val _state = MutableStateFlow(PickupState())
     override val state: StateFlow<PickupState> = _state.asStateFlow()
+
+    /** 没有桥梁（例如只接存储的旧路径）时，卡片一律回落到官方网页。 */
+    private val missingBridgeState = MutableStateFlow<OfficialIdentityCodeState>(
+        OfficialIdentityCodeState.ProjectionFailed("官方网页桥梁未接入"),
+    )
+    override val officialIdentity: StateFlow<OfficialIdentityCodeState> =
+        officialBridge?.identityCode ?: missingBridgeState.asStateFlow()
+
+    private var pausedAtMillis: Long? = null
 
     private var records: List<ParcelRecord> = emptyList()
     private var corrupt: Boolean = false
@@ -136,6 +161,26 @@ class DefaultPickupCoordinator(
                 PickupMarkOutcome.MARKED
             }
         }
+    }
+
+    override fun identityTap(): PickupIdentityTap =
+        PickupCodePolicy.identityTapDecision(officialIdentity.value)
+
+    override fun onHostPaused(atMillis: Long) {
+        pausedAtMillis = atMillis
+        officialBridge?.onHostPaused()
+    }
+
+    override fun onHostResumed(atMillis: Long): Boolean {
+        officialBridge?.onHostResumed()
+        val shouldReload = PickupCodePolicy.shouldReloadOnResume(pausedAtMillis, atMillis)
+        pausedAtMillis = null
+        if (shouldReload) officialBridge?.reload()
+        return shouldReload
+    }
+
+    override fun release() {
+        officialBridge?.release()
     }
 
     override suspend fun clearAll(): PickupClearOutcome = mutex.withLock {

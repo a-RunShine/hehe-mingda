@@ -72,19 +72,36 @@ sealed interface ScopedSessionClearResult {
 }
 
 /**
- * 官方网页取件桥：**#12 / #14 的接缝，本票不实现、不消费**。
+ * 官方网页取件桥：#12 用它把官方身份码页的条码投影到卡片；#14 再补待取件提取。
  *
- * #11 的聚合页仍通过根部的 `PickupCodeScreen` 打开官方 WebView。到 #12 时，这里
- * 提供实时身份码投影状态来替换「打开网页」卡片；#14 通过 [extractPendingParcels]
- * 从官方待取页提取包裹，再交给协调器的导入规则（去重、手动已取不变）。
+ * [identityCode] 由受控 WebView 按官方页面自身的刷新周期更新；图片以编码后的字节
+ * 表示（由 Android 侧决定 PNG/WebP），纯核心不依赖 `android.graphics.Bitmap`，
+ * 也不做 OCR 或重画条码。
  *
- * 图片以编码后的字节表示（由 Android 侧决定 PNG/WebP），纯核心不依赖
- * `android.graphics.Bitmap`，也不做 OCR 或重画条码。
+ * 生命周期动作都由协调器转发，页面只读状态：暂停 / 回前台 / 重载 / 销毁。
  */
 interface OfficialPickupWebBridge {
     val identityCode: StateFlow<OfficialIdentityCodeState>
 
-    suspend fun extractPendingParcels(): OfficialParcelExtraction
+    /** 让官方 WebView 重新加载（回前台超过 60 秒、或用户主动刷新）。 */
+    fun reload()
+
+    /** 宿主页面切到后台：暂停这一个 WebView，不调用全局 `pauseTimers()`。 */
+    fun onHostPaused() = Unit
+
+    /** 宿主页面回到前台：恢复 WebView；是否重载由协调器按 60 秒阈值决定。 */
+    fun onHostResumed() = Unit
+
+    /** 离开「快递驿站」页：停止加载并销毁 WebView 渲染实例。 */
+    fun release() = Unit
+
+    /**
+     * 从官方待取页提取包裹：**#14 的接缝，本票保持干净占位**。
+     *
+     * 返回明确失败而不是空列表，避免调用方把「还没实现」误当成「没有待取件」。
+     */
+    suspend fun extractPendingParcels(): OfficialParcelExtraction =
+        OfficialParcelExtraction.Failed("待取件自动提取由 #14 接入")
 }
 
 sealed interface OfficialIdentityCodeState {

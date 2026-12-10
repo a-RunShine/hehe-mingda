@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -39,16 +42,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.cardShadow
+import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
 import edu.swun.aci.app.ui.app.pickup.ParcelStatus
 import edu.swun.aci.app.ui.app.pickup.PickupClearOutcome
 import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
+import edu.swun.aci.app.ui.app.pickup.PickupIdentityTap
 import edu.swun.aci.app.ui.app.pickup.PickupImportOutcome
 import edu.swun.aci.app.ui.app.pickup.PickupItem
 import edu.swun.aci.app.ui.app.pickup.PickupMarkOutcome
@@ -75,12 +86,20 @@ import kotlinx.coroutines.launch
 fun PickupHubScreen(
     onBack: () -> Unit,
     onOpenOfficial: () -> Unit,
+    zoomOpen: Boolean,
+    onOpenZoom: () -> Unit,
+    onCloseZoom: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context.findActivity()
     val popups = LocalPopupController.current
-    val coordinator = remember(context.applicationContext) { PickupPlatform.coordinator(context) }
+    // 身份码投影桥：离屏加载官方淘宝页，卡片只读它给出的实时状态。
+    val identityBridge = remember(context) { TaobaoIdentityWebBridge(context) }
+    val coordinator = remember(context, identityBridge) {
+        PickupPlatform.coordinator(context, identityBridge)
+    }
     val state by coordinator.state.collectAsState()
+    val identity by coordinator.officialIdentity.collectAsState()
     val scope = rememberCoroutineScope()
 
     var notice by remember { mutableStateOf<HubNotice?>(null) }
@@ -90,6 +109,30 @@ fun PickupHubScreen(
     DisposableEffect(activity) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+
+    // 切后台 / 回前台的 60 秒判定与官方 WebView 的暂停、重载都交给协调器。
+    val lifecycleOwner = activity as? LifecycleOwner
+    DisposableEffect(lifecycleOwner, coordinator) {
+        val owner = lifecycleOwner ?: return@DisposableEffect onDispose { }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE ->
+                    coordinator.onHostPaused(SystemClock.elapsedRealtime())
+
+                Lifecycle.Event.ON_RESUME ->
+                    coordinator.onHostResumed(SystemClock.elapsedRealtime())
+
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    // 离开驿站页时释放并销毁受控 WebView；与 AndroidView.onRelease 重复调用也安全。
+    DisposableEffect(coordinator) {
+        onDispose { coordinator.release() }
     }
 
     LaunchedEffect(coordinator) { coordinator.load() }
@@ -174,49 +217,87 @@ fun PickupHubScreen(
         }
     }
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .background(AppColors.Page)
-            .statusBarsPadding(),
+            .background(AppColors.Page),
     ) {
-        HubTopBar(onBack)
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
-
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
         ) {
-            SummaryCard(
-                state = state,
-                onPaste = ::openPasteDialog,
-                onClear = ::confirmClear,
-            )
-            ActionCards(
-                onOpenOfficial = onOpenOfficial,
-                onOpenYishoufa = ::launchYishoufa,
-            )
-            notice?.let { HubNoticeRow(it) }
-            if (state.corrupt) {
-                HubNoticeRow(
-                    HubNotice(
-                        "本机包裹记录损坏，已从空白状态开始。可以点「一键清空」重置本地存储后再导入。",
-                        error = true,
-                    ),
+            HubTopBar(onBack)
+            Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SummaryCard(
+                    state = state,
+                    onPaste = ::openPasteDialog,
+                    onClear = ::confirmClear,
                 )
+                IdentityCodeCard(
+                    identity = identity,
+                    onTap = {
+                        when (coordinator.identityTap()) {
+                            PickupIdentityTap.ZOOM_PROJECTED_BARCODE -> onOpenZoom()
+                            PickupIdentityTap.OPEN_OFFICIAL_WEB -> onOpenOfficial()
+                        }
+                    },
+                    onOpenOfficial = onOpenOfficial,
+                )
+                YishoufaActionCard(onOpen = ::launchYishoufa)
+                notice?.let { HubNoticeRow(it) }
+                if (state.corrupt) {
+                    HubNoticeRow(
+                        HubNotice(
+                            "本机包裹记录损坏，已从空白状态开始。可以点「一键清空」重置本地存储后再导入。",
+                            error = true,
+                        ),
+                    )
+                }
+                ParcelList(
+                    state = state,
+                    onToggle = { id -> scope.launch { coordinator.toggleReveal(id) } },
+                    onMarkPickedUp = { id ->
+                        scope.launch { notice = markFeedback(coordinator.markPickedUp(id)) }
+                    },
+                )
+                Spacer(Modifier.navigationBarsPadding().height(24.dp))
             }
-            ParcelList(
-                state = state,
-                onToggle = { id -> scope.launch { coordinator.toggleReveal(id) } },
-                onMarkPickedUp = { id ->
-                    scope.launch { notice = markFeedback(coordinator.markPickedUp(id)) }
-                },
+        }
+
+        // 受控官方身份码页在离屏容器里渲染：条码由官方页面自己刷新，卡片只投影结果。
+        // 容器裁到 1dp，WebView 按手机宽度排版但画在容器外，既不影响布局也不接收触摸。
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .size(1.dp)
+                .clipToBounds(),
+        ) {
+            AndroidView(
+                modifier = Modifier
+                    .requiredSize(width = 360.dp, height = 640.dp)
+                    .offset(x = (-4_000).dp),
+                factory = { identityBridge.ensureWebView() },
+                onRelease = { identityBridge.release() },
             )
-            Spacer(Modifier.navigationBarsPadding().height(24.dp))
+        }
+
+        // 原生全屏大码页盖在驿站页之上；驿站页保持组合，官方页面继续按自身周期刷新。
+        // 返回键统一由根部的 AppRoot 处理，这里只负责显示与关闭按钮。
+        if (zoomOpen) {
+            PickupBarcodeZoom(
+                imageBytes = (identity as? OfficialIdentityCodeState.Ready)?.imageBytes,
+                onClose = onCloseZoom,
+            )
         }
     }
 }
@@ -409,60 +490,158 @@ private fun HubButton(
     }
 }
 
+/**
+ * 淘宝「身份码」卡片：就绪时投影官方条码，其余状态如实提示并降级到官方网页。
+ *
+ * 点击规则由协调器的 [PickupIdentityTap] 决定；标题右侧始终留一个「官方网页」出口，
+ * 方便用户在任何状态下自己回官方页面刷新或改用菜鸟 / 组合取件码页。
+ */
 @Composable
-private fun ActionCards(
+private fun IdentityCodeCard(
+    identity: OfficialIdentityCodeState,
+    onTap: () -> Unit,
     onOpenOfficial: () -> Unit,
-    onOpenYishoufa: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        HubActionCard(
-            title = "官方身份码",
-            subtitle = "打开官方网页出示身份码",
-            modifier = Modifier.weight(1f),
-            onClick = onOpenOfficial,
-        )
-        HubActionCard(
-            title = "驿收发 App",
-            subtitle = "未安装时提示去商店或小程序",
-            modifier = Modifier.weight(1f),
-            onClick = onOpenYishoufa,
-        )
-    }
-}
-
-@Composable
-private fun HubActionCard(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = modifier
-            .height(82.dp)
+    val shape = RoundedCornerShape(20.dp)
+    val ready = identity as? OfficialIdentityCodeState.Ready
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .cardShadow(shape, 10.dp)
             .clip(shape)
             .background(AppColors.Card)
             .border(1.dp, AppColors.CardLine, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .clickable(onClick = onTap)
+            .padding(16.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "淘宝身份码",
+                    color = AppColors.Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight(650),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    identityHint(identity),
+                    color = identityHintColor(identity),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+            Text(
+                "官方网页",
+                color = AppColors.PrimaryInk,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenOfficial)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        if (ready != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppColors.BarcodeCanvas)
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                PickupBarcodeImage(
+                    imageBytes = ready.imageBytes,
+                    modifier = Modifier.fillMaxWidth().height(120.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "点击条码进入全屏大码页；屏幕亮度会自动调到最高并保持常亮。",
+                color = AppColors.Ink3,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppColors.Sel)
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+            ) {
+                Text(
+                    identityFallbackHint(identity),
+                    color = AppColors.Ink2,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun identityHint(state: OfficialIdentityCodeState): String = when (state) {
+    OfficialIdentityCodeState.Loading -> "正在从官方页面读取…"
+    is OfficialIdentityCodeState.Ready -> "官方条码已就绪"
+    OfficialIdentityCodeState.LoginRequired -> "需要登录淘宝"
+    OfficialIdentityCodeState.ChallengeRequired -> "需要完成安全验证"
+    is OfficialIdentityCodeState.ProjectionFailed -> "条码投影失败"
+}
+
+private fun identityHintColor(state: OfficialIdentityCodeState): Color = when (state) {
+    is OfficialIdentityCodeState.Ready -> AppColors.OkInk
+    OfficialIdentityCodeState.LoginRequired,
+    OfficialIdentityCodeState.ChallengeRequired,
+    -> AppColors.WarnInk
+
+    is OfficialIdentityCodeState.ProjectionFailed -> AppColors.BadInk
+    OfficialIdentityCodeState.Loading -> AppColors.Ink3
+}
+
+private fun identityFallbackHint(state: OfficialIdentityCodeState): String = when (state) {
+    OfficialIdentityCodeState.Loading ->
+        "正在等官方页面出码。首次进入需要先登录淘宝，通常要几秒。"
+
+    OfficialIdentityCodeState.LoginRequired ->
+        "还没在官方页面登录淘宝。点击卡片打开官方网页，登录成功后再回来查看条码。"
+
+    OfficialIdentityCodeState.ChallengeRequired ->
+        "官方页面要求滑块或安全验证。点击卡片去官方网页完成验证，再回来展示条码。"
+
+    is OfficialIdentityCodeState.ProjectionFailed ->
+        "没能从官方页面读到条码，官方页面可能改版了。点击卡片打开官方网页出示身份码。"
+
+    is OfficialIdentityCodeState.Ready -> ""
+}
+
+@Composable
+private fun YishoufaActionCard(onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                title,
+                "驿收发 App",
                 color = AppColors.Ink,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                subtitle,
+                "黄色告示牌那套系统；未安装时提示去应用商店或微信小程序。",
                 color = AppColors.Ink3,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
-                maxLines = 2,
             )
         }
         Text("›", color = AppColors.Chevron, fontSize = 18.sp)

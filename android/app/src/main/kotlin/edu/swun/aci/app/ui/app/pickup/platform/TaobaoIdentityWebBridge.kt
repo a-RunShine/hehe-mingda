@@ -1,0 +1,281 @@
+package edu.swun.aci.app.ui.app.pickup.platform
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
+import edu.swun.aci.app.ui.app.pickup.OfficialPickupWebBridge
+import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
+import edu.swun.aci.app.ui.app.pickup.PickupNavigationDecision
+import edu.swun.aci.app.ui.app.pickup.PickupOfficialConfig
+import edu.swun.aci.app.web.WebViewProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONTokener
+
+/**
+ * 淘宝官方身份码 H5 的受控 WebView 桥梁（#12）。
+ *
+ * 它只做一件事：把官方页面**自己画出来**的条码图片原样投影成
+ * [OfficialIdentityCodeState.Ready] 的字节。不解析数字、不做 OCR、不按数字重画条码。
+ *
+ * 安全边界（ADR 0017）：
+ *  - 登录、滑块风控全部留在官方页面，App 不碰账号与验证码；
+ *  - 只放行 HTTPS 固定域名，外部 scheme（`taobao://`、`intent://` 等）一律拦截；
+ *  - 图片字节只在内存里流转，不写文件、不进日志；
+ *  - 页面暂停只暂停这一个 WebView，绝不调用全局 `pauseTimers()`；
+ *  - 离开页面由 [release] 停止加载并销毁渲染实例。
+ *
+ * WebView 必须由宿主页面通过 [ensureWebView] 交给 `AndroidView` 挂载；没有挂载时
+ * 不创建，避免在组合之外偷偷起一个渲染实例。
+ */
+class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
+
+    private val context: Context = context
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val _identityCode =
+        MutableStateFlow<OfficialIdentityCodeState>(OfficialIdentityCodeState.Loading)
+    override val identityCode: StateFlow<OfficialIdentityCodeState> =
+        _identityCode.asStateFlow()
+
+    private var webView: WebView? = null
+    private var active: Boolean = true
+    private var released: Boolean = false
+    private var pageLoadedAtMillis: Long = 0L
+
+    /** 只用于避免同一张条码每 2 秒重复解码与重组；不落盘、不出内存。 */
+    private var lastReadyBytes: ByteArray? = null
+
+    private val probeRunnable = object : Runnable {
+        override fun run() {
+            val view = webView ?: return
+            if (released || !active) return
+            view.evaluateJavascript(PickupOfficialConfig.projectionProbeScript) { raw ->
+                handleProbeResult(raw)
+            }
+            scheduleProbe(PickupOfficialConfig.PROBE_INTERVAL_MILLIS)
+        }
+    }
+
+    /**
+     * 创建或取回受控 WebView；只在 `AndroidView.factory` 里调用（主线程）。
+     *
+     * 先在离屏容器里挂载、再让页面按官方自己的节奏刷新；卡片读的是 [identityCode]。
+     */
+    fun ensureWebView(): WebView {
+        webView?.let { return it }
+        val view = createWebView()
+        webView = view
+        released = false
+        active = true
+        scheduleProbe(PickupOfficialConfig.PROBE_INTERVAL_MILLIS)
+        return view
+    }
+
+    override fun reload() {
+        if (released) return
+        val view = webView ?: return
+        resetProjection()
+        view.reload()
+    }
+
+    override fun onHostPaused() {
+        active = false
+        handler.removeCallbacks(probeRunnable)
+        webView?.onPause()
+    }
+
+    override fun onHostResumed() {
+        if (released) return
+        active = true
+        webView?.onResume()
+        scheduleProbe(0L)
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        active = false
+        handler.removeCallbacksAndMessages(null)
+        lastReadyBytes = null
+
+        val view = webView ?: return
+        webView = null
+        // 顺序与离屏探针一致：停加载 → about:blank → 移除子视图 → 销毁。
+        view.stopLoading()
+        view.loadUrl("about:blank")
+        view.removeAllViews()
+        view.clearHistory()
+        view.destroy()
+        _identityCode.value = OfficialIdentityCodeState.Loading
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(): WebView = WebView(context).apply {
+        // 配置只有一份来源；这里只补身份码投影需要的显式收紧。
+        WebViewProfile.apply(this)
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            // 身份码页不需要混合内容；主动内容一律不放开。
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // target=_blank 不另开窗口，导航收回当前 WebView。
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            mediaPlaybackRequiresUserGesture = true
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        // 这个实例只负责投影，不接收输入：避免离屏页面抢焦点或弹出软键盘。
+        isFocusable = false
+        isFocusableInTouchMode = false
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val decision = PickupCodePolicy.navigationDecision(request.url.toString())
+                // 外部 scheme 与白名单外的主机不交给系统，也不留在页面里。
+                return decision != PickupNavigationDecision.ALLOW
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                resetProjection()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                pageLoadedAtMillis = SystemClock.elapsedRealtime()
+                lastReadyBytes = null
+                _identityCode.value = OfficialIdentityCodeState.Loading
+                scheduleProbe(0L)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true) {
+                    failProjection("official-page-load-failed")
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                val status = errorResponse?.statusCode ?: return
+                if (request?.isForMainFrame == true && status >= 400) {
+                    failProjection("official-page-http-error")
+                }
+            }
+        }
+        // 官方页面的脚本弹窗照常工作；多窗口已关闭，不实现 onCreateWindow。
+        webChromeClient = WebChromeClient()
+        loadUrl(PickupCodePolicy.TAOBAO_IDENTITY_URL)
+    }
+
+    private fun resetProjection() {
+        pageLoadedAtMillis = 0L
+        lastReadyBytes = null
+        handler.removeCallbacks(probeRunnable)
+        _identityCode.value = OfficialIdentityCodeState.Loading
+    }
+
+    private fun failProjection(reason: String) {
+        pageLoadedAtMillis = 0L
+        handler.removeCallbacks(probeRunnable)
+        _identityCode.value = OfficialIdentityCodeState.ProjectionFailed(reason)
+    }
+
+    private fun scheduleProbe(delayMillis: Long) {
+        handler.removeCallbacks(probeRunnable)
+        if (released || !active) return
+        handler.postDelayed(probeRunnable, delayMillis)
+    }
+
+    private fun handleProbeResult(raw: String?) {
+        if (released) return
+        val result = decodeJsString(raw) ?: return
+        when {
+            result == PickupOfficialConfig.PROBE_LOGIN -> {
+                _identityCode.value = OfficialIdentityCodeState.LoginRequired
+            }
+
+            result == PickupOfficialConfig.PROBE_CHALLENGE -> {
+                _identityCode.value = OfficialIdentityCodeState.ChallengeRequired
+            }
+
+            result == PickupOfficialConfig.PROBE_PENDING -> {
+                val loadedAt = pageLoadedAtMillis
+                if (loadedAt > 0L &&
+                    SystemClock.elapsedRealtime() - loadedAt >=
+                    PickupOfficialConfig.READY_TIMEOUT_MILLIS
+                ) {
+                    _identityCode.value =
+                        OfficialIdentityCodeState.ProjectionFailed("official-barcode-not-found")
+                }
+            }
+
+            result.startsWith(PickupOfficialConfig.PROBE_READY) -> {
+                val bytes = decodeImageDataUrl(
+                    result.removePrefix(PickupOfficialConfig.PROBE_READY),
+                )
+                when {
+                    bytes == null || bytes.isEmpty() ->
+                        _identityCode.value =
+                            OfficialIdentityCodeState.ProjectionFailed("barcode-image-decode-failed")
+
+                    // 同一张图不重复推送，避免卡片每 2 秒重新解码一遍。
+                    lastReadyBytes?.contentEquals(bytes) == true -> Unit
+
+                    else -> {
+                        lastReadyBytes = bytes
+                        _identityCode.value = OfficialIdentityCodeState.Ready(bytes)
+                    }
+                }
+            }
+
+            result.startsWith(PickupOfficialConfig.PROBE_ERROR) -> {
+                _identityCode.value =
+                    OfficialIdentityCodeState.ProjectionFailed("projection-script-error")
+            }
+        }
+    }
+
+    private fun decodeJsString(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return try {
+            JSONTokener(raw).nextValue() as? String
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun decodeImageDataUrl(value: String): ByteArray? {
+        if (!value.startsWith("data:image/")) return null
+        val marker = value.indexOf(";base64,")
+        if (marker < 0) return null
+        return try {
+            Base64.decode(value.substring(marker + ";base64,".length), Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+}

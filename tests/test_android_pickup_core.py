@@ -36,6 +36,7 @@ PLATFORM_ROOT_FILES = frozenset({"PickupCodeScreen.kt"})
 
 EXPECTED_PURE_FILES = frozenset({
     "PickupCodePolicy.kt",
+    "PickupOfficialConfig.kt",
     "ParcelRecord.kt",
     "ParcelNotificationParser.kt",
     "PickupPorts.kt",

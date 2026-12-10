@@ -278,6 +278,14 @@ data class AppPalette(
 
     /** 同一行的 12sp 状态文字：浅色比描边深一档（#B33C38），深色 #E47974。 */
     val nowInk: Color get() = primaryInk
+
+    /**
+     * 身份码条码区的纯白底：驿站出库设备识别屏幕条码需要绝对白，**不跟深浅主题走**。
+     *
+     * 做成派生属性而不是构造参数：色板构造器已接近 JVM 参数槽上限（见
+     * `tests/test_android_color_module.py`），静态白没有必须新增字段的理由。
+     */
+    val barcodeCanvas: Color get() = Color.White
 }
 
 /**

@@ -374,6 +374,8 @@ fun AppRoot(
         // 无论是否可见都消费掉：release 不会把分享原文留在状态里。
         actions.onPickupShareConsumed()
     }
+    // 身份码全屏大码页：返回键先关它，再关官方身份码页 / 驿站页。
+    var pickupZoomOpen by remember { mutableStateOf(false) }
     // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
     var homeWarningSheetOpen by remember { mutableStateOf(false) }
     // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
@@ -395,6 +397,7 @@ fun AppRoot(
             pickupCodeOpen = false
             pickupOfficialOpen = false
             pendingPickupShare = null
+            pickupZoomOpen = false
         }
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
@@ -894,10 +897,10 @@ fun AppRoot(
                 // 返回键优先关掉内层官方身份码页，再关整页；销毁 WebView 由页面自身负责。
                 if (pickupCodeOpen && pickupCodeEntryVisible) {
                     BackHandler {
-                        if (pickupOfficialOpen) {
-                            pickupOfficialOpen = false
-                        } else {
-                            pickupCodeOpen = false
+                        when {
+                            pickupZoomOpen -> pickupZoomOpen = false
+                            pickupOfficialOpen -> pickupOfficialOpen = false
+                            else -> pickupCodeOpen = false
                         }
                     }
                     if (pickupOfficialOpen) {
@@ -906,12 +909,19 @@ fun AppRoot(
                         PickupHubScreen(
                             onBack = {
                                 pickupOfficialOpen = false
+                                pickupZoomOpen = false
                                 pickupCodeOpen = false
                                 pendingPickupShare = null
                             },
-                            onOpenOfficial = { pickupOfficialOpen = true },
+                            onOpenOfficial = {
+                                pickupZoomOpen = false
+                                pickupOfficialOpen = true
+                            },
                             sharedText = pendingPickupShare,
                             onSharedTextConsumed = { pendingPickupShare = null },
+                            zoomOpen = pickupZoomOpen,
+                            onOpenZoom = { pickupZoomOpen = true },
+                            onCloseZoom = { pickupZoomOpen = false },
                         )
                     }
                 }

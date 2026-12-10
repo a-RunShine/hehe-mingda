@@ -2,6 +2,7 @@ package edu.swun.aci.app.ui.app.pickup.platform
 
 import android.content.Context
 import edu.swun.aci.app.ui.app.pickup.DefaultPickupCoordinator
+import edu.swun.aci.app.ui.app.pickup.OfficialPickupWebBridge
 import edu.swun.aci.app.ui.app.pickup.ParcelFileStore
 import edu.swun.aci.app.ui.app.pickup.PickupCoordinator
 import java.io.File
@@ -15,7 +16,10 @@ import java.io.File
  */
 object PickupPlatform {
 
-    fun coordinator(context: Context): PickupCoordinator {
+    fun coordinator(
+        context: Context,
+        officialBridge: OfficialPickupWebBridge? = null,
+    ): PickupCoordinator {
         val appContext = context.applicationContext
         return DefaultPickupCoordinator(
             store = ParcelFileStore(
@@ -23,6 +27,7 @@ object PickupPlatform {
                 cipher = KeystoreParcelCipher(appContext),
             ),
             sessionCleaner = AndroidScopedSessionCleaner(),
+            officialBridge = officialBridge,
         )
     }
 

@@ -8,6 +8,7 @@
 - `android/core-campus`：纯 JVM 校园服务核心（空教室 / 校车 / 成绩 / 校历）
 - `android/core-clockin`：纯 JVM 晚打卡规则与围栏校验
 - `android/app`：Jetpack Compose 界面、Android 平台适配、SSO 会话桥接与后台服务
+- `prototype/`：界面原型单页（改功能先改原型，再改 Compose 实现；见 `prototype/README.md`）
 - `tests/`：源码结构守门、契约测试与脱敏样本（`tests/fixtures/contract/`）
 - `scripts/`：公开凭据守门（`check_public_secrets.py`）、尾换行守门与统一检查入口
 

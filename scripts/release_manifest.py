@@ -19,15 +19,37 @@ GRADLE_PATH = Path("android/app/build.gradle.kts")
 OUT_DIR = Path("release-dist")
 REPO_SLUG = "a-RunShine/hehe-mingda"
 
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _VERSION_CODE = re.compile(r"versionCode\s*=\s*(\d+)")
 _VERSION_NAME = re.compile(r'versionName\s*=\s*"([^"]*)"')
 
 
 def _without_comments(text: str) -> str:
-    """去掉 // 与块注释，避免说明里的旧版本号被当成这次发布的口径。"""
-    text = _BLOCK_COMMENT.sub("", text)
-    return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
+    """去掉 // 与块注释，保留字符串里的 //，避免说明里的旧版本号被当成口径。"""
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            end = length if end == -1 else end + 2
+            out.append("\n" * text.count("\n", index, end))
+            index = end
+            continue
+        if text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = length if newline == -1 else newline
+            continue
+        if text[index] == '"':
+            end = index + 1
+            while end < length and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            end = min(end + 1, length)
+            out.append(text[index:end])
+            index = end
+            continue
+        out.append(text[index])
+        index += 1
+    return "".join(out)
 
 
 def assemble_release(gradle_text: str, announcement_text: str, tag: str) -> dict:
@@ -65,6 +87,36 @@ def assemble_release(gradle_text: str, announcement_text: str, tag: str) -> dict
     }
 
 
+def write_release_outputs(
+    out_dir: Path,
+    gradle_text: str,
+    announcement_text: str,
+    tag: str,
+) -> str:
+    """写出更新清单和发布页正文。两者的说明都是公告正文，返回发布页标题。"""
+    prepared = assemble_release(gradle_text, announcement_text, tag)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "versionCode": prepared["versionCode"],
+        "versionName": prepared["versionName"],
+        "notes": prepared["notes"],
+        "pageUrl": prepared["pageUrl"],
+    }
+    (out_dir / "latest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "release-body.txt").write_text(prepared["notes"], encoding="utf-8")
+    return prepared["title"]
+
+
+def copy_release_apk(src: Path, dst: Path) -> None:
+    if not src.is_file():
+        raise SystemExit("未找到正式签名 APK: %s" % (src,))
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
 def read_announcement(path: Path) -> str:
     if not path.is_file():
         raise SystemExit("缺少发布公告")
@@ -75,23 +127,13 @@ def main() -> None:
     gradle_text = GRADLE_PATH.read_text(encoding="utf-8")
     announcement_text = read_announcement(ANNOUNCEMENT_PATH)
     tag = os.environ.get("GITHUB_REF_NAME", "")
-    prepared = assemble_release(gradle_text, announcement_text, tag)
-    OUT_DIR.mkdir(exist_ok=True)
-    manifest = {
-        "versionCode": prepared["versionCode"],
-        "versionName": prepared["versionName"],
-        "notes": prepared["notes"],
-        "pageUrl": prepared["pageUrl"],
-    }
-    (OUT_DIR / "latest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+    title = write_release_outputs(OUT_DIR, gradle_text, announcement_text, tag)
+    prepared_name = "hehe-mingda-v%s.apk" % tag[1:]
+    copy_release_apk(
+        Path("android/app/build/outputs/apk/release/app-release.apk"),
+        OUT_DIR / prepared_name,
     )
-    (OUT_DIR / "release-body.txt").write_text(prepared["notes"], encoding="utf-8")
-    apk_src = Path("android/app/build/outputs/apk/release/app-release.apk")
-    if not apk_src.is_file():
-        raise SystemExit("未找到正式签名 APK: %s" % (apk_src,))
-    shutil.copy2(apk_src, OUT_DIR / prepared["apkName"])
+    prepared = {"title": title, "apkName": prepared_name}
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a", encoding="utf-8") as handle:

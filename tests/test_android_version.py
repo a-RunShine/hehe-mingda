@@ -270,6 +270,30 @@ def test_公告正文为空白时不发布():
         )
 
 
+def test_换一份公告时清单和发布正文一起换(tmp_path: Path):
+    """说明只能来自这份公告。换正文后，清单和发布页必须一起变，不能各写各的。"""
+    mod = _release_manifest()
+    record = json.loads(_read(ANNOUNCEMENT, "release/announcement.json"))
+    record["body"] = EXPECTED_RELEASE_BODY + "\n补了一句。"
+    injected = json.dumps(record, ensure_ascii=False)
+    title = mod.write_release_outputs(
+        tmp_path,
+        _read(APP_GRADLE, "app/build.gradle.kts"),
+        injected,
+        "v0.1.5",
+    )
+    manifest = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    body = (tmp_path / "release-body.txt").read_text(encoding="utf-8")
+    assert title == EXPECTED_RELEASE_TITLE
+    assert manifest["notes"] == record["body"]
+    assert body == record["body"]
+    assert manifest["notes"] != EXPECTED_RELEASE_BODY
+    assert manifest["versionCode"] == 6
+    assert manifest["pageUrl"] == (
+        "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.1.5"
+    )
+
+
 def test_公告文件缺失时不发布(tmp_path: Path):
     mod = _release_manifest()
     with pytest.raises(SystemExit, match="缺少发布公告"):
@@ -278,17 +302,49 @@ def test_公告文件缺失时不发布(tmp_path: Path):
 
 def test_版本注释不会变成发布口径():
     mod = _release_manifest()
-    gradle = (
-        '// versionName = "0.1.4"\n// versionCode = 5\n'
-        + _read(APP_GRADLE, "app/build.gradle.kts")
+    announcement = _read(ANNOUNCEMENT, "release/announcement.json")
+    real = _read(APP_GRADLE, "app/build.gradle.kts")
+    samples = (
+        '// versionName = "0.1.4"\n// versionCode = 5\n' + real,
+        '/* versionName = "0.1.4"\nversionCode = 5 */\n' + real,
+        real.replace(
+            'versionName = "0.1.5"',
+            'versionName = "0.1.5 // 说明"',
+            1,
+        ),
     )
-    prepared = mod.assemble_release(
-        gradle,
-        _read(ANNOUNCEMENT, "release/announcement.json"),
-        "v0.1.5",
+    for gradle in samples:
+        if 'versionName = "0.1.5 // 说明"' in gradle:
+            prepared = mod.assemble_release(gradle, announcement, "v0.1.5 // 说明")
+            assert prepared["versionName"] == "0.1.5 // 说明"
+            continue
+        prepared = mod.assemble_release(gradle, announcement, "v0.1.5")
+        assert prepared["versionName"] == "0.1.5", gradle[:80]
+        assert prepared["versionCode"] == 6
+
+
+def test_公告不是对象或不是JSON时拒绝():
+    assert any("JSON" in p for p in announcement_problems("{"))
+    assert any("标题和正文" in p for p in announcement_problems("[1, 2]"))
+
+
+def test_版本或公告坏掉时发布失败且原因不同():
+    mod = _release_manifest()
+    gradle = _read(APP_GRADLE, "app/build.gradle.kts")
+    announcement = _read(ANNOUNCEMENT, "release/announcement.json")
+    two_codes = gradle.replace("versionCode = 6", "versionCode = 6\n        versionCode = 7", 1)
+    no_name = gradle.replace('versionName = "0.1.5"', "versionLabel = \"0.1.5\"", 1)
+    blank_title = json.dumps({"title": "  ", "body": EXPECTED_RELEASE_BODY}, ensure_ascii=False)
+    cases = (
+        (two_codes, announcement, "v0.1.5", "versionCode"),
+        (no_name, announcement, "v0.1.5", "versionName"),
+        (gradle, "{", "v0.1.5", "JSON"),
+        (gradle, "[1]", "v0.1.5", "标题和正文"),
+        (gradle, blank_title, "v0.1.5", "标题为空"),
     )
-    assert prepared["versionName"] == "0.1.5"
-    assert prepared["versionCode"] == 6
+    for gradle_text, announcement_text, tag, expected in cases:
+        with pytest.raises(SystemExit, match=expected):
+            mod.assemble_release(gradle_text, announcement_text, tag)
 
 
 def test_守门能抓到发布页改回自动提交清单():
@@ -308,7 +364,41 @@ def test_守门能抓到发布被标成预发布():
     drifted = source.replace("prerelease: false", "prerelease: true", 1)
     assert drifted != source
     problems = publication_problems(drifted)
-    assert any("预发布" in p or "正式版" in p for p in problems), problems
+    assert any("预发布" in p for p in problems), problems
+
+
+def test_守门能抓到去掉正式版标记():
+    source = _read(RELEASE_WORKFLOW, "release.yml")
+    drifted = "\n".join(
+        line for line in source.splitlines() if "prerelease:" not in line
+    ) + "\n"
+    assert drifted != source
+    problems = publication_problems(drifted)
+    assert any("正式版" in p for p in problems), problems
+
+
+def test_发布流程少掉一条契约就会红():
+    """每条发布契约单独拿掉都必须红，不能靠旁边那条的报错蒙混过关。"""
+    source = _read(RELEASE_WORKFLOW, "release.yml")
+    cases = (
+        ("draft: false", "草稿"),
+        ("scripts/release_manifest.py", "公告记录"),
+        ("body_path: release-dist/release-body.txt", "正文"),
+        ("steps.meta.outputs.title", "标题"),
+        ("release-dist/latest.json", "更新清单"),
+        ("release-dist/hehe-mingda-v", "正式安装包"),
+    )
+    for needle, expected in cases:
+        drifted = source.replace(needle, "", 1)
+        assert drifted != source, needle
+        problems = publication_problems(drifted)
+        assert any(expected in p for p in problems), (needle, problems)
+    zipped = source.replace(
+        "release-dist/latest.json",
+        "release-dist/latest.json\n            release-dist/extra.zip",
+        1,
+    )
+    assert any(".zip" in p for p in publication_problems(zipped)), publication_problems(zipped)
 
 
 def test_守门能抓到更新说明改回手动输入():
@@ -321,6 +411,31 @@ def test_守门能抓到更新说明改回手动输入():
     assert drifted != source
     problems = publication_problems(drifted)
     assert any("手动输入" in p for p in problems), problems
+
+
+def test_守门能抓到发布脚本丢掉公告来源():
+    source = _read(RELEASE_SCRIPT, "scripts/release_manifest.py")
+    cases = (
+        ("release/announcement.json", "INPUT_NOTES", "公告记录"),
+        ("缺少发布公告", "文件不见了", "继续"),
+    )
+    for needle, replacement, expected in cases:
+        drifted = source.replace(needle, replacement, 1)
+        assert drifted != source, needle
+        problems = manifest_script_problems(drifted)
+        assert any(expected in p for p in problems), (needle, problems)
+    noted = source.replace(
+        "def main() -> None:",
+        "def main() -> None:\n    INPUT_NOTES = ''",
+        1,
+    )
+    assert any("手动输入" in p for p in manifest_script_problems(noted)), noted
+
+
+def test_安装包缺失时不发布(tmp_path: Path):
+    mod = _release_manifest()
+    with pytest.raises(SystemExit, match="未找到正式签名 APK"):
+        mod.copy_release_apk(tmp_path / "missing.apk", tmp_path / "out.apk")
 
 
 def test_守门能抓到清单说明被换成空串():

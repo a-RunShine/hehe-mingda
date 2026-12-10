@@ -45,6 +45,23 @@
 - 卡面本身不显示芯片 / 卡号 / 姓名 / 角标等信息，只显示画面；也没有任何白色蒙版。
 - 手势提示消失后不可再唤起，除非加 `?hint=1` 或清掉站点本地存储。
 
+## 文件地图
+
+`index.html` 是单文件，CSS 与 JS 全部内联、没有构建步骤。改之前按标识符搜，不要记行号——
+文件长且会漂。
+
+| 想改什么 | 搜这些 |
+|---|---|
+| 品牌色与语义色 | CSS 变量 `--brand` / `--brandDeep` / `--brandSoft` |
+| 五款预设卡面插画 | `artwork()`、`iconPaths`、`faceTitle()` |
+| 卡面比例 | `aspect-ratio:1536/969` |
+| 主页与卡夹 | `renderMainCard()`、`cardMarkup()`、`swatchMarkup()` |
+| 选择 / 编辑 / 删除卡面 | `renderEditor()`、`openEditor()`、`deleteCard()` |
+| 自定义图裁剪 | `openCrop()`、`cropPaint()`、`confirmCrop()`、`meanLuminance()` |
+| 充值页 | `rechargeMarkup()`、`renderRecharge()`、`confirmRecharge()`、`rechargeTargets` |
+| 付款码与倒计时环 | `paymentMarkup()`、`renderPayment()`、`drawQr()`、`updateQrVisuals()`、`ORBIT_LENGTH` |
+| 上翻 / 下翻手势提示 | `HINT_KEY`、`hintAlreadySeen()`、`closeJumpHints()`、`armHintAutoHide()` |
+
 ## 版本规则
 
 小改（图标 / 样式 / 文案）`patch+1`；中改（重画卡片 / 局部 UI）`minor+1` 且 `patch=1`；

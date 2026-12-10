@@ -28,3 +28,18 @@ python scripts/install_hooks.py      # 一次性安装本地 pre-commit / pre-pu
 - 所有改动通过分支与 Pull Request 合入 `main`，合并前须通过 `android-ci` 全部检查。
 - 界面颜色与状态语义以 `DESIGN_STANDARDS.md` 为准；守门与代码审查标准以 `CODING_STANDARDS.md` 为准。
 - 领域术语以 `GLOSSARY.md` 为准；架构决策见 `docs/adr/`；代码导航见 `docs/agents/android-code-map.md`；PR 正文格式见 `docs/agents/pr-template.md`；楼栋坐标与图标母版见 `docs/shared-assets/`。
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs for this repo live in GitHub Issues (`a-RunShine/hehe-mingda`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` + `docs/adr/` at repo root). See `docs/agents/domain.md`.
+

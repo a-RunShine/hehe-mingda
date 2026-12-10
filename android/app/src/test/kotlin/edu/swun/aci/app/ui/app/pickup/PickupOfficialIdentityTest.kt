@@ -174,11 +174,13 @@ class PickupOfficialIdentityTest {
     }
 
     @Test
-    fun `待取件自动提取在12保持干净占位_留给14接入`() = runBlocking {
+    fun `未实现待取件提取的桥梁默认诚实失败_不假装空列表`() = runBlocking {
+        // #14 的真实实现在 TaobaoIdentityWebBridge；这里的假桥梁不覆盖提取，
+        // 必须返回明确失败，避免调用方把「没实现」误当成「没有待取件」。
         val outcome = FakeOfficialBridge().extractPendingParcels()
         assertTrue(outcome is OfficialParcelExtraction.Failed)
         assertEquals(
-            "待取件自动提取由 #14 接入",
+            "官方网页桥梁未接入待取件提取",
             (outcome as OfficialParcelExtraction.Failed).reason,
         )
     }

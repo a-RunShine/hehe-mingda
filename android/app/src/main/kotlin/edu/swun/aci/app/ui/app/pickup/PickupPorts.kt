@@ -96,12 +96,13 @@ interface OfficialPickupWebBridge {
     fun release() = Unit
 
     /**
-     * 从官方待取页提取包裹：**#14 的接缝，本票保持干净占位**。
+     * 从官方待取页提取包裹（#14 手动同步的唯一入口）。
      *
-     * 返回明确失败而不是空列表，避免调用方把「还没实现」误当成「没有待取件」。
+     * 默认实现明确失败而不是空列表：没接提取能力的桥梁（例如只做条码投影的替身）
+     * 不能被当成「没有待取件」。真实实现在 `TaobaoIdentityWebBridge`。
      */
     suspend fun extractPendingParcels(): OfficialParcelExtraction =
-        OfficialParcelExtraction.Failed("待取件自动提取由 #14 接入")
+        OfficialParcelExtraction.Failed("官方网页桥梁未接入待取件提取")
 }
 
 sealed interface OfficialIdentityCodeState {
@@ -118,9 +119,22 @@ sealed interface OfficialIdentityCodeState {
 }
 
 sealed interface OfficialParcelExtraction {
-    data class Extracted(val parcels: List<ParsedParcel>) : OfficialParcelExtraction
+    /**
+     * 官方待取页读到了内容。
+     *
+     * [parcels] 允许为空列表——页面正常加载但当前没有待取件；这与 [Failed] 必须分开，
+     * 否则界面会把「没待取」说成「提取失败」。`secondaryNoiseIgnored` 表示同步期间
+     * 出现过次要营销 / 弹窗请求超时，但核心列表已被完整读到，属于非致命提示。
+     */
+    data class Extracted(
+        val parcels: List<ParsedParcel>,
+        val secondaryNoiseIgnored: Boolean = false,
+    ) : OfficialParcelExtraction
 
     data object LoginRequired : OfficialParcelExtraction
+
+    /** 官方页面触发滑块 / 安全验证：需要用户去官方网页完成，而不是重试同步。 */
+    data object ChallengeRequired : OfficialParcelExtraction
 
     data class Failed(val reason: String) : OfficialParcelExtraction
 }

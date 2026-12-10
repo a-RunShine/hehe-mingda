@@ -22,11 +22,12 @@ object PickupCodePolicy {
         "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code"
 
     /**
-     * 淘宝校园待取实验页（来自同系列 last-mile-fe）。
-     * 用于真机验证在已登录淘宝的 WebView 内能否直接显示待取包裹与取件码。
+     * 淘宝校园待取页地址。
+     *
+     * 真正的唯一来源在 [PickupOfficialConfig]；这里保留同名常量，避免调试原型页
+     * 与 #14 同步各写一份地址、改版时漏改一处。
      */
-    const val TAOBAO_WAITING_PICKUP_URL =
-        "https://pages-fast.m.taobao.com/wow/z/uniapp/1100333/last-mile-fe/m-end-school-tab/home"
+    const val TAOBAO_WAITING_PICKUP_URL = PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL
 
     /** 首次进入默认加载淘宝页；菜鸟页仍由底部按钮切换过去。 */
     val DEFAULT_IDENTITY_PAGE: PickupIdentityPage = PickupIdentityPage.TAOBAO

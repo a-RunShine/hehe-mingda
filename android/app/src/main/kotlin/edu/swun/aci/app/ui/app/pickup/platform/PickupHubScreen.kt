@@ -66,6 +66,7 @@ import edu.swun.aci.app.ui.app.pickup.PickupImportOutcome
 import edu.swun.aci.app.ui.app.pickup.PickupItem
 import edu.swun.aci.app.ui.app.pickup.PickupMarkOutcome
 import edu.swun.aci.app.ui.app.pickup.PickupState
+import edu.swun.aci.app.ui.app.pickup.PickupSyncOutcome
 import edu.swun.aci.app.ui.app.pickup.ScopedSessionClearResult
 import edu.swun.aci.app.ui.app.pickup.YishoufaLaunch
 import edu.swun.aci.app.ui.app.popup.DialogRequest
@@ -110,6 +111,8 @@ fun PickupHubScreen(
 
     var notice by remember { mutableStateOf<HubNotice?>(null) }
     var pasteText by remember { mutableStateOf("") }
+    // 同步进行中：按钮显示加载态并挡住重复点击，避免并发请求互相覆盖结果。
+    var syncing by remember { mutableStateOf(false) }
 
     // 页面（含内嵌官方网页）打开期间禁止系统截图与最近任务缩略图。
     DisposableEffect(activity) {
@@ -193,6 +196,20 @@ fun PickupHubScreen(
 
                 PickupClipboardInspection.TooLong ->
                     notice = HubNotice("剪贴板文字太长，没有读取。请只复制单条快递通知。", error = true)
+            }
+        }
+    }
+
+    // 手动同步：复用已登录的官方待取页提取待取包裹。`syncing` 在协程结束前一直为真，
+    // 双击不会再发起第二次请求；协调器内部另有互斥锁兜底。
+    fun runSync() {
+        if (syncing) return
+        syncing = true
+        scope.launch {
+            try {
+                notice = syncFeedback(coordinator.sync(), openOfficial = onOpenOfficial)
+            } finally {
+                syncing = false
             }
         }
     }
@@ -300,6 +317,8 @@ fun PickupHubScreen(
             ) {
                 SummaryCard(
                     state = state,
+                    syncing = syncing,
+                    onSync = ::runSync,
                     onPaste = ::openPasteDialog,
                     onCheckClipboard = ::checkClipboard,
                     onClear = ::confirmClear,
@@ -391,7 +410,85 @@ private fun readClipboardText(context: Context): String? {
     }
 }
 
-private data class HubNotice(val text: String, val error: Boolean)
+private data class HubNotice(
+    val text: String,
+    val error: Boolean,
+    /** 可选的一键兜底动作，例如同步失败时「打开官方网页」。 */
+    val actionLabel: String? = null,
+    val action: (() -> Unit)? = null,
+)
+
+/**
+ * 同步结果 → 状态提示。
+ *
+ * [PickupSyncOutcome.Synced] 即使提取到 0 条也算成功；缺失的旧待取记录只用文字提示
+ * 用户手动确认，绝不暗示它们已被自动标为已取。登录 / 风控 / 提取失败都给出
+ * 「打开官方网页」的兜底按钮，并说明还能用粘贴或剪贴板补录。
+ */
+private fun syncFeedback(
+    outcome: PickupSyncOutcome,
+    openOfficial: () -> Unit,
+): HubNotice = when (outcome) {
+    is PickupSyncOutcome.Synced -> HubNotice(
+        text = syncedMessage(outcome),
+        error = false,
+    )
+
+    PickupSyncOutcome.LoginRequired -> HubNotice(
+        text = "还没在官方页面登录淘宝，没能同步待取包裹。先打开官方网页登录；" +
+            "也可以先用「粘贴通知」或「读取剪贴板」补录取件码。",
+        error = true,
+        actionLabel = "打开官方网页",
+        action = openOfficial,
+    )
+
+    PickupSyncOutcome.ChallengeRequired -> HubNotice(
+        text = "淘宝要求滑块或安全验证，这次同步被拦下了。打开官方网页完成验证后再同步。",
+        error = true,
+        actionLabel = "打开官方网页",
+        action = openOfficial,
+    )
+
+    is PickupSyncOutcome.Failed -> HubNotice(
+        text = "没能从官方待取页提取包裹，可能是页面改版或网络问题。可以打开官方网页确认，" +
+            "或用粘贴 / 读取剪贴板补录。",
+        error = true,
+        actionLabel = "打开官方网页",
+        action = openOfficial,
+    )
+
+    is PickupSyncOutcome.StoreFailed -> HubNotice(
+        text = "已从官方页拉到待取包裹，但本地保存失败，记录没有写入。请稍后再同步一次。",
+        error = true,
+    )
+}
+
+private fun syncedMessage(outcome: PickupSyncOutcome.Synced): String = buildString {
+    append(
+        when {
+            outcome.added > 0 && outcome.duplicates > 0 ->
+                "已同步 ${outcome.added} 条待取包裹，另有 ${outcome.duplicates} 条之前已经存过。"
+
+            outcome.added > 0 ->
+                "已同步 ${outcome.added} 条待取包裹。"
+
+            outcome.totalExtracted > 0 ->
+                "同步完成：官方页这次的 ${outcome.totalExtracted} 条待取包裹之前都已经存过。"
+
+            else ->
+                "同步完成：官方待取页当前没有待取包裹。"
+        },
+    )
+    if (outcome.missingPendingCount > 0) {
+        append(
+            "本机还有 ${outcome.missingPendingCount} 条之前记录的待取包裹这次没出现在官方列表里，" +
+                "已保持待取、不会自动标为已取；取件后请手动确认。",
+        )
+    }
+    if (outcome.secondaryWarning) {
+        append("官方页的次要营销 / 弹窗请求超时了，不影响包裹列表。")
+    }
+}
 
 private fun importFeedback(outcome: PickupImportOutcome): HubNotice = when (outcome) {
     is PickupImportOutcome.Imported -> when {
@@ -474,6 +571,8 @@ private fun HubTopBar(onBack: () -> Unit) {
 @Composable
 private fun SummaryCard(
     state: PickupState,
+    syncing: Boolean,
+    onSync: () -> Unit,
     onPaste: () -> Unit,
     onCheckClipboard: () -> Unit,
     onClear: () -> Unit,
@@ -504,27 +603,38 @@ private fun SummaryCard(
             )
         }
         Spacer(Modifier.height(14.dp))
+        HubButton(
+            text = if (syncing) "正在同步官方待取页…" else "同步待取包裹",
+            primary = true,
+            enabled = !syncing,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onSync,
+        )
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HubButton(
                 text = "粘贴通知",
-                primary = true,
+                primary = false,
+                enabled = !syncing,
                 modifier = Modifier.weight(1f),
                 onClick = onPaste,
             )
             HubButton(
-                text = "一键清空",
+                text = "读取剪贴板",
                 primary = false,
-                destructive = true,
+                enabled = !syncing,
                 modifier = Modifier.weight(1f),
-                onClick = onClear,
+                onClick = onCheckClipboard,
             )
         }
         Spacer(Modifier.height(10.dp))
         HubButton(
-            text = "读取剪贴板",
+            text = "一键清空",
             primary = false,
+            destructive = true,
+            enabled = !syncing,
             modifier = Modifier.fillMaxWidth(),
-            onClick = onCheckClipboard,
+            onClick = onClear,
         )
     }
 }
@@ -562,11 +672,17 @@ private fun HubButton(
     primary: Boolean,
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val background = if (primary) AppColors.Primary else AppColors.Card
+    val background = when {
+        !enabled -> AppColors.Sel
+        primary -> AppColors.Primary
+        else -> AppColors.Card
+    }
     val foreground = when {
+        !enabled -> AppColors.Ink4
         primary -> AppColors.OnPrimary
         destructive -> AppColors.BadInk
         else -> AppColors.Ink2
@@ -576,8 +692,8 @@ private fun HubButton(
             .height(44.dp)
             .clip(shape)
             .background(background)
-            .border(1.dp, if (primary) AppColors.Primary else AppColors.Line, shape)
-            .clickable(onClick = onClick),
+            .border(1.dp, if (enabled && primary) AppColors.Primary else AppColors.Line, shape)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = foreground, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -927,13 +1043,29 @@ private fun HubNoticeRow(notice: HubNotice) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            notice.text,
-            color = foreground,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                notice.text,
+                color = foreground,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+            )
+            val actionLabel = notice.actionLabel
+            val action = notice.action
+            if (actionLabel != null && action != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    actionLabel,
+                    color = foreground,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable(onClick = action)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            }
+        }
     }
 }
 

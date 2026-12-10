@@ -1,11 +1,16 @@
 package edu.swun.aci.app.ui.app.pickup.platform
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -15,15 +20,22 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
+import edu.swun.aci.app.ui.app.pickup.OfficialParcelExtraction
 import edu.swun.aci.app.ui.app.pickup.OfficialPickupWebBridge
 import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
 import edu.swun.aci.app.ui.app.pickup.PickupNavigationDecision
 import edu.swun.aci.app.ui.app.pickup.PickupOfficialConfig
+import edu.swun.aci.app.ui.app.pickup.WaitingPickupSnapshot
 import edu.swun.aci.app.web.WebViewProfile
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONTokener
+import kotlin.coroutines.resume
 
 /**
  * 淘宝官方身份码 H5 的受控 WebView 桥梁（#12）。
@@ -58,6 +70,34 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
 
     /** 只用于避免同一张条码每 2 秒重复解码与重组；不落盘、不出内存。 */
     private var lastReadyBytes: ByteArray? = null
+
+    // ---------------------------------------------------------------- #14 待取页同步
+
+    /**
+     * 手动同步时临时加载待取页的 WebView。
+     *
+     * 与身份码投影 WebView 分开：同步要刷新到 `m-end-school-tab/home`，若复用同一个
+     * 实例，正在展示的条码会被待取页顶掉。这里按需创建、提取完立即销毁。
+     */
+    private var waitingWebView: WebView? = null
+    private var waitingHost: ViewGroup? = null
+    private var waitingContinuation: CancellableContinuation<OfficialParcelExtraction>? = null
+    private var waitingNoiseSeen: Boolean = false
+    private var waitingStartedAtMillis: Long = 0L
+
+    private val waitingTimeoutRunnable = Runnable {
+        finishWaitingExtraction(OfficialParcelExtraction.Failed("waiting-page-timeout"))
+    }
+
+    private val waitingProbeRunnable = object : Runnable {
+        override fun run() {
+            val view = waitingWebView ?: return
+            if (released || waitingContinuation == null) return
+            view.evaluateJavascript(PickupOfficialConfig.waitingExtractionProbeScript) { raw ->
+                handleWaitingProbe(decodeJsString(raw))
+            }
+        }
+    }
 
     private val probeRunnable = object : Runnable {
         override fun run() {
@@ -110,6 +150,7 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
         released = true
         active = false
         handler.removeCallbacksAndMessages(null)
+        cancelWaitingExtraction()
         lastReadyBytes = null
 
         val view = webView ?: return
@@ -121,6 +162,233 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
         view.clearHistory()
         view.destroy()
         _identityCode.value = OfficialIdentityCodeState.Loading
+    }
+
+    /**
+     * 手动同步：用同一份淘宝登录态加载校园待取页，读取页面已渲染的文本后提取待取包裹。
+     *
+     * 只做一次加载与提取，不后台轮询；提取完立即销毁临时 WebView。登录、滑块与页面
+     * 内容都留在官方页面内，App 不读取 Cookie、不打印正文。
+     */
+    override suspend fun extractPendingParcels(): OfficialParcelExtraction =
+        withContext(Dispatchers.Main.immediate) {
+            if (released) {
+                return@withContext OfficialParcelExtraction.Failed("bridge-released")
+            }
+            suspendCancellableCoroutine<OfficialParcelExtraction> { continuation ->
+                startWaitingExtraction(continuation)
+            }
+        }
+
+    private fun startWaitingExtraction(
+        continuation: CancellableContinuation<OfficialParcelExtraction>,
+    ) {
+        if (released) {
+            continuation.resumeWith(
+                Result.success(OfficialParcelExtraction.Failed("bridge-released")),
+            )
+            return
+        }
+        if (waitingContinuation != null) {
+            continuation.resumeWith(
+                Result.success(OfficialParcelExtraction.Failed("sync-already-running")),
+            )
+            return
+        }
+        waitingContinuation = continuation
+        waitingNoiseSeen = false
+        waitingStartedAtMillis = SystemClock.elapsedRealtime()
+        continuation.invokeOnCancellation { handler.post { cancelWaitingExtraction() } }
+
+        val view = createWaitingWebView()
+        waitingWebView = view
+        attachOffscreen(view)
+        view.loadUrl(PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL)
+        handler.postDelayed(waitingTimeoutRunnable, WAITING_TIMEOUT_MILLIS)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWaitingWebView(): WebView = WebView(context).apply {
+        WebViewProfile.apply(this)
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            mediaPlaybackRequiresUserGesture = true
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                // 与身份码页同一套 HTTPS + 固定域名 allowlist；外部 scheme 不交给系统。
+                return PickupCodePolicy.navigationDecision(request.url.toString()) !=
+                    PickupNavigationDecision.ALLOW
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (released || waitingContinuation == null) return
+                // 官方页面的核心列表通常晚于 onPageFinished；留一点渲染时间再探测。
+                handler.removeCallbacks(waitingProbeRunnable)
+                handler.postDelayed(waitingProbeRunnable, WAITING_SETTLE_MILLIS)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true) {
+                    finishWaitingExtraction(
+                        OfficialParcelExtraction.Failed("waiting-page-load-failed"),
+                    )
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                val status = errorResponse?.statusCode ?: return
+                if (request?.isForMainFrame == true && status >= 400) {
+                    finishWaitingExtraction(
+                        OfficialParcelExtraction.Failed("waiting-page-http-error"),
+                    )
+                }
+            }
+        }
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                // 只做标记判断，不回显任何控制台内容：页面日志可能带取件码或账号信息。
+                if (PickupOfficialConfig.containsSecondaryNoise(
+                        consoleMessage?.message().orEmpty(),
+                    )
+                ) {
+                    waitingNoiseSeen = true
+                }
+                return true
+            }
+        }
+    }
+
+    private fun handleWaitingProbe(result: String?) {
+        if (released || waitingContinuation == null) return
+        if (result == null || result == PickupOfficialConfig.PROBE_PENDING) {
+            val elapsed = SystemClock.elapsedRealtime() - waitingStartedAtMillis
+            if (elapsed >= WAITING_READY_TIMEOUT_MILLIS) {
+                finishWaitingExtraction(
+                    OfficialParcelExtraction.Failed("waiting-page-timeout"),
+                )
+            } else {
+                handler.postDelayed(
+                    waitingProbeRunnable,
+                    PickupOfficialConfig.PROBE_INTERVAL_MILLIS,
+                )
+            }
+            return
+        }
+
+        when {
+            result == PickupOfficialConfig.PROBE_LOGIN ->
+                finishWaitingExtraction(OfficialParcelExtraction.LoginRequired)
+
+            result == PickupOfficialConfig.PROBE_CHALLENGE ->
+                finishWaitingExtraction(OfficialParcelExtraction.ChallengeRequired)
+
+            result.startsWith(PickupOfficialConfig.PROBE_SNAPSHOT) -> {
+                val snapshot = PickupOfficialConfig.parseWaitingSnapshot(
+                    result.removePrefix(PickupOfficialConfig.PROBE_SNAPSHOT),
+                )
+                finishWaitingExtraction(snapshot.toExtraction(waitingNoiseSeen))
+            }
+
+            result.startsWith(PickupOfficialConfig.PROBE_ERROR) ->
+                finishWaitingExtraction(
+                    OfficialParcelExtraction.Failed("waiting-script-error"),
+                )
+
+            else -> finishWaitingExtraction(
+                OfficialParcelExtraction.Failed("waiting-probe-unknown"),
+            )
+        }
+    }
+
+    private fun WaitingPickupSnapshot.toExtraction(
+        consoleNoise: Boolean,
+    ): OfficialParcelExtraction = when (this) {
+        is WaitingPickupSnapshot.Parsed -> OfficialParcelExtraction.Extracted(
+            parcels = parcels,
+            secondaryNoiseIgnored = noiseIgnored || consoleNoise,
+        )
+
+        is WaitingPickupSnapshot.Empty -> OfficialParcelExtraction.Extracted(
+            parcels = emptyList(),
+            secondaryNoiseIgnored = noiseIgnored || consoleNoise,
+        )
+
+        is WaitingPickupSnapshot.Failed -> OfficialParcelExtraction.Failed(reason)
+    }
+
+    /** 结束一次同步：先销毁临时 WebView，再把结果交回协调器。 */
+    private fun finishWaitingExtraction(outcome: OfficialParcelExtraction) {
+        val continuation = waitingContinuation ?: return
+        waitingContinuation = null
+        cleanupWaitingExtraction()
+        // 协程可能已被取消；只在仍活跃时恢复，避免二次恢复。
+        if (continuation.isActive) continuation.resume(outcome)
+    }
+
+    /** 页面销毁 / 协程取消：结束挂起的同步并清理临时 WebView。 */
+    private fun cancelWaitingExtraction() {
+        val continuation = waitingContinuation
+        waitingContinuation = null
+        cleanupWaitingExtraction()
+        if (continuation != null && continuation.isActive) {
+            continuation.resume(OfficialParcelExtraction.Failed("bridge-released"))
+        }
+    }
+
+    private fun cleanupWaitingExtraction() {
+        handler.removeCallbacks(waitingProbeRunnable)
+        handler.removeCallbacks(waitingTimeoutRunnable)
+        val view = waitingWebView ?: return
+        waitingWebView = null
+        waitingHost?.removeView(view)
+        waitingHost = null
+        view.stopLoading()
+        view.loadUrl("about:blank")
+        view.removeAllViews()
+        view.clearHistory()
+        view.destroy()
+    }
+
+    /** 临时 WebView 需要一个窗口宿主才会稳定执行脚本；挂在 decorView 上但不可见。 */
+    private fun attachOffscreen(view: WebView) {
+        val parent = findActivity()?.window?.decorView as? ViewGroup ?: return
+        view.visibility = View.INVISIBLE
+        try {
+            parent.addView(view, ViewGroup.LayoutParams(1, 1))
+            waitingHost = parent
+        } catch (_: Exception) {
+            waitingHost = null
+        }
+    }
+
+    private fun findActivity(): Activity? {
+        var current: Context? = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return current as? Activity
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -277,5 +545,16 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
         } catch (_: IllegalArgumentException) {
             null
         }
+    }
+
+    private companion object {
+        /** 单次同步的总超时：页面/网络一直没有可用结果时如实失败。 */
+        const val WAITING_TIMEOUT_MILLIS = 25_000L
+
+        /** 页面加载完成后留出的渲染时间，再开始轮询提取。 */
+        const val WAITING_SETTLE_MILLIS = 1_200L
+
+        /** 页面已加载但正文一直没渲染好时，多久后报超时。 */
+        const val WAITING_READY_TIMEOUT_MILLIS = 18_000L
     }
 }

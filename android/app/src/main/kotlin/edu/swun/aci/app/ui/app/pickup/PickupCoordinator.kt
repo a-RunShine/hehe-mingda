@@ -75,6 +75,32 @@ sealed interface PickupClearOutcome {
 }
 
 /**
+ * 手动「同步」官方待取页的结果。
+ *
+ * [Synced] 表示页面确实读到了（允许提取到 0 条）；
+ * [missingPendingCount] 告诉界面有多少条本机待取记录这次没出现在官方列表里——
+ * 它们**仍然保持待取**，绝不自动改成已取；
+ * [secondaryWarning] 只表示官方页的次要营销 / 弹窗请求超时，属于非致命提示。
+ */
+sealed interface PickupSyncOutcome {
+    data class Synced(
+        val added: Int,
+        val duplicates: Int,
+        val totalExtracted: Int,
+        val missingPendingCount: Int,
+        val secondaryWarning: Boolean,
+    ) : PickupSyncOutcome
+
+    data object LoginRequired : PickupSyncOutcome
+
+    data object ChallengeRequired : PickupSyncOutcome
+
+    data class Failed(val reason: String) : PickupSyncOutcome
+
+    data class StoreFailed(val reason: String) : PickupSyncOutcome
+}
+
+/**
  * 快递驿站页唯一依赖的高层接口。
  *
  * 页面只读 [state]、只调下面这几个动作，不直接碰存储、Cookie 或解析器。
@@ -90,6 +116,14 @@ interface PickupCoordinator {
     suspend fun load(): PickupState
 
     suspend fun importNotification(text: String): PickupImportOutcome
+
+    /**
+     * 手动同步官方待取页：刷新网页、提取待取包裹并去重合并到本机记录。
+     *
+     * 只新增，不删除、不改状态：提取为空或某条旧待取记录这次没出现时，
+     * 旧记录保持 [ParcelStatus.PENDING]，由用户自己决定是否标为已取。
+     */
+    suspend fun sync(): PickupSyncOutcome
 
     /** 系统分享（ACTION_SEND text/plain）导入；与手动粘贴共用同一套解析与去重。 */
     suspend fun importSharedText(text: String): PickupImportOutcome
@@ -179,6 +213,24 @@ class DefaultPickupCoordinator(
     override suspend fun importSharedText(text: String): PickupImportOutcome = mutex.withLock {
         ensureLoadedLocked()
         importTextLocked(text)
+    }
+
+    override suspend fun sync(): PickupSyncOutcome = mutex.withLock {
+        ensureLoadedLocked()
+        val bridge = officialBridge
+            ?: return@withLock PickupSyncOutcome.Failed("官方网页桥梁未接入")
+        val extraction = try {
+            bridge.extractPendingParcels()
+        } catch (e: Exception) {
+            OfficialParcelExtraction.Failed(e.javaClass.simpleName)
+        }
+        when (extraction) {
+            OfficialParcelExtraction.LoginRequired -> PickupSyncOutcome.LoginRequired
+            OfficialParcelExtraction.ChallengeRequired -> PickupSyncOutcome.ChallengeRequired
+            is OfficialParcelExtraction.Failed -> PickupSyncOutcome.Failed(extraction.reason)
+            is OfficialParcelExtraction.Extracted ->
+                mergeSyncedLocked(extraction.parcels, extraction.secondaryNoiseIgnored)
+        }
     }
 
     override suspend fun inspectClipboard(text: String): PickupClipboardInspection = mutex.withLock {
@@ -353,6 +405,71 @@ class DefaultPickupCoordinator(
                 corrupt = false
                 publishLocked()
                 PickupImportOutcome.Imported(added = additions.size, duplicates = duplicates)
+            }
+        }
+    }
+
+    /**
+     * 同步结果合并：只新增，绝不把任何记录改成 [ParcelStatus.PICKED_UP]。
+     *
+     * 提取为空或旧记录消失都只体现在 [PickupSyncOutcome.Synced.missingPendingCount]
+     * 上，由界面如实提示用户手动确认；这条约束是 #14 的核心行为，别在这里加
+     * 「没出现就标记已取」的便利逻辑。
+     */
+    private suspend fun mergeSyncedLocked(
+        parcels: List<ParsedParcel>,
+        secondaryNoiseIgnored: Boolean,
+    ): PickupSyncOutcome {
+        val extractedKeys = parcels
+            .map { ParcelRecord.key(it.platform, it.pickupCode) }
+            .toSet()
+
+        val existing = records.map { it.id }.toMutableSet()
+        val additions = mutableListOf<ParcelRecord>()
+        var duplicates = 0
+        for (parcel in parcels) {
+            val key = ParcelRecord.key(parcel.platform, parcel.pickupCode)
+            if (!existing.add(key)) {
+                duplicates += 1
+                continue
+            }
+            additions += ParcelRecord.create(
+                platform = parcel.platform,
+                pickupCode = parcel.pickupCode,
+                station = parcel.station,
+                courier = parcel.courier,
+                atMillis = now(),
+            )
+        }
+
+        val missingPendingCount = records.count {
+            it.status == ParcelStatus.PENDING && it.id !in extractedKeys
+        }
+
+        if (additions.isEmpty()) {
+            return PickupSyncOutcome.Synced(
+                added = 0,
+                duplicates = duplicates,
+                totalExtracted = parcels.size,
+                missingPendingCount = missingPendingCount,
+                secondaryWarning = secondaryNoiseIgnored,
+            )
+        }
+
+        val candidate = records + additions
+        return when (val saved = store.save(candidate)) {
+            is ParcelSaveResult.Failed -> PickupSyncOutcome.StoreFailed(saved.reason)
+            ParcelSaveResult.Saved -> {
+                records = candidate
+                corrupt = false
+                publishLocked()
+                PickupSyncOutcome.Synced(
+                    added = additions.size,
+                    duplicates = duplicates,
+                    totalExtracted = parcels.size,
+                    missingPendingCount = missingPendingCount,
+                    secondaryWarning = secondaryNoiseIgnored,
+                )
             }
         }
     }

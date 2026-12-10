@@ -108,14 +108,27 @@ CREDENTIAL_RULES = [
 #
 # 只掩 ``data:image/...;base64,<载荷>`` 这一段，同一行 URI 之外的文本照扫——
 # 把种子写在图片标签旁边仍然会被抓。
+#
+# 载荷还要够长才掩：真图的内联载荷动辄几十 KB，而「data:image/...;base64,」
+# 这个前缀谁都能手写。不设门槛的话，把种子接在一个假 data URI 后面就能整段跳过扫描
+# （2026-12 实测旧版放行）。门槛取 512 字符：短于它的一律照扫，32 位 TOTP 种子
+# 与 JWT 都远短于这个量。
 _IMAGE_DATA_URI = re.compile(
-    r"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+", re.IGNORECASE
+    r"data:image/[a-z0-9.+-]+;base64,(?P<payload>[A-Za-z0-9+/=]+)", re.IGNORECASE
 )
+_IMAGE_PAYLOAD_MIN = 512
+
+
+def _mask_data_uri(match: re.Match[str]) -> str:
+    if len(match.group("payload")) < _IMAGE_PAYLOAD_MIN:
+        return match.group(0)
+    prefix_end = match.start("payload") - match.start()
+    return match.group(0)[:prefix_end] + "<payload>"
 
 
 def mask_image_payloads(line: str) -> str:
     """把内联图片的 base64 载荷换成占位符，供三条规则共用。"""
-    return _IMAGE_DATA_URI.sub("data:image/…;base64,<payload>", line)
+    return _IMAGE_DATA_URI.sub(_mask_data_uri, line)
 
 
 def find_unsafe_matches(

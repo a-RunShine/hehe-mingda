@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """公开凭据守门：内联图片的 base64 载荷不是凭据，但载荷之外的种子仍必须抓到。
 
-两个测试合起来守住掩码的边界：
+三个测试合起来守住掩码的边界：
     - 只掩 `data:image/...;base64,` 载荷，原型里的卡面 JPEG 不再被 TOTP 规则误判；
-    - 同一行 URI 之外的种子照抓，防止掩码写宽成「整行放行」。
+    - 同一行 URI 之外的种子照抓，防止掩码写宽成「整行放行」；
+    - 载荷不够长（< 512 字符）时不掩，防止手写一个假 data URI 前缀就整段跳过扫描。
 """
 from __future__ import annotations
 
@@ -16,10 +17,11 @@ SCRIPT = REPO / "scripts" / "check_public_secrets.py"
 
 # 一张 JPEG 头部的 base64。DQT 段是固定字节序列，编码后必然出现 24 位以上的
 # base32 连续串；这里分三段拼，避免本文件自己先撞上 TOTP 规则。
+# 载荷必须够长（≥ 512 字符）才按图片掩掉，所以这里按真实量化表长度重复拼出来。
 IMAGE_B64 = (
     "/9j/4AAQ"
-    "/AAAQUBAQEBAQE"
-    "AAAAAAAAAAAECA"
+    + "AAAQUBAQEBAQE" * 40
+    + "AAAAAAAAAAAECA"
 )
 
 # 测试自造的假 TOTP 种子；拆开写，避免本文件被自己的守门扫红。
@@ -72,4 +74,18 @@ def test_secret_outside_image_payload_still_fails(tmp_path: Path):
     result = run_guard(tmp_path)
 
     assert result.returncode != 0, "载荷之外的种子必须仍然被抓；stdout=\n" + result.stdout
+    assert "totpSecret" in result.stdout
+
+
+def test_short_data_uri_payload_is_still_scanned(tmp_path: Path):
+    """「data:image/...;base64,」这个前缀谁都能手写，所以只掩够长的载荷。
+    旧版不设门槛时，把种子接在假 data URI 后面就能整段跳过扫描（实测放行）。"""
+    write_card(
+        tmp_path,
+        '<style>.c{background:url("data:image/png;base64,' + SECRET + '")}</style>\n',
+    )
+
+    result = run_guard(tmp_path)
+
+    assert result.returncode != 0, "短载荷不该被当成图片掩掉；stdout=\n" + result.stdout
     assert "totpSecret" in result.stdout

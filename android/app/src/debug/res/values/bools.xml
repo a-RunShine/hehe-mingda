@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 仅调试包：允许在系统分享面板里出现「民大,Hehe」的取件通知入口（#13）。
+         真机验证门全部通过前，release 保持 false。 -->
+    <bool name="pickup_share_enabled">true</bool>
+</resources>

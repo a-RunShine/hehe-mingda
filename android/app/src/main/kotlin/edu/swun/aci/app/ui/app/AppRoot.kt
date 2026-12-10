@@ -83,6 +83,8 @@ import edu.swun.aci.app.ui.glass.GlassElevation
 import edu.swun.aci.app.ui.glass.GlassRenderMode
 import edu.swun.aci.app.ui.glass.glassRenderMode
 import edu.swun.aci.app.ui.glass.liquidGlassSurface
+import edu.swun.aci.app.ui.app.pickup.PickupCodeScreen
+import edu.swun.aci.app.ui.app.pickup.platform.PickupHubScreen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -183,6 +185,11 @@ data class AppUiState(
     val appearance: Appearance = Appearance.SYSTEM,
     /** 通知点击 / 「去验证」动作要求打开晚打卡详情（#355 / #356）。 */
     val lateCheckInOpen: Boolean = false,
+    /**
+     * 系统分享进来的取件通知原文（#13）。只存在于本次前台，不写日志、不落盘；
+     * 根部消费后由 MainActivity 清空。release 构建恒为 null。
+     */
+    val pickupSharedText: String? = null,
 )
 
 /** 三页壳向外抛的动作；副作用全在 MainActivity（与 Slice 0 的分层一致）。 */
@@ -254,6 +261,9 @@ interface AppActions {
 
     /** 「我的 → 外观」选了浅色 / 深色 / 跟随系统：写偏好并让根部重组。 */
     fun onSelectAppearance(appearance: Appearance) {}
+
+    /** 系统分享文本已经交给「快递驿站」：调用方清掉一次性状态，避免重复导入。 */
+    fun onPickupShareConsumed() {}
 }
 
 /**
@@ -271,6 +281,11 @@ fun AppRoot(
     meSubContent: @Composable (MeSub, (MeSub) -> Unit, () -> Unit) -> Unit,
     pendingSub: MeSub? = null,
     onPendingSubConsumed: () -> Unit = {},
+    /**
+     * 「我的 › 取件码（调试）」入口是否可见。由 MainActivity 按 `BuildConfig.DEBUG`
+     * 或 `FLAG_DEBUGGABLE` 判定；release 包传 false，入口与页面都不可达。
+     */
+    pickupCodeEntryVisible: Boolean = false,
     coldStart: Boolean = false,
     /** 调用方（如 MainActivity）需要自己提请求时传入同一个实例；为空则由根部自建。 */
     popupController: PopupController? = null,
@@ -338,6 +353,29 @@ fun AppRoot(
     // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
     var scoresOpen by remember { mutableStateOf(false) }
     var calendarOpen by remember { mutableStateOf(false) }
+    // 快递驿站（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
+    var pickupCodeOpen by remember { mutableStateOf(false) }
+    // 驿站页里的「官方身份码」内层页；返回键优先回到驿站页。
+    var pickupOfficialOpen by remember { mutableStateOf(false) }
+    // 系统分享带进来的文本：交给驿站页导入一次后清空。
+    var pendingPickupShare by remember { mutableStateOf<String?>(null) }
+    // 外部分享（#13）：入口不可见（release）时直接忽略；可见时直达驿站页。
+    // 原文不经过日志，也不进任何持久化；驿站页消费后回调清空。
+    LaunchedEffect(state.pickupSharedText, pickupCodeEntryVisible) {
+        val text = state.pickupSharedText ?: return@LaunchedEffect
+        if (pickupCodeEntryVisible) {
+            meSubStack.clear()
+            actions.onSelectTab(MainTab.ME)
+            pendingPickupShare = text
+            // 分享的落点是聚合页本身；即使刚才停在官方身份码内层页也先退回来。
+            pickupOfficialOpen = false
+            pickupCodeOpen = true
+        }
+        // 无论是否可见都消费掉：release 不会把分享原文留在状态里。
+        actions.onPickupShareConsumed()
+    }
+    // 身份码全屏大码页：返回键先关它，再关官方身份码页 / 驿站页。
+    var pickupZoomOpen by remember { mutableStateOf(false) }
     // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
     var homeWarningSheetOpen by remember { mutableStateOf(false) }
     // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
@@ -356,6 +394,10 @@ fun AppRoot(
             // 二级页只属于「我的」：功能引导在值守步收尾时用 INTRO 的落点把用户带回
             // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
             meSubStack.clear()
+            pickupCodeOpen = false
+            pickupOfficialOpen = false
+            pendingPickupShare = null
+            pickupZoomOpen = false
         }
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
@@ -712,6 +754,8 @@ fun AppRoot(
                                     onOpenWidgets = { meWidgetSheetOpen = true },
                                     onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
                                     onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
+                                    pickupCodeEntryVisible = pickupCodeEntryVisible,
+                                    onOpenPickupCode = { pickupCodeOpen = true },
                                 )
                             }
                             }
@@ -847,6 +891,39 @@ fun AppRoot(
                             }
                         },
                     )
+                }
+
+                // 快递驿站：只有 debuggable 包才会打开；全屏盖住底栏。
+                // 返回键优先关掉内层官方身份码页，再关整页；销毁 WebView 由页面自身负责。
+                if (pickupCodeOpen && pickupCodeEntryVisible) {
+                    BackHandler {
+                        when {
+                            pickupZoomOpen -> pickupZoomOpen = false
+                            pickupOfficialOpen -> pickupOfficialOpen = false
+                            else -> pickupCodeOpen = false
+                        }
+                    }
+                    if (pickupOfficialOpen) {
+                        PickupCodeScreen(onBack = { pickupOfficialOpen = false })
+                    } else {
+                        PickupHubScreen(
+                            onBack = {
+                                pickupOfficialOpen = false
+                                pickupZoomOpen = false
+                                pickupCodeOpen = false
+                                pendingPickupShare = null
+                            },
+                            onOpenOfficial = {
+                                pickupZoomOpen = false
+                                pickupOfficialOpen = true
+                            },
+                            sharedText = pendingPickupShare,
+                            onSharedTextConsumed = { pendingPickupShare = null },
+                            zoomOpen = pickupZoomOpen,
+                            onOpenZoom = { pickupZoomOpen = true },
+                            onCloseZoom = { pickupZoomOpen = false },
+                        )
+                    }
                 }
             }
 

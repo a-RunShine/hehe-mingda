@@ -93,6 +93,14 @@ object AppColors {
     val Now: Color get() = p.now
     val NowInk: Color get() = p.nowInk
 
+    /** 身份码条码区 / 全屏大码页的纯白底：扫描识别要求绝对白，不跟深浅。 */
+    val BarcodeCanvas: Color get() = p.barcodeCanvas
+
+    /** 纯白条码底上的固定深墨：正文 / 次级说明 / 失败提示，不跟深浅。 */
+    val BarcodeInk: Color get() = p.barcodeInk
+    val BarcodeInkMuted: Color get() = p.barcodeInkMuted
+    val BarcodeBadInk: Color get() = p.barcodeBadInk
+
     // 其它
     val Cell: Color get() = p.cell
 

@@ -22,6 +22,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Android 11+ 包可见性：取件码调试页需要判断驿收发 App 是否安装。
+         只声明这一个包名，不放开全量包查询。 -->
+    <queries>
+        <package android:name="com.yshoufa.ant" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -45,6 +51,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 系统分享入口（#13）：在短信 / 微信里选中取件通知，分享到「民大,Hehe」
+             直达「快递驿站」。只在调试包里启用；release 由 bool 资源关闭，
+             分享面板里不会出现这个未完成页面。运行时 MainActivity 还会再按
+             PickupCodePolicy.entryVisible 守一次，双保险。 -->
+        <activity-alias
+            android:name=".PickupShareAlias"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:enabled="@bool/pickup_share_enabled"
+            android:label="民大,Hehe">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- 前台服务：specialUse 是 Android 14+ 唯一「按闹钟醒来、限时值守」且无 6 小时
              累计上限的合规路径（dataSync 在 API 35 有 6 小时硬上限）。 -->

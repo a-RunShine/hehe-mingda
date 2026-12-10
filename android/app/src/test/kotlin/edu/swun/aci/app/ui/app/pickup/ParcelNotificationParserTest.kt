@@ -86,4 +86,64 @@ class ParcelNotificationParserTest {
         // ParsedParcel 只有这几个字段；不允许把整段通知原文塞进记录。
         assertTrue(parcel.station == null || !parcel.station!!.contains("取件码"))
     }
+
+    @Test
+    fun `顿号或连词分隔的多个取件码全部解析`() {
+        val byPause = parsed("【菜鸟驿站】包裹已放至北区快递驿站，取件码：1-2-3456、7-8-9012，请及时取件。")
+        assertEquals(listOf("1-2-3456", "7-8-9012"), byPause.map { it.pickupCode })
+        assertEquals("北区快递驿站", byPause.first().station)
+
+        val byConjunction = parsed("取件码 0000 和 0001，请到南门驿站领取。")
+        assertEquals(listOf("0000", "0001"), byConjunction.map { it.pickupCode })
+    }
+
+    @Test
+    fun `常见标签变体与半角全角冒号都能识别`() {
+        assertEquals(
+            "0000",
+            parsed("您的包裹取件码为0000，请到南区驿站。").single().pickupCode,
+        )
+        assertEquals("1234", parsed("取件码:1234").single().pickupCode)
+        assertEquals("12-3-4567", parsed("取货码：12-3-4567").single().pickupCode)
+        assertEquals("5678", parsed("提货码 5678").single().pickupCode)
+    }
+
+    @Test
+    fun `多个取件码标签分别出现时逐条解析`() {
+        val parcels = parsed("取件码：0000。另一件取件码：0001。")
+        assertEquals(listOf("0000", "0001"), parcels.map { it.pickupCode })
+    }
+
+    @Test
+    fun `驿站前缀与快递公司变体可以缺省`() {
+        val withStation = parsed("德邦快递已将包裹放在西区服务站，取件码：0000。").single()
+        assertEquals("西区服务站", withStation.station)
+        assertEquals("德邦", withStation.courier)
+
+        val bare = parsed("取件码：0000").single()
+        assertEquals(null, bare.station)
+        assertEquals(null, bare.courier)
+    }
+
+    @Test
+    fun `超长文本只解析前段_不会卡死也不会抛异常`() {
+        val huge = "取件码：0000，请到南区驿站取件。" + "无关填充文字".repeat(200_000)
+        val result = ParcelNotificationParser.parse(huge)
+        assertTrue(result is PickupParseResult.Parsed)
+        assertEquals("0000", (result as PickupParseResult.Parsed).parcels.single().pickupCode)
+    }
+
+    @Test
+    fun `超长的非取件文本干净返回Unrecognized`() {
+        val huge = "订单号 12345678901234 已发货。".repeat(100_000)
+        assertEquals(PickupParseResult.Unrecognized, ParcelNotificationParser.parse(huge))
+    }
+
+    @Test
+    fun `带日期的通知不会把日期当成取件码`() {
+        assertEquals(
+            listOf("0000"),
+            parsed("取件码：0000，请于 2026-12-10 前领取。").map { it.pickupCode },
+        )
+    }
 }

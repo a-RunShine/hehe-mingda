@@ -32,7 +32,30 @@ sealed interface PickupImportOutcome {
 
     data object Unrecognized : PickupImportOutcome
 
+    /** 外部分享 / 粘贴文本超过上限：不解析、不写任何记录。 */
+    data object InputTooLong : PickupImportOutcome
+
     data class StoreFailed(val reason: String) : PickupImportOutcome
+}
+
+/**
+ * 前台读取剪贴板后的判定。
+ *
+ * 页面只在用户显式点「读取剪贴板」时调用一次，不做后台轮询、不申请额外权限。
+ * 四个失败 / 空态分开表达，界面才能给出不同原因，而不是笼统说「没有内容」。
+ */
+sealed interface PickupClipboardInspection {
+    /** 有新的可导入取件码；只有这些码需要弹一次导入提示。 */
+    data class Actionable(val parcels: List<ParsedParcel>) : PickupClipboardInspection
+
+    /** 识别出的码都已存在，或本会话已经忽略过：不再重复提示。 */
+    data class AlreadyKnown(val recognized: Int) : PickupClipboardInspection
+
+    data object Empty : PickupClipboardInspection
+
+    data object Unrecognized : PickupClipboardInspection
+
+    data object TooLong : PickupClipboardInspection
 }
 
 enum class PickupMarkOutcome {
@@ -65,6 +88,15 @@ interface PickupCoordinator {
 
     suspend fun importNotification(text: String): PickupImportOutcome
 
+    /** 系统分享（ACTION_SEND text/plain）导入；与手动粘贴共用同一套解析与去重。 */
+    suspend fun importSharedText(text: String): PickupImportOutcome
+
+    /** 页面在前台读取剪贴板后调用一次：只判定要不要提示，不直接写记录。 */
+    suspend fun inspectClipboard(text: String): PickupClipboardInspection
+
+    /** 用户忽略这次剪贴板提示：本会话内同一批码不再重复提示。 */
+    suspend fun dismissClipboard(parcels: List<ParsedParcel>)
+
     suspend fun toggleReveal(id: String): PickupState
 
     suspend fun markPickedUp(id: String): PickupMarkOutcome
@@ -95,8 +127,19 @@ class DefaultPickupCoordinator(
     private var records: List<ParcelRecord> = emptyList()
     private var corrupt: Boolean = false
 
+    /**
+     * 是否至少从存储读过一次。
+     *
+     * 系统分享可能先于页面 `load()` 到达；不先读回旧记录就直接合并，会把已存的
+     * 包裹记录整体覆盖成「只有这一条」。导入 / 剪贴板判定因此都先补一次加载。
+     */
+    private var hasLoaded: Boolean = false
+
     /** 展开明文只是当前会话的显示状态，不落盘；重开页面重新默认打码。 */
     private val revealed = mutableSetOf<String>()
+
+    /** 本会话里用户忽略过的剪贴板取件码（同平台同码），不落盘。 */
+    private val dismissedClipboard = mutableSetOf<String>()
 
     override suspend fun load(): PickupState = mutex.withLock {
         reloadLocked()
@@ -104,11 +147,59 @@ class DefaultPickupCoordinator(
     }
 
     override suspend fun importNotification(text: String): PickupImportOutcome = mutex.withLock {
+        ensureLoadedLocked()
+        importTextLocked(text)
+    }
+
+    override suspend fun importSharedText(text: String): PickupImportOutcome = mutex.withLock {
+        ensureLoadedLocked()
+        importTextLocked(text)
+    }
+
+    override suspend fun inspectClipboard(text: String): PickupClipboardInspection = mutex.withLock {
+        ensureLoadedLocked()
+        if (text.length > ParcelNotificationParser.MAX_TEXT_LENGTH) {
+            return@withLock PickupClipboardInspection.TooLong
+        }
         when (val parsed = ParcelNotificationParser.parse(text)) {
+            PickupParseResult.Empty -> PickupClipboardInspection.Empty
+            PickupParseResult.Unrecognized -> PickupClipboardInspection.Unrecognized
+            is PickupParseResult.Parsed -> {
+                val existing = records.map { it.id }.toSet()
+                val actionable = parsed.parcels.filter { parcel ->
+                    val key = ParcelRecord.key(parcel.platform, parcel.pickupCode)
+                    key !in existing && key !in dismissedClipboard
+                }
+                if (actionable.isEmpty()) {
+                    PickupClipboardInspection.AlreadyKnown(parsed.parcels.size)
+                } else {
+                    PickupClipboardInspection.Actionable(actionable)
+                }
+            }
+        }
+    }
+
+    override suspend fun dismissClipboard(parcels: List<ParsedParcel>): Unit = mutex.withLock {
+        for (parcel in parcels) {
+            dismissedClipboard += ParcelRecord.key(parcel.platform, parcel.pickupCode)
+        }
+    }
+
+    /** 两种导入入口共用：先挡住超长文本，再解析与合并。 */
+    private suspend fun importTextLocked(text: String): PickupImportOutcome {
+        if (text.length > ParcelNotificationParser.MAX_TEXT_LENGTH) {
+            return PickupImportOutcome.InputTooLong
+        }
+        return when (val parsed = ParcelNotificationParser.parse(text)) {
             PickupParseResult.Empty -> PickupImportOutcome.EmptyText
             PickupParseResult.Unrecognized -> PickupImportOutcome.Unrecognized
             is PickupParseResult.Parsed -> mergeLocked(parsed.parcels)
         }
+    }
+
+    /** 导入 / 剪贴板判定前保证记录已经读回；只补一次。 */
+    private suspend fun ensureLoadedLocked() {
+        if (!hasLoaded) reloadLocked()
     }
 
     override suspend fun toggleReveal(id: String): PickupState = mutex.withLock {
@@ -153,6 +244,7 @@ class DefaultPickupCoordinator(
             ParcelClearResult.Cleared -> {
                 records = emptyList()
                 revealed.clear()
+                dismissedClipboard.clear()
                 corrupt = false
                 publishLocked()
                 PickupClearOutcome.Cleared(clearSessionsSafely())
@@ -182,6 +274,7 @@ class DefaultPickupCoordinator(
                 corrupt = true
             }
         }
+        hasLoaded = true
         publishLocked()
     }
 

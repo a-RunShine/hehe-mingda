@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.app.pickup.platform
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -48,6 +49,7 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.app.ui.app.pickup.ParcelStatus
 import edu.swun.aci.app.ui.app.pickup.PickupClearOutcome
+import edu.swun.aci.app.ui.app.pickup.PickupClipboardInspection
 import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
 import edu.swun.aci.app.ui.app.pickup.PickupImportOutcome
 import edu.swun.aci.app.ui.app.pickup.PickupItem
@@ -75,6 +77,10 @@ import kotlinx.coroutines.launch
 fun PickupHubScreen(
     onBack: () -> Unit,
     onOpenOfficial: () -> Unit,
+    /** 系统分享带进来的纯文本；只在 debuggable 包由根部传入。 */
+    sharedText: String? = null,
+    /** 分享文本已经交给协调器：根部据此清掉一次性状态，避免重组再导入。 */
+    onSharedTextConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context.findActivity()
@@ -93,6 +99,60 @@ fun PickupHubScreen(
     }
 
     LaunchedEffect(coordinator) { coordinator.load() }
+
+    // 系统分享：直接导入并给出结果。原文只在内存里过一遍，不写日志、不落盘。
+    // 先等导入完成再通知消费：消费会改变 sharedText 键并取消本 effect，
+    // 反过来先消费会在写盘中途把导入协程取消掉。
+    LaunchedEffect(sharedText, coordinator) {
+        val text = sharedText ?: return@LaunchedEffect
+        notice = importFeedback(coordinator.importSharedText(text))
+        onSharedTextConsumed()
+    }
+
+    fun checkClipboard() {
+        val text = readClipboardText(context)
+        if (text == null) {
+            notice = HubNotice(CLIPBOARD_EMPTY_HINT, error = true)
+            return
+        }
+        scope.launch {
+            when (val inspected = coordinator.inspectClipboard(text)) {
+                is PickupClipboardInspection.Actionable -> popups.show(
+                    DialogRequest(
+                        objectId = CLIPBOARD_DIALOG_ID,
+                        title = "剪贴板里有取件码",
+                        message = "识别到 ${inspected.parcels.size} 条新的取件码。" +
+                            "导入后会加密保存在本机，重复的取件码会自动去掉。",
+                        confirmLabel = "导入",
+                        dismissLabel = "忽略",
+                        onConfirm = {
+                            scope.launch {
+                                notice = importFeedback(coordinator.importSharedText(text))
+                            }
+                        },
+                        onCancel = {
+                            scope.launch { coordinator.dismissClipboard(inspected.parcels) }
+                        },
+                    ),
+                )
+
+                is PickupClipboardInspection.AlreadyKnown ->
+                    notice = HubNotice("剪贴板里的取件码之前都存过或忽略过，不会重复添加。", error = false)
+
+                PickupClipboardInspection.Empty ->
+                    notice = HubNotice(CLIPBOARD_EMPTY_HINT, error = true)
+
+                PickupClipboardInspection.Unrecognized ->
+                    notice = HubNotice(
+                        "剪贴板里没认出取件码。复制带「取件码」字样的快递通知后再试。",
+                        error = true,
+                    )
+
+                PickupClipboardInspection.TooLong ->
+                    notice = HubNotice("剪贴板文字太长，没有读取。请只复制单条快递通知。", error = true)
+            }
+        }
+    }
 
     fun openPasteDialog() {
         pasteText = ""
@@ -194,6 +254,7 @@ fun PickupHubScreen(
             SummaryCard(
                 state = state,
                 onPaste = ::openPasteDialog,
+                onCheckClipboard = ::checkClipboard,
                 onClear = ::confirmClear,
             )
             ActionCards(
@@ -222,10 +283,32 @@ fun PickupHubScreen(
 }
 
 private const val PASTE_DIALOG_ID = "pickup.paste.notification"
+private const val CLIPBOARD_DIALOG_ID = "pickup.clipboard.import"
 private const val CLEAR_DIALOG_ID = "pickup.clear.confirm"
 
 private const val YISHOUFA_INSTALL_HINT =
     "没找到驿收发 App。可以到应用商店安装，或在微信里搜索「驿收发」小程序后再出示身份码。"
+
+private const val CLIPBOARD_EMPTY_HINT =
+    "剪贴板里没有文字。先在短信或淘宝里复制一条带取件码的快递通知，再回来点「读取剪贴板」。"
+
+/**
+ * 前台读取剪贴板纯文本。
+ *
+ * 只在用户点「读取剪贴板」时调用，不做后台轮询；读到的内容不写日志。
+ * Android 10+ 只允许前台应用读剪贴板，这个入口本来就只在页面前台可用。
+ */
+private fun readClipboardText(context: Context): String? {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return null
+    val clip = manager.primaryClip ?: return null
+    if (clip.itemCount <= 0) return null
+    return try {
+        clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private data class HubNotice(val text: String, val error: Boolean)
 
@@ -248,6 +331,9 @@ private fun importFeedback(outcome: PickupImportOutcome): HubNotice = when (outc
 
     PickupImportOutcome.Unrecognized ->
         HubNotice("没认出取件码。请粘贴带「取件码」字样的快递通知原文。", error = true)
+
+    PickupImportOutcome.InputTooLong ->
+        HubNotice("这条内容太长，没有导入。请只粘贴单条快递通知。", error = true)
 
     is PickupImportOutcome.StoreFailed ->
         HubNotice("本地保存失败，请稍后再试。", error = true)
@@ -308,6 +394,7 @@ private fun HubTopBar(onBack: () -> Unit) {
 private fun SummaryCard(
     state: PickupState,
     onPaste: () -> Unit,
+    onCheckClipboard: () -> Unit,
     onClear: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
@@ -351,6 +438,13 @@ private fun SummaryCard(
                 onClick = onClear,
             )
         }
+        Spacer(Modifier.height(10.dp))
+        HubButton(
+            text = "读取剪贴板",
+            primary = false,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onCheckClipboard,
+        )
     }
 }
 
@@ -529,7 +623,8 @@ private fun EmptyParcelCard() {
         Text("还没有包裹记录", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "点上方「粘贴通知」，把带取件码的快递短信或通知存进来。",
+            "点上方「粘贴通知」或「读取剪贴板」，把带取件码的快递短信或通知存进来。" +
+                "也可以在其他应用里选中通知，用系统分享发到本应用。",
             color = AppColors.Ink3,
             fontSize = 12.5.sp,
             lineHeight = 18.sp,

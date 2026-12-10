@@ -182,6 +182,71 @@ class PickupCodePolicyTest {
     }
 
     @Test
+    fun `系统分享只在入口可见时接收纯文本`() {
+        assertEquals(
+            SharedTextDecision.Accept("取件码：0000，请到南区驿站取件。"),
+            PickupCodePolicy.sharedTextDecision(
+                isSendAction = true,
+                mimeType = "text/plain",
+                text = "取件码：0000，请到南区驿站取件。",
+                entryVisible = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `release入口不可见时忽略分享_即使文本可识别`() {
+        assertEquals(
+            SharedTextDecision.Ignore,
+            PickupCodePolicy.sharedTextDecision(
+                isSendAction = true,
+                mimeType = "text/plain",
+                text = "取件码：0000",
+                entryVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `非分享动作_非纯文本_空的分享内容一律忽略`() {
+        val ignored = listOf(
+            PickupCodePolicy.sharedTextDecision(true, "text/plain", null, entryVisible = false),
+            PickupCodePolicy.sharedTextDecision(false, "text/plain", "取件码：0000", true),
+            PickupCodePolicy.sharedTextDecision(true, null, "取件码：0000", true),
+            PickupCodePolicy.sharedTextDecision(true, "image/png", "取件码：0000", true),
+            PickupCodePolicy.sharedTextDecision(true, "text/html", "取件码：0000", true),
+            PickupCodePolicy.sharedTextDecision(true, "text/plain", null, true),
+            PickupCodePolicy.sharedTextDecision(true, "text/plain", "  \n ", true),
+        )
+        assertEquals(List(ignored.size) { SharedTextDecision.Ignore }, ignored)
+    }
+
+    @Test
+    fun `超长分享文本明确拒绝_恰好到上限仍接收`() {
+        val atLimit = "取".repeat(ParcelNotificationParser.MAX_TEXT_LENGTH)
+        assertEquals(
+            SharedTextDecision.Accept(atLimit),
+            PickupCodePolicy.sharedTextDecision(
+                isSendAction = true,
+                mimeType = "text/plain",
+                text = atLimit,
+                entryVisible = true,
+            ),
+        )
+
+        val tooLong = atLimit + "多一位"
+        assertEquals(
+            SharedTextDecision.RejectedTooLong,
+            PickupCodePolicy.sharedTextDecision(
+                isSendAction = true,
+                mimeType = "text/plain",
+                text = tooLong,
+                entryVisible = true,
+            ),
+        )
+    }
+
+    @Test
     fun `Cookie探测入口覆盖两个主页面与登录主机`() {
         val urls = PickupCodePolicy.cookieProbeUrls()
         assertTrue(urls.any { it.contains("page.cainiao.com") })

@@ -185,6 +185,11 @@ data class AppUiState(
     val appearance: Appearance = Appearance.SYSTEM,
     /** 通知点击 / 「去验证」动作要求打开晚打卡详情（#355 / #356）。 */
     val lateCheckInOpen: Boolean = false,
+    /**
+     * 系统分享进来的取件通知原文（#13）。只存在于本次前台，不写日志、不落盘；
+     * 根部消费后由 MainActivity 清空。release 构建恒为 null。
+     */
+    val pickupSharedText: String? = null,
 )
 
 /** 三页壳向外抛的动作；副作用全在 MainActivity（与 Slice 0 的分层一致）。 */
@@ -256,6 +261,9 @@ interface AppActions {
 
     /** 「我的 → 外观」选了浅色 / 深色 / 跟随系统：写偏好并让根部重组。 */
     fun onSelectAppearance(appearance: Appearance) {}
+
+    /** 系统分享文本已经交给「快递驿站」：调用方清掉一次性状态，避免重复导入。 */
+    fun onPickupShareConsumed() {}
 }
 
 /**
@@ -349,6 +357,23 @@ fun AppRoot(
     var pickupCodeOpen by remember { mutableStateOf(false) }
     // 驿站页里的「官方身份码」内层页；返回键优先回到驿站页。
     var pickupOfficialOpen by remember { mutableStateOf(false) }
+    // 系统分享带进来的文本：交给驿站页导入一次后清空。
+    var pendingPickupShare by remember { mutableStateOf<String?>(null) }
+    // 外部分享（#13）：入口不可见（release）时直接忽略；可见时直达驿站页。
+    // 原文不经过日志，也不进任何持久化；驿站页消费后回调清空。
+    LaunchedEffect(state.pickupSharedText, pickupCodeEntryVisible) {
+        val text = state.pickupSharedText ?: return@LaunchedEffect
+        if (pickupCodeEntryVisible) {
+            meSubStack.clear()
+            actions.onSelectTab(MainTab.ME)
+            pendingPickupShare = text
+            // 分享的落点是聚合页本身；即使刚才停在官方身份码内层页也先退回来。
+            pickupOfficialOpen = false
+            pickupCodeOpen = true
+        }
+        // 无论是否可见都消费掉：release 不会把分享原文留在状态里。
+        actions.onPickupShareConsumed()
+    }
     // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
     var homeWarningSheetOpen by remember { mutableStateOf(false) }
     // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
@@ -369,6 +394,7 @@ fun AppRoot(
             meSubStack.clear()
             pickupCodeOpen = false
             pickupOfficialOpen = false
+            pendingPickupShare = null
         }
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
@@ -881,8 +907,11 @@ fun AppRoot(
                             onBack = {
                                 pickupOfficialOpen = false
                                 pickupCodeOpen = false
+                                pendingPickupShare = null
                             },
                             onOpenOfficial = { pickupOfficialOpen = true },
+                            sharedText = pendingPickupShare,
+                            onSharedTextConsumed = { pendingPickupShare = null },
                         )
                     }
                 }

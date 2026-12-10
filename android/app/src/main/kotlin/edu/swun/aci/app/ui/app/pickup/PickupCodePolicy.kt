@@ -58,6 +58,32 @@ object PickupCodePolicy {
         return CombinedPickupUrlResult.Ready("$COMBINED_PICKUP_URL_BASE&stationCode=$trimmed")
     }
 
+    /** 系统分享过来的纯文本上限；超过直接拒绝，不解析、不落盘。 */
+    const val MAX_SHARED_TEXT_CHARS = ParcelNotificationParser.MAX_TEXT_LENGTH
+
+    /**
+     * 系统 `ACTION_SEND` 的纯文本能不能进「快递驿站」。
+     *
+     * 三道门都必须同时成立：入口可见（debug / debuggable）、动作是分享、类型是
+     * `text/plain`。release 正式包即使被外部显式指定组件拉起，也会在这里被忽略；
+     * 超过上限或空内容同样不进入解析，避免恶意 / 误分享的内容拖垮界面。
+     * 判定只读 intent 的字段，不碰 Android 类，纯 JVM 单测可直接钉住。
+     */
+    fun sharedTextDecision(
+        isSendAction: Boolean,
+        mimeType: String?,
+        text: String?,
+        entryVisible: Boolean,
+    ): SharedTextDecision {
+        if (!entryVisible) return SharedTextDecision.Ignore
+        // 动作判定由平台侧传入（Intent.ACTION_SEND）；纯核心不引用 Android 常量。
+        if (!isSendAction) return SharedTextDecision.Ignore
+        if (mimeType?.trim()?.lowercase() != "text/plain") return SharedTextDecision.Ignore
+        if (text == null || text.isBlank()) return SharedTextDecision.Ignore
+        if (text.length > MAX_SHARED_TEXT_CHARS) return SharedTextDecision.RejectedTooLong
+        return SharedTextDecision.Accept(text)
+    }
+
     /** 驿收发 Android 包名；未安装时只提示去应用商店或微信小程序，不做 WebView。 */
     const val YISHOUFA_PACKAGE = "com.yshoufa.ant"
 
@@ -199,6 +225,15 @@ enum class PickupIdentityPage {
 sealed interface CombinedPickupUrlResult {
     data class Ready(val url: String) : CombinedPickupUrlResult
     data object RejectedNonNumeric : CombinedPickupUrlResult
+}
+
+/** 外部分享文本的准入结果：接收、忽略（非目标 / release），或明确拒绝超长内容。 */
+sealed interface SharedTextDecision {
+    data class Accept(val text: String) : SharedTextDecision
+
+    data object Ignore : SharedTextDecision
+
+    data object RejectedTooLong : SharedTextDecision
 }
 
 enum class PickupNavigationDecision {

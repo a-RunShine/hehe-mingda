@@ -120,6 +120,7 @@ import edu.swun.aci.app.ui.app.AppThemeHost
 import edu.swun.aci.app.ui.app.Appearance
 import edu.swun.aci.app.ui.app.AppearanceSubContent
 import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
+import edu.swun.aci.app.ui.app.pickup.SharedTextDecision
 import edu.swun.aci.app.ui.app.Palettes
 import edu.swun.aci.app.ui.app.ResolvedAppearance
 import edu.swun.aci.app.ui.app.resolveAppearance
@@ -425,6 +426,14 @@ class MainActivity : ComponentActivity() {
      */
     private var appearanceState by mutableStateOf(Appearance.SYSTEM)
     private var pendingMeSub by mutableStateOf<MeSub?>(null)
+
+    /**
+     * 系统分享进来的取件通知原文（#13）。
+     *
+     * 只在内存里交给「快递驿站」导入一次；不写日志、不落盘。release 正式包
+     * 连设置都不会发生（入口不可见时直接忽略）。
+     */
+    private var pickupSharedText by mutableStateOf<String?>(null)
     /** 功能引导重播请求计数：关于页每点一次加一，AppRoot 据此从头重播四步。 */
     private var guideReplayRequest by mutableIntStateOf(0)
     private var loggedIn by mutableStateOf(false)
@@ -640,6 +649,7 @@ class MainActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
 
         applyDeepLink(intent)
+        applySharedText(intent)
         refreshWidgetState()
         androidx.core.content.ContextCompat.registerReceiver(
             this,
@@ -653,7 +663,10 @@ class MainActivity : ComponentActivity() {
         loggedIn = edu.swun.aci.signer.LoginPolicy.admitsHome(uiPrefs.loginVerified)
         playColdStart = edu.swun.aci.app.ui.app.ColdStartPolicy.decide(
             isFreshProcessLaunch = savedInstanceState == null,
-            hasNotificationDeepLink = intent?.hasExtra(NotificationDeepLinks.EXTRA_TARGET_KIND) == true,
+            // 系统分享（#13）与通知深链一样是「外部带着目的地进来」：不再播冷启动揭幕，
+            // 避免用户分享后先看一遍首页动画才到快递驿站。普通冷启动路径不受影响。
+            hasNotificationDeepLink = intent?.hasExtra(NotificationDeepLinks.EXTRA_TARGET_KIND) == true ||
+                pickupSharedText != null,
             isFromWidget = intent?.hasExtra(WidgetClicks.EXTRA_FROM_WIDGET) == true,
             animatorDurationScale = Settings.Global.getFloat(
                 contentResolver,
@@ -1137,6 +1150,11 @@ class MainActivity : ComponentActivity() {
         override fun onSelectAppearance(appearance: Appearance) {
             appearanceState = appearance
             uiPrefs.appearance = appearance
+        }
+
+        /** 分享文本已经交给驿站页：清掉一次性状态，重组不会重复导入。 */
+        override fun onPickupShareConsumed() {
+            pickupSharedText = null
         }
     }
 
@@ -1807,6 +1825,7 @@ class MainActivity : ComponentActivity() {
                     ?.let { configState.roomRegistry().scanSemesterLocations(it) }
                     ?.let { edu.swun.aci.app.ui.app.MeRoomsFact.Scanned(it.matchedBuildings.size, it.unmatched.size) }
                     ?: edu.swun.aci.app.ui.app.MeRoomsFact.Unknown,
+                pickupSharedText = pickupSharedText,
             )
         edu.swun.aci.app.ui.app.AppRoot(
             state = ui,
@@ -1817,10 +1836,7 @@ class MainActivity : ComponentActivity() {
                 MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance)
             },
             // 取件码原型只在 debuggable 包出现：debug 构建或手动开了 FLAG_DEBUGGABLE 的测试包。
-            pickupCodeEntryVisible = PickupCodePolicy.entryVisible(
-                debugBuild = BuildConfig.DEBUG,
-                applicationDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
-            ),
+            pickupCodeEntryVisible = pickupEntryVisible,
             pendingSub = pendingMeSub,
             onPendingSubConsumed = { pendingMeSub = null },
             coldStart = playColdStart && !coldStartConsumed,
@@ -2180,6 +2196,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyDeepLink(intent)
+        applySharedText(intent)
     }
 
     /**
@@ -2253,6 +2270,55 @@ class MainActivity : ComponentActivity() {
             NotifyScreen.SIGN_FAILURES -> "来自通知：签到失败列表。"
         }
         logRefreshTick++
+    }
+
+    /**
+     * 取件码功能是否对当前安装包可见（#13）。
+     *
+     * debug 构建或手动开了 `FLAG_DEBUGGABLE` 的测试包才为真；release 正式包为假。
+     * 「我的」入口、系统分享处理与驿站全屏页共用这一份判定，避免三处各写一套。
+     */
+    private val pickupEntryVisible: Boolean
+        get() = PickupCodePolicy.entryVisible(
+            debugBuild = BuildConfig.DEBUG,
+            applicationDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+        )
+
+    /**
+     * 系统分享（`ACTION_SEND` + `text/plain`）到本应用（#13）。
+     *
+     * 准入判定全在纯函数 [PickupCodePolicy.sharedTextDecision]：入口不可见（release）、
+     * 非分享动作、非纯文本、空内容都直接忽略；超长文本明确提示但不解析。
+     * 分享原文不写任何日志；消费后从 intent 移除，避免 Activity 重建时再导入一次。
+     */
+    private fun applySharedText(intent: Intent?) {
+        if (intent == null) return
+        val text = try {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+        } catch (_: Exception) {
+            // extra 不是字符串（异常调用）：按不可用处理，不让它崩溃。
+            null
+        }
+        when (
+            val decision = PickupCodePolicy.sharedTextDecision(
+                isSendAction = intent.action == Intent.ACTION_SEND,
+                mimeType = intent.type,
+                text = text,
+                entryVisible = pickupEntryVisible,
+            )
+        ) {
+            is SharedTextDecision.Accept -> {
+                pickupSharedText = decision.text
+                intent.removeExtra(Intent.EXTRA_TEXT)
+            }
+
+            SharedTextDecision.RejectedTooLong -> {
+                showToast("分享的内容太长，没有导入。请只分享一条快递通知。")
+                intent.removeExtra(Intent.EXTRA_TEXT)
+            }
+
+            SharedTextDecision.Ignore -> Unit
+        }
     }
 
     /**

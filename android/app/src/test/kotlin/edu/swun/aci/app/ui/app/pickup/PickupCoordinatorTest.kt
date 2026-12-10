@@ -258,4 +258,105 @@ class PickupCoordinatorTest {
         assertEquals(1, harness.coordinator.state.value.items.size)
         assertEquals(1, harness.cleaner.calls)
     }
+
+    // ---------------------------------------------------------- #13 分享 / 剪贴板
+
+    @Test
+    fun `剪贴板空白与不可识别文本分别说明原因且不写记录`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+
+        assertEquals(PickupClipboardInspection.Empty, harness.coordinator.inspectClipboard("  \n\t "))
+        assertEquals(
+            PickupClipboardInspection.Unrecognized,
+            harness.coordinator.inspectClipboard("订单号 12345678901234 已发货。"),
+        )
+        assertTrue(harness.coordinator.state.value.items.isEmpty())
+        assertTrue(harness.store.saved.isEmpty())
+    }
+
+    @Test
+    fun `剪贴板里的新取件码可一键导入_再查即视为已知`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+        val text = "取件码：1-2-3456，请到南区驿站取件。"
+
+        val inspected = harness.coordinator.inspectClipboard(text)
+        assertTrue(inspected is PickupClipboardInspection.Actionable)
+        assertEquals(
+            listOf("1-2-3456"),
+            (inspected as PickupClipboardInspection.Actionable).parcels.map { it.pickupCode },
+        )
+
+        assertEquals(
+            PickupImportOutcome.Imported(added = 1, duplicates = 0),
+            harness.coordinator.importSharedText(text),
+        )
+        assertEquals(PickupClipboardInspection.AlreadyKnown(1), harness.coordinator.inspectClipboard(text))
+    }
+
+    @Test
+    fun `本会话忽略过的剪贴板提示不再重复出现`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+        val text = "取件码：0000，请到南区驿站取件。"
+
+        val inspected = harness.coordinator.inspectClipboard(text)
+        val parcels = (inspected as PickupClipboardInspection.Actionable).parcels
+        harness.coordinator.dismissClipboard(parcels)
+
+        assertEquals(PickupClipboardInspection.AlreadyKnown(1), harness.coordinator.inspectClipboard(text))
+        // 忽略只是不再提示，不会凭空写入记录。
+        assertTrue(harness.store.saved.isEmpty())
+        assertTrue(harness.coordinator.state.value.items.isEmpty())
+    }
+
+    @Test
+    fun `外部超长分享文本明确拒绝_不解析也不落盘`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+        val tooLong = "取件码：0000" + "填充".repeat(10_000)
+
+        assertEquals(PickupImportOutcome.InputTooLong, harness.coordinator.importSharedText(tooLong))
+        assertEquals(PickupClipboardInspection.TooLong, harness.coordinator.inspectClipboard(tooLong))
+        assertTrue(harness.store.saved.isEmpty())
+        assertTrue(harness.coordinator.state.value.items.isEmpty())
+    }
+
+    @Test
+    fun `分享导入前没显式load也不会覆盖已有记录`() = runBlocking {
+        val existing = ParcelRecord.create(
+            platform = ParcelPlatform.TAOBAO,
+            pickupCode = "0001",
+            station = null,
+            courier = null,
+            atMillis = 1L,
+        )
+        val harness = Harness(ParcelLoad.Loaded(listOf(existing)))
+
+        // 页面还没调 load() 就先收到系统分享：协调器必须先读回顾有记录再合并。
+        assertEquals(
+            PickupImportOutcome.Imported(added = 1, duplicates = 0),
+            harness.coordinator.importSharedText("取件码：0002，请到南区驿站取件。"),
+        )
+        assertEquals(
+            setOf("TAOBAO:0001", "TAOBAO:0002"),
+            harness.store.saved.map { it.id }.toSet(),
+        )
+        assertEquals(2, harness.coordinator.state.value.items.size)
+    }
+
+    @Test
+    fun `分享文本里的多个取件码一起导入并保留平台字段`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+
+        val outcome = harness.coordinator.importSharedText(
+            "取件码：1-2-3456、7-8-9012，请到北区快递驿站取件。",
+        )
+        assertEquals(PickupImportOutcome.Imported(added = 2, duplicates = 0), outcome)
+        val items = harness.coordinator.state.value.items
+        assertEquals(listOf("TAOBAO:1-2-3456", "TAOBAO:7-8-9012"), items.map { it.id })
+        assertTrue(items.all { it.platform == ParcelPlatform.TAOBAO })
+    }
 }

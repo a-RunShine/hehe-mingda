@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统分享入口（#13）：release 正式包关闭，不在分享面板里暴露未完成的「快递驿站」。
+         debug 变体在 src/debug/res/values/bools.xml 里覆盖为 true。 -->
+    <bool name="pickup_share_enabled">false</bool>
+</resources>

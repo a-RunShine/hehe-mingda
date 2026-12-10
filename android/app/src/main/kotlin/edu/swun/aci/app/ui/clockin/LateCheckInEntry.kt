@@ -162,27 +162,32 @@ fun LateCheckInSheetBody() {
     var pointUpdatedAt by remember { mutableStateOf<Long?>(null) }
 
     suspend fun reload() {
-        val store = LateCheckInRuntime.store(context)
-        config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
-        point = runCatching { store.loadPoint() }.getOrNull() ?: ClockInPoint.DEFAULT
-        pointUpdatedAt = runCatching { store.loadPointUpdatedAt() }.getOrNull()
-        ledger = try {
-            store.loadLedger(LocalDate.now())
-        } catch (corrupt: edu.swun.aci.clockin.ClockInLedgerCorrupt) {
-            // 账本损坏不是「没写过」：先按需人工处理展示，绝不再提一次。
-            lastOutcome = ClockInOutcome.NeedsHuman(
-                edu.swun.aci.clockin.ClockInHumanReason.LEDGER_CORRUPT,
-                "本地账本损坏，本次不会提交；请先到官方入口核对今天是否已经打过卡",
-            )
-            null
-        }
-        val gateway = edu.swun.aci.app.clockin.AndroidClockInGateway(context)
-        val duty = LateCheckInRuntime.duty(context, gateway, store)
+        busy = true
         try {
-            plan = duty.plan(LocalDate.now(), LocalDateTime.now())
+            val store = LateCheckInRuntime.store(context)
+            config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+            point = runCatching { store.loadPoint() }.getOrNull() ?: ClockInPoint.DEFAULT
+            pointUpdatedAt = runCatching { store.loadPointUpdatedAt() }.getOrNull()
+            ledger = try {
+                store.loadLedger(LocalDate.now())
+            } catch (corrupt: edu.swun.aci.clockin.ClockInLedgerCorrupt) {
+                // 账本损坏不是「没写过」：先按需人工处理展示，绝不再提一次。
+                lastOutcome = ClockInOutcome.NeedsHuman(
+                    edu.swun.aci.clockin.ClockInHumanReason.LEDGER_CORRUPT,
+                    "本地账本损坏，本次不会提交；请先到官方入口核对今天是否已经打过卡",
+                )
+                null
+            }
+            val gateway = edu.swun.aci.app.clockin.AndroidClockInGateway(context)
+            val duty = LateCheckInRuntime.duty(context, gateway, store)
+            try {
+                plan = duty.plan(LocalDate.now(), LocalDateTime.now())
+            } finally {
+                gateway.release()
+                loaded = true
+            }
         } finally {
-            gateway.release()
-            loaded = true
+            busy = false
         }
     }
 
@@ -199,18 +204,16 @@ fun LateCheckInSheetBody() {
         StatusBlock(card, config.enabled)
 
         Spacer(Modifier.height(12.dp))
+        val isDefaultPoint = point == ClockInPoint.DEFAULT
         Text(
             text = "提交点：" + point.name.ifBlank { ClockInPoint.DEFAULT.name },
             color = AppColors.Ink2,
             fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
         )
         Text(
-            text = "坐标：" + formatCoordinate(point.latitude) + ", " + formatCoordinate(point.longitude),
-            color = AppColors.Ink3,
-            fontSize = 11.sp,
-        )
-        Text(
-            text = "最后修改：" + (pointUpdatedAt?.let { formatUpdatedAt(it) } ?: "还没换过（默认安全中心点）"),
+            text = formatCoordinate(point.latitude) + ", " + formatCoordinate(point.longitude) +
+                " · " + (pointUpdatedAt?.let { formatUpdatedAt(it) } ?: "默认点"),
             color = AppColors.Ink3,
             fontSize = 11.sp,
         )
@@ -240,41 +243,40 @@ fun LateCheckInSheetBody() {
                     )
                 }
             }
-            SmallAction("换回默认点") {
-                scope.launch {
-                    LateCheckInRuntime.store(context).savePoint(ClockInPoint.DEFAULT)
-                    message = "已换回默认安全中心点"
-                    reload()
+            if (!isDefaultPoint) {
+                SmallAction("换回默认点") {
+                    scope.launch {
+                        LateCheckInRuntime.store(context).savePoint(ClockInPoint.DEFAULT)
+                        message = "已换回默认安全中心点"
+                        reload()
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
-            text = "当前这一步不要求拍照；照片规则未来若变化，本功能会再评估。",
+            text = "当前免拍照；提交后自动核对，未核对到不会误报成功。",
             color = AppColors.Ink3,
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "提交后会自动核对记录；核对不到只显示「已提交，待核对」，不会说成打卡成功。",
-            color = AppColors.Ink3,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
         )
 
         message?.let {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(it, color = AppColors.PrimaryInk, fontSize = 12.sp)
         }
 
-        Spacer(Modifier.height(16.dp))
-        if (busy) {
-            Text("正在打卡…", color = AppColors.Ink2, fontSize = 13.sp)
-        }
+        Spacer(Modifier.height(14.dp))
         when {
-            !loaded -> Text("正在读取今天的时段…", color = AppColors.Ink3, fontSize = 13.sp)
-            card.actionLabel == "重试" -> PrimaryAction("重试", enabled = !busy) {
-                scope.launch { reload() }
+            !loaded || busy -> PrimaryAction(
+                if (!loaded) "正在读取时段…" else "正在处理…",
+                enabled = false,
+            ) {}
+            card.actionLabel == "重试" -> PrimaryAction("重试", enabled = true) {
+                scope.launch {
+                    message = null
+                    reload()
+                }
             }
             card.state == LateCheckInUiState.READY -> PrimaryAction("立即打卡", enabled = !busy) {
                 scope.launch {
@@ -309,11 +311,21 @@ fun LateCheckInSheetBody() {
                     message = "今天已过晚打卡时段，请到学校官方入口补录"
                 }
             }
-            card.state == LateCheckInUiState.VERIFY_REQUIRED -> PrimaryAction(
-                if (card.actionLabel == "去验证") "去验证" else "查看详情",
-                enabled = true,
-            ) {
-                message = "请回首页完成一次校园登录，晚打卡与课堂签到会一起恢复"
+            card.state == LateCheckInUiState.VERIFY_REQUIRED -> {
+                val needsLogin = card.actionLabel == "去验证"
+                PrimaryAction(
+                    if (needsLogin) "去验证" else "重新核对记录",
+                    enabled = true,
+                ) {
+                    if (needsLogin) {
+                        message = "请回首页完成一次校园登录，晚打卡与课堂签到会一起恢复"
+                    } else {
+                        scope.launch {
+                            message = null
+                            reload()
+                        }
+                    }
+                }
             }
             card.state == LateCheckInUiState.DONE -> Text(
                 "记录已核对",

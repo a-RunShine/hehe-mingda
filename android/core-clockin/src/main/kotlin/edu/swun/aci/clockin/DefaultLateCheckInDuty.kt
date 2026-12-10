@@ -42,13 +42,26 @@ class DefaultLateCheckInDuty(
         val window = when (val lookup = lookupWindow(today)) {
             is WindowLookup.Published -> lookup.window
             WindowLookup.Absent -> return ClockInPlan.Unavailable(ClockInUnavailable.WINDOW_ABSENT)
+            WindowLookup.SessionExpired -> return ClockInPlan.Unavailable(
+                ClockInUnavailable.SESSION_UNAVAILABLE,
+            )
             WindowLookup.Failed -> return ClockInPlan.Unavailable(
                 ClockInUnavailable.WINDOW_NOT_PUBLISHED,
             )
         }
-        val status = safeStatus() ?: return ClockInPlan.Unavailable(ClockInUnavailable.UNKNOWN)
+        val status = when (val lookup = lookupStatus()) {
+            is StatusLookup.Ready -> lookup.facts
+            StatusLookup.SessionExpired -> return ClockInPlan.Unavailable(
+                ClockInUnavailable.SESSION_UNAVAILABLE,
+            )
+            StatusLookup.Failed -> return ClockInPlan.Unavailable(ClockInUnavailable.UNKNOWN)
+        }
         if (!status.isNeedClock) return ClockInPlan.Unavailable(ClockInUnavailable.NOT_NEEDED)
-        if (status.isClock) return ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE)
+        if (status.isClock) {
+            // 界面刷新或后续规划查到服务端已打卡时，顺手收口待核对账本。
+            closeLedgerByStatus(today, now)
+            return ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE)
+        }
         if (now.isAfter(endOfDay(window, today))) {
             return ClockInPlan.Unavailable(ClockInUnavailable.WINDOW_CLOSED)
         }
@@ -81,10 +94,20 @@ class DefaultLateCheckInDuty(
                 runLog.append("晚打卡：今天没有晚打卡时段，不提交")
                 return ClockInOutcome.OutsideWindow
             }
+            WindowLookup.SessionExpired -> return ClockInOutcome.NeedsHuman(
+                ClockInHumanReason.SESSION_EXPIRED,
+                "公寓系统登录态已失效，需要重新登录",
+            )
             WindowLookup.Failed -> return ClockInOutcome.Failed("晚打卡时段查询失败，本次不提交")
         }
-        val status = safeStatus()
-            ?: return ClockInOutcome.Failed("晚打卡状态查询失败，本次不提交")
+        val status = when (val lookup = lookupStatus()) {
+            is StatusLookup.Ready -> lookup.facts
+            StatusLookup.SessionExpired -> return ClockInOutcome.NeedsHuman(
+                ClockInHumanReason.SESSION_EXPIRED,
+                "公寓系统登录态已失效，需要重新登录",
+            )
+            StatusLookup.Failed -> return ClockInOutcome.Failed("晚打卡状态查询失败，本次不提交")
+        }
         if (!status.isNeedClock) return ClockInOutcome.NotNeeded
         if (status.isClock) {
             // 状态查询本身也是一次核验：把昨天/刚才留下的 Attempting / Submitted 收口，
@@ -325,7 +348,14 @@ class DefaultLateCheckInDuty(
     private sealed class WindowLookup {
         data class Published(val window: ClockInWindow) : WindowLookup()
         data object Absent : WindowLookup()
+        data object SessionExpired : WindowLookup()
         data object Failed : WindowLookup()
+    }
+
+    private sealed class StatusLookup {
+        data class Ready(val facts: ClockInStatusFacts) : StatusLookup()
+        data object SessionExpired : StatusLookup()
+        data object Failed : StatusLookup()
     }
 
     /**
@@ -333,12 +363,15 @@ class DefaultLateCheckInDuty(
      *
      * 这两件事在界面上是两句不同的话（「今日无晚打卡时段」 vs 「时段未取到，可重试」），
      * 压成一个 `null` 就只能猜。适配器用 [ClockInWindowUnavailable] 表示失败，
-     * 返回 `null` 表示服务端明确没有时段。
+     * 用 [ClockInSessionExpired] 表示登录态失效，返回 `null` 表示服务端明确没有时段。
      */
     private suspend fun lookupWindow(today: LocalDate): WindowLookup = try {
         gateway.window(today)?.let { WindowLookup.Published(it) } ?: WindowLookup.Absent
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
+    } catch (expired: ClockInSessionExpired) {
+        runLog.append("晚打卡：时段查询会话失效（" + expired.message.orEmpty() + "）")
+        WindowLookup.SessionExpired
     } catch (error: ClockInWindowUnavailable) {
         runLog.append("晚打卡：时段查询失败（" + error.message.orEmpty() + "）")
         WindowLookup.Failed
@@ -347,13 +380,16 @@ class DefaultLateCheckInDuty(
         WindowLookup.Failed
     }
 
-    private suspend fun safeStatus(): ClockInStatusFacts? = try {
-        gateway.status()
+    private suspend fun lookupStatus(): StatusLookup = try {
+        StatusLookup.Ready(gateway.status())
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
+    } catch (expired: ClockInSessionExpired) {
+        runLog.append("晚打卡：状态查询会话失效（" + expired.message.orEmpty() + "）")
+        StatusLookup.SessionExpired
     } catch (error: Exception) {
         runLog.append("晚打卡：状态查询异常（" + error.javaClass.simpleName + "）")
-        null
+        StatusLookup.Failed
     }
 
     private suspend fun safeVerify(today: LocalDate): ClockInRecord? = try {

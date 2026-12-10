@@ -37,6 +37,9 @@ data class ClockInPoint(
 /** 时段查询失败（与「今天没有时段」区分）。适配器用它把失败从 `null` 里分出来。 */
 class ClockInWindowUnavailable(message: String) : Exception(message)
 
+/** 会话已失效（例如接口返回 HTTP 401 或业务 code == 401），需要重新登录或换取会话。 */
+class ClockInSessionExpired(message: String) : Exception(message)
+
 /**
  * 账本键存在但解析失败（JSON 损坏 / 字段缺失 / 枚举名变了）。
  *

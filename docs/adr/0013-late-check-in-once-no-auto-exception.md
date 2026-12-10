@@ -41,7 +41,7 @@ interface LateCheckInDuty {
 6. **业务失败只告警，不自动补异常。** `code != 0` 一律返回 `NeedsHuman`，**绝不**调用异常打卡接口。会话失效、瑞数拦截、页面契约破裂同样返回 `NeedsHuman`，不当成业务失败重试；传输失败不重试提交，下一轮先查状态。
 7. **不承诺永远免拍照。** `imgUrl` 保持为空并留扩展位，不伪造图片；界面文案不写「永远不用拍照」。
 
-提交沿用页面同款结构：请求体为 `userId`、`clockTime`、`data`、`t`；`data` 是 `AES-128-ECB/PKCS7` 密文，明文包含 `clockTime`、`lat`、`lng`、`personId`、`location`、`type: "gcj02"`、`imgUrl`。密钥与业务 token 由页面配置与登录回调提供，不硬编码；`location` 只是描述字段，不作为坐标依据。
+提交沿用页面同款结构：请求体为 `userId`、`clockTime`、`data`、`t`；`data` 是 `AES-128-ECB/PKCS7` 密文，明文包含 `clockTime`、`lat`、`lng`、`personId`、`location`、`type: "gcj02"`、`imgUrl`。业务 `token` 由登录回调与页面 `localStorage` 提供，不硬编码；`saveClockRecordByMobileAction` 的 AES 密钥为公寓系统前端公开固定字符串（与 OAuth 回调 `sqcode` 使用的 `interfaceParam` 不同），实测需在客户端或页面上下文中按该密钥加密。`location` 只是描述字段，不作为坐标依据。
 
 ## Considered Options
 

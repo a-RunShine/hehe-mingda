@@ -412,4 +412,68 @@ class LateCheckInDutyTest {
         assertFalse(scrubbed.contains("2023123456"))
         assertTrue(scrubbed.contains("token=<redacted>"))
     }
+
+    @Test
+    @DisplayName("时段查询返回会话失效（401）：plan 返回 SESSION_UNAVAILABLE 且投影为去验证")
+    fun 时段查询会话失效() = runBlocking {
+        val gateway = ScriptedClockInGateway().apply {
+            windowError = ClockInSessionExpired("时段查询返回 401，需要重新登录")
+        }
+        val plan = duty(gateway, InMemoryClockInStore()).plan(date, inWindow)
+        assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.SESSION_UNAVAILABLE), plan)
+
+        val card = LateCheckInProjector.project(now = inWindow, plan = plan)
+        assertEquals(LateCheckInUiState.VERIFY_REQUIRED, card.state)
+        assertEquals("去验证", card.actionLabel)
+    }
+
+    @Test
+    @DisplayName("状态查询返回会话失效（401）：plan 返回 SESSION_UNAVAILABLE，run 返回 NeedsHuman")
+    fun 状态查询会话失效() = runBlocking {
+        val gateway = ScriptedClockInGateway().apply {
+            statusError = ClockInSessionExpired("晚打卡状态查询返回 401，需要重新登录")
+        }
+        val instance = duty(gateway, InMemoryClockInStore())
+
+        val plan = instance.plan(date, inWindow)
+        assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.SESSION_UNAVAILABLE), plan)
+
+        val outcome = instance.run(ready())
+        assertTrue(outcome is ClockInOutcome.NeedsHuman)
+        assertEquals(ClockInHumanReason.SESSION_EXPIRED, (outcome as ClockInOutcome.NeedsHuman).reason)
+        assertEquals(0, gateway.triggerCalls)
+    }
+
+    @Test
+    @DisplayName("run 时段查询返回会话失效（401）：不提交，返回 NeedsHuman(SESSION_EXPIRED)")
+    fun 运行时段查询会话失效() = runBlocking {
+        val gateway = ScriptedClockInGateway().apply {
+            windowError = ClockInSessionExpired("时段查询返回 401，需要重新登录")
+        }
+        val outcome = duty(gateway, InMemoryClockInStore()).run(ready())
+        assertTrue(outcome is ClockInOutcome.NeedsHuman)
+        assertEquals(ClockInHumanReason.SESSION_EXPIRED, (outcome as ClockInOutcome.NeedsHuman).reason)
+        assertEquals(0, gateway.triggerCalls)
+    }
+
+    @Test
+    @DisplayName("plan 时服务端已显示 isClock=true：自动收口 SUBMITTED 账本为 VERIFIED")
+    fun 规划态看到已打卡收口待核对账本() = runBlocking {
+        val store = InMemoryClockInStore().apply {
+            ledgers[date] = ClockInLedgerEntry(
+                date = date,
+                attemptAt = inWindow,
+                point = ClockInPoint.DEFAULT,
+                phase = ClockInPhase.SUBMITTED,
+                result = ClockInResult.SUBMITTED_UNVERIFIED,
+                detail = "回包成功，等待核验",
+            )
+        }
+        val gateway = ScriptedClockInGateway().apply {
+            status = ClockInStatusFacts(isNeedClock = true, isClock = true)
+        }
+        val plan = duty(gateway, store).plan(date, inWindow)
+        assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE), plan)
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]?.phase)
+    }
 }

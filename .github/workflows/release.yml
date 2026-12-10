@@ -5,11 +5,6 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      notes:
-        description: '更新说明（写入 latest.json 与 Release 正文）'
-        required: false
-        default: ''
 
 permissions:
   contents: write
@@ -72,47 +67,17 @@ jobs:
       - name: 生成 latest.json 与归档 APK
         id: meta
         env:
-          INPUT_NOTES: ${{ inputs.notes }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, shutil
-          from pathlib import Path
-
-          gradle_text = Path("android/app/build.gradle.kts").read_text(encoding="utf-8")
-          code = int(re.search(r"versionCode\s*=\s*(\d+)", gradle_text).group(1))
-          name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
-
-          tag = os.environ.get("GITHUB_REF_NAME") or f"v{name}"
-          notes = os.environ.get("INPUT_NOTES", "").strip()
-          page_url = f"https://github.com/a-RunShine/hehe-mingda/releases/tag/{tag}"
-
-          out_dir = Path("release-dist")
-          out_dir.mkdir(exist_ok=True)
-          manifest = {
-              "versionCode": code,
-              "versionName": name,
-              "notes": notes,
-              "pageUrl": page_url,
-          }
-          (out_dir / "latest.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-              encoding="utf-8",
-          )
-
-          apk_src = Path("android/app/build/outputs/apk/release/app-release.apk")
-          if not apk_src.is_file():
-              raise SystemExit(f"未找到正式签名 APK: {apk_src}")
-          apk_dst = out_dir / f"hehe-mingda-v{name}.apk"
-          shutil.copy2(apk_src, apk_dst)
-          print(f"Prepared {apk_dst} and latest.json (versionCode={code}, versionName={name})")
-          PY
+        run: python3 scripts/release_manifest.py
 
       - name: 发布 GitHub Release（含签名 APK 与 latest.json）
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.meta.outputs.title }}
+          body_path: release-dist/release-body.txt
+          draft: false
+          prerelease: false
           files: |
-            release-dist/*.apk
+            release-dist/hehe-mingda-v*.apk
             release-dist/latest.json
-          generate_release_notes: true

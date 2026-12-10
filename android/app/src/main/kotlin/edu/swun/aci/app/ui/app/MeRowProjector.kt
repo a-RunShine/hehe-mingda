@@ -114,7 +114,7 @@ enum class MeRowId(val title: String) {
     APPEARANCE("外观"),
     ABOUT("关于"),
     /** 仅 debuggable 包可见；不进入 [MeRowProjector.ORDER]，由「我的」页条件插入。 */
-    PICKUP("取件码（调试）"),
+    PICKUP("快递驿站"),
 }
 
 /** 值的语气：绿=正常、琥珀=需要处理、蓝=正在发生、灰=没有状态。 */

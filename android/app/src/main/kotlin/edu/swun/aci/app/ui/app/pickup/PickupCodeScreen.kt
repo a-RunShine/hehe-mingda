@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.net.Uri
 import android.os.SystemClock
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -56,6 +55,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.pickup.platform.PickupCookieCleaner
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.web.WebViewProfile
@@ -248,7 +248,7 @@ fun PickupCodeScreen(onBack: () -> Unit) {
             onClearLogin = {
                 val webView = holder.view
                 if (webView != null) {
-                    clearPickupCookies(CookieManager.getInstance())
+                    PickupCookieCleaner.clear(CookieManager.getInstance())
                     pageFailed = false
                     pageLoaded = false
                     if (webView.url.isNullOrBlank()) {
@@ -474,34 +474,6 @@ private fun createPickupWebView(
     loadUrl(PickupCodePolicy.identityUrl(PickupCodePolicy.DEFAULT_IDENTITY_PAGE))
 }
 
-/**
- * 只清理菜鸟/淘宝/阿里域名下的 Cookie。
- *
- * 先 `getCookie` 拿名字，再 `setCookie` 一份过期串；只清取件登录这一片，
- * 禁止 `removeAllCookies()`（会连带清掉教务登录的通行证，见 ADR-0004）。
- * 原型阶段按已知主机逐一遍历；上线前需在真机上核对 domain cookie 是否清干净。
- */
-private fun clearPickupCookies(cookieManager: CookieManager) {
-    for (url in PickupCodePolicy.cookieProbeUrls()) {
-        val host = Uri.parse(url).host
-        // 双保险：即使探测清单被误改，非菜鸟/淘宝/阿里域名也不会走到 setCookie。
-        if (!PickupCodePolicy.isPickupCookieHost(host)) continue
-        val cookies = cookieManager.getCookie(url).orEmpty()
-        if (cookies.isBlank()) continue
-        val domain = PickupCodePolicy.registrableDomain(host)
-        for (pair in cookies.split(';')) {
-            val name = pair.substringBefore('=').trim()
-            if (name.isEmpty()) continue
-            cookieManager.setCookie(url, PickupCodePolicy.expiredCookie(name))
-            if (domain != null) {
-                cookieManager.setCookie(url, PickupCodePolicy.expiredCookie(name, domain))
-                cookieManager.setCookie(url, PickupCodePolicy.expiredCookie(name, ".$domain"))
-            }
-        }
-    }
-    cookieManager.flush()
-}
-
 @Composable
 private fun PickupTopBar(
     onBack: () -> Unit,
@@ -526,7 +498,7 @@ private fun PickupTopBar(
             Text("我的", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
         Text(
-            "取件码（调试）",
+            "官方身份码",
             color = AppColors.Ink,
             fontSize = 15.sp,
             fontWeight = FontWeight(650),

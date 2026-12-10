@@ -84,6 +84,7 @@ import edu.swun.aci.app.ui.glass.GlassRenderMode
 import edu.swun.aci.app.ui.glass.glassRenderMode
 import edu.swun.aci.app.ui.glass.liquidGlassSurface
 import edu.swun.aci.app.ui.app.pickup.PickupCodeScreen
+import edu.swun.aci.app.ui.app.pickup.platform.PickupHubScreen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -344,8 +345,10 @@ fun AppRoot(
     // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
     var scoresOpen by remember { mutableStateOf(false) }
     var calendarOpen by remember { mutableStateOf(false) }
-    // 取件码原型（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
+    // 快递驿站（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
     var pickupCodeOpen by remember { mutableStateOf(false) }
+    // 驿站页里的「官方身份码」内层页；返回键优先回到驿站页。
+    var pickupOfficialOpen by remember { mutableStateOf(false) }
     // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
     var homeWarningSheetOpen by remember { mutableStateOf(false) }
     // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
@@ -365,6 +368,7 @@ fun AppRoot(
             // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
             meSubStack.clear()
             pickupCodeOpen = false
+            pickupOfficialOpen = false
         }
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
@@ -860,10 +864,27 @@ fun AppRoot(
                     )
                 }
 
-                // 取件码原型：只有 debuggable 包才会打开；全屏盖住底栏，返回即销毁 WebView。
+                // 快递驿站：只有 debuggable 包才会打开；全屏盖住底栏。
+                // 返回键优先关掉内层官方身份码页，再关整页；销毁 WebView 由页面自身负责。
                 if (pickupCodeOpen && pickupCodeEntryVisible) {
-                    BackHandler { pickupCodeOpen = false }
-                    PickupCodeScreen(onBack = { pickupCodeOpen = false })
+                    BackHandler {
+                        if (pickupOfficialOpen) {
+                            pickupOfficialOpen = false
+                        } else {
+                            pickupCodeOpen = false
+                        }
+                    }
+                    if (pickupOfficialOpen) {
+                        PickupCodeScreen(onBack = { pickupOfficialOpen = false })
+                    } else {
+                        PickupHubScreen(
+                            onBack = {
+                                pickupOfficialOpen = false
+                                pickupCodeOpen = false
+                            },
+                            onOpenOfficial = { pickupOfficialOpen = true },
+                        )
+                    }
                 }
             }
 

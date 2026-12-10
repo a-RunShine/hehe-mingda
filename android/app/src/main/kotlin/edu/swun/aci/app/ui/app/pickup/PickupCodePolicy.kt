@@ -13,20 +13,10 @@ import java.net.URI
  */
 object PickupCodePolicy {
 
-    /** 菜鸟官方身份码页；真机实测在系统 WebView 内直接登录不出码，保留为可切换入口。 */
-    const val CAINIAO_IDENTITY_URL =
-        "https://page.cainiao.com/cn-app-web/identity-code/index.html#/"
-
-    /** 淘宝身份码 H5。真机实测先到这里登录淘宝才会出码，因此作为默认页。 */
-    const val TAOBAO_IDENTITY_URL =
-        "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code"
-
-    /**
-     * 淘宝校园待取页地址。
-     *
-     * 真正的唯一来源在 [PickupOfficialConfig]；这里保留同名常量，避免调试原型页
-     * 与 #14 同步各写一份地址、改版时漏改一处。
-     */
+    // 上游地址、白名单、Cookie 探测入口与驿收发包名的唯一来源是
+    // [PickupOfficialConfig]；这里只做薄别名，调用方与单测照旧引用即可。
+    const val CAINIAO_IDENTITY_URL = PickupOfficialConfig.CAINIAO_IDENTITY_URL
+    const val TAOBAO_IDENTITY_URL = PickupOfficialConfig.TAOBAO_IDENTITY_URL
     const val TAOBAO_WAITING_PICKUP_URL = PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL
 
     /** 首次进入默认加载淘宝页；菜鸟页仍由底部按钮切换过去。 */
@@ -38,12 +28,10 @@ object PickupCodePolicy {
     }
 
     /**
-     * 菜鸟「组合取件码」页的固定部分。站点码只能来自用户现场扫码后的运行时输入，
-     * 不写死任何真实站点码，也不落库、不写日志。
+     * 组合取件码页地址的固定部分。站点码只能来自用户现场扫码后的运行时输入，
+     * 不写死任何真实站点码，也不落库、不写日志；唯一来源见 [PickupOfficialConfig]。
      */
-    const val COMBINED_PICKUP_URL_BASE =
-        "https://page.cainiao.com/xiniao-web/xn-h5-earningsTab/#/combined-pickup-code-relink" +
-            "?_ariver_appid=3000000091151181&from=XY"
+    const val COMBINED_PICKUP_URL_BASE = PickupOfficialConfig.COMBINED_PICKUP_URL_BASE
 
     /**
      * 拼组合取件码页地址。
@@ -85,8 +73,8 @@ object PickupCodePolicy {
         return SharedTextDecision.Accept(text)
     }
 
-    /** 驿收发 Android 包名；未安装时只提示去应用商店或微信小程序，不做 WebView。 */
-    const val YISHOUFA_PACKAGE = "com.yshoufa.ant"
+    /** 驿收发 Android 包名；唯一来源见 [PickupOfficialConfig]。 */
+    const val YISHOUFA_PACKAGE = PickupOfficialConfig.YISHOUFA_PACKAGE
 
     /** 离开前台达到这个时长后，回前台重载页面，避免继续展示过期码。 */
     const val RELOAD_AFTER_MILLIS = 60_000L
@@ -94,17 +82,11 @@ object PickupCodePolicy {
     /**
      * 导航白名单。
      *
-     * 只在调试包里用，仍然按 ADR 0016 收紧到 HTTPS + 固定域名。
-     * 上线前必须复核：官方登录链路如果新增域名，要在这里显式补，而不是放开成「任意 HTTPS」。
+     * 只在调试包里用，仍然按 ADR 0016 收紧到 HTTPS + 固定域名，唯一来源见
+     * [PickupOfficialConfig.UPSTREAM_HOSTS]。上线前必须复核：官方登录链路如果
+     * 新增域名，要在 Config 里显式补，而不是放开成「任意 HTTPS」。
      */
-    private val ALLOWED_HOSTS = listOf(
-        "cainiao.com",
-        "taobao.com",
-        "tmall.com",
-        "alipay.com",
-        "alibaba.com",
-        "alicdn.com",
-    )
+    private val ALLOWED_HOSTS: List<String> = PickupOfficialConfig.UPSTREAM_HOSTS
 
     /**
      * 清理登录时探测 Cookie 的入口。
@@ -112,22 +94,7 @@ object PickupCodePolicy {
      * 覆盖菜鸟、淘宝、支付宝登录链路会落 Cookie 的主机；清理逻辑只清这些域名下的
      * 名字，绝不清整个 CookieManager。上线前要按真机登录后的实际域名清单再核对一次。
      */
-    private val COOKIE_PROBE_URLS = listOf(
-        "https://page.cainiao.com/",
-        "https://cnlogin.cainiao.com/",
-        "https://cainiao.com/",
-        "https://www.taobao.com/",
-        "https://login.taobao.com/",
-        "https://pages-fast.m.taobao.com/",
-        "https://taobao.com/",
-        "https://www.tmall.com/",
-        "https://tmall.com/",
-        "https://www.alipay.com/",
-        "https://passport.alipay.com/",
-        "https://alipay.com/",
-        "https://www.alibaba.com/",
-        "https://alibaba.com/",
-    )
+    private val COOKIE_PROBE_URLS: List<String> = PickupOfficialConfig.COOKIE_PROBE_URLS
 
     /**
      * 入口可见性：debug 构建或应用被标记为 debuggable 时可见。
@@ -226,6 +193,28 @@ object PickupCodePolicy {
     }
 
     private fun isAllowedHost(host: String): Boolean = registrableDomain(host) != null
+
+    /**
+     * 身份码投影失败原因 → 用户能看懂的一句话。
+     *
+     * 原因串都是本机写死的英文代号（非 PII），直接附在括号里；中文原因
+     * （如渲染进程退出）原样返回，不套娃。界面不再用一句「可能改版了」
+     * 盖住所有区分。
+     */
+    fun identityFailureHint(reason: String): String {
+        val phrase = when (reason) {
+            "official-page-load-failed" -> "官方页面没有加载出来"
+            "official-page-http-error" -> "官方页面返回异常"
+            "official-barcode-not-found" -> "官方页面上没找到条码，可能改版了"
+            "barcode-image-decode-failed" -> "官方条码图片解码失败"
+            "projection-script-error" -> "官方页面脚本执行失败"
+            "official-barcode-cross-origin-unavailable" -> "官方条码跨域且当前不可裁剪"
+            "网页渲染进程意外退出" -> "网页渲染进程意外退出"
+            "官方网页桥梁未接入" -> "官方网页桥梁未接入"
+            else -> "官方页面投影失败"
+        }
+        return if (phrase == reason) phrase else "$phrase（$reason）"
+    }
 }
 
 /** 官方身份码页的两种来源；默认淘宝，菜鸟只作为次要切换项。 */

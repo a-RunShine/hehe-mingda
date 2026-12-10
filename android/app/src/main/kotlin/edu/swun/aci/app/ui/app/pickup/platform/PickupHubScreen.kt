@@ -1,9 +1,7 @@
 package edu.swun.aci.app.ui.app.pickup.platform
 
-import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import android.view.WindowManager
@@ -56,6 +54,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.cardShadow
+import edu.swun.aci.app.ui.app.pickup.ClipboardReadResult
 import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
 import edu.swun.aci.app.ui.app.pickup.ParcelStatus
 import edu.swun.aci.app.ui.app.pickup.PickupClearOutcome
@@ -98,7 +97,7 @@ fun PickupHubScreen(
     onCloseZoom: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val activity = context.findActivity()
+    val activity = context.findPickupActivity()
     val popups = LocalPopupController.current
     // 身份码投影桥：离屏加载官方淘宝页，卡片只读它给出的实时状态。
     val identityBridge = remember(context) { TaobaoIdentityWebBridge(context) }
@@ -156,10 +155,20 @@ fun PickupHubScreen(
     }
 
     fun checkClipboard() {
-        val text = readClipboardText(context)
-        if (text == null) {
-            notice = HubNotice(CLIPBOARD_EMPTY_HINT, error = true)
-            return
+        val read = readClipboardText(context)
+        val text = when (read) {
+            // 读失败是可重试的错误，不能伪装成「剪贴板里没有文字」。
+            is ClipboardReadResult.Failed -> {
+                notice = HubNotice("没能读取剪贴板，请再点一次「读取剪贴板」试试。", error = true)
+                return
+            }
+
+            ClipboardReadResult.Empty -> {
+                notice = HubNotice(CLIPBOARD_EMPTY_HINT, error = true)
+                return
+            }
+
+            is ClipboardReadResult.Text -> read.text
         }
         scope.launch {
             when (val inspected = coordinator.inspectClipboard(text)) {
@@ -376,6 +385,7 @@ fun PickupHubScreen(
         if (zoomOpen) {
             PickupBarcodeZoom(
                 imageBytes = (identity as? OfficialIdentityCodeState.Ready)?.imageBytes,
+                identity = identity,
                 onClose = onCloseZoom,
             )
         }
@@ -386,9 +396,6 @@ private const val PASTE_DIALOG_ID = "pickup.paste.notification"
 private const val CLIPBOARD_DIALOG_ID = "pickup.clipboard.import"
 private const val CLEAR_DIALOG_ID = "pickup.clear.confirm"
 
-private const val YISHOUFA_INSTALL_HINT =
-    "没找到驿收发 App。可以到应用商店安装，或在微信里搜索「驿收发」小程序后再出示身份码。"
-
 private const val CLIPBOARD_EMPTY_HINT =
     "剪贴板里没有文字。先在短信或淘宝里复制一条带取件码的快递通知，再回来点「读取剪贴板」。"
 
@@ -397,16 +404,25 @@ private const val CLIPBOARD_EMPTY_HINT =
  *
  * 只在用户点「读取剪贴板」时调用，不做后台轮询；读到的内容不写日志。
  * Android 10+ 只允许前台应用读剪贴板，这个入口本来就只在页面前台可用。
+ * 读失败（没权限 / 被系统拒绝）与空剪贴板分开返回，不互相伪装。
  */
-private fun readClipboardText(context: Context): String? {
+private fun readClipboardText(context: Context): ClipboardReadResult {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        ?: return null
-    val clip = manager.primaryClip ?: return null
-    if (clip.itemCount <= 0) return null
-    return try {
-        clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
+        ?: return ClipboardReadResult.Failed
+    val clip = try {
+        manager.primaryClip
+    } catch (_: SecurityException) {
+        return ClipboardReadResult.Failed
     } catch (_: Exception) {
-        null
+        return ClipboardReadResult.Failed
+    } ?: return ClipboardReadResult.Empty
+    if (clip.itemCount <= 0) return ClipboardReadResult.Empty
+    return try {
+        ClipboardReadResult.ofText(clip.getItemAt(0).coerceToText(context)?.toString())
+    } catch (_: SecurityException) {
+        ClipboardReadResult.Failed
+    } catch (_: Exception) {
+        ClipboardReadResult.Failed
     }
 }
 
@@ -450,8 +466,9 @@ private fun syncFeedback(
     )
 
     is PickupSyncOutcome.Failed -> HubNotice(
-        text = "没能从官方待取页提取包裹，可能是页面改版或网络问题。可以打开官方网页确认，" +
-            "或用粘贴 / 读取剪贴板补录。",
+        text = "没能从官方待取页提取包裹：" +
+            edu.swun.aci.app.ui.app.pickup.PickupOfficialConfig.waitingFailureHint(outcome.reason) +
+            "。可以打开官方网页确认，或用粘贴 / 读取剪贴板补录。",
         error = true,
         actionLabel = "打开官方网页",
         action = openOfficial,
@@ -591,7 +608,9 @@ private fun SummaryCard(
             CountBlock(
                 label = "待取",
                 count = state.pendingCount,
-                color = AppColors.PrimaryInk,
+                // 待取是状态语义（与 StatusPill 的琥珀一致），不是可操作控件，
+                // 不用品牌红，避免与「当前时段」高亮混淆。
+                color = AppColors.WarnInk,
                 modifier = Modifier.weight(1f),
             )
             Box(Modifier.width(1.dp).height(42.dp).background(AppColors.Line))
@@ -774,6 +793,10 @@ private fun IdentityCodeCard(
                 lineHeight = 16.sp,
             )
         } else {
+            // 错误 / 警告态带图标徽：状态不能只靠文字颜色表达。
+            // 未登录与风控是警告（`i`），投影失败是错误（`!`），与提示条约定一致。
+            val error = identity is OfficialIdentityCodeState.ProjectionFailed
+            val foreground = if (error) AppColors.BadInk else AppColors.PrimaryInk
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -781,12 +804,17 @@ private fun IdentityCodeCard(
                     .background(AppColors.Sel)
                     .padding(horizontal = 12.dp, vertical = 16.dp),
             ) {
-                Text(
-                    identityFallbackHint(identity),
-                    color = AppColors.Ink2,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    StatusBadge(error = error, foreground = foreground)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        identityFallbackHint(identity),
+                        color = AppColors.Ink2,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -810,7 +838,7 @@ private fun identityHintColor(state: OfficialIdentityCodeState): Color = when (s
     OfficialIdentityCodeState.Loading -> AppColors.Ink3
 }
 
-private fun identityFallbackHint(state: OfficialIdentityCodeState): String = when (state) {
+internal fun identityFallbackHint(state: OfficialIdentityCodeState): String = when (state) {
     OfficialIdentityCodeState.Loading ->
         "正在等官方页面出码。首次进入需要先登录淘宝，通常要几秒。"
 
@@ -821,7 +849,8 @@ private fun identityFallbackHint(state: OfficialIdentityCodeState): String = whe
         "官方页面要求滑块或安全验证。点击卡片去官方网页完成验证，再回来展示条码。"
 
     is OfficialIdentityCodeState.ProjectionFailed ->
-        "没能从官方页面读到条码，官方页面可能改版了。点击卡片打开官方网页出示身份码。"
+        PickupCodePolicy.identityFailureHint(state.reason) +
+            "。点击卡片打开官方网页出示身份码。"
 
     is OfficialIdentityCodeState.Ready -> ""
 }
@@ -1067,13 +1096,4 @@ private fun HubNoticeRow(notice: HubNotice) {
             }
         }
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return current as? Activity
 }

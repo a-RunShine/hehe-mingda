@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app.pickup
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +57,26 @@ sealed interface PickupClipboardInspection {
     data object Unrecognized : PickupClipboardInspection
 
     data object TooLong : PickupClipboardInspection
+}
+
+/**
+ * 前台读取剪贴板这一步的结果。
+ *
+ * 「读失败」（没权限 / 被系统拒绝）和「剪贴板里没文字」必须分开：
+ * 读失败却说「剪贴板里没有文字」，等于把可重试的错误伪装成空态。
+ * 读取到的内容不写日志、不落盘，只在内存里过一遍。
+ */
+sealed interface ClipboardReadResult {
+    data class Text(val text: String) : ClipboardReadResult
+
+    data object Empty : ClipboardReadResult
+
+    data object Failed : ClipboardReadResult
+
+    companion object {
+        fun ofText(raw: String?): ClipboardReadResult =
+            if (raw.isNullOrBlank()) Empty else Text(raw)
+    }
 }
 
 enum class PickupMarkOutcome {
@@ -222,6 +243,8 @@ class DefaultPickupCoordinator(
         val extraction = try {
             bridge.extractPendingParcels()
         } catch (e: Exception) {
+            // 离开页面会取消同步协程：取消必须向上传，不能吞成一次失败结果。
+            if (e is CancellationException) throw e
             OfficialParcelExtraction.Failed(e.javaClass.simpleName)
         }
         when (extraction) {
@@ -330,13 +353,20 @@ class DefaultPickupCoordinator(
         val cleared = try {
             store.clear()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             ParcelClearResult.Failed(e.javaClass.simpleName)
         }
+        // 身份码等同取件凭据：Cookie 清掉之后必须把官方投影也复位，否则卡片上
+        // 还留着上一手的条码，看起来像没清掉。
         return@withLock when (cleared) {
-            is ParcelClearResult.Failed -> PickupClearOutcome.RecordsFailed(
-                reason = cleared.reason,
-                sessions = clearSessionsSafely(),
-            )
+            is ParcelClearResult.Failed -> {
+                val sessions = clearSessionsSafely()
+                officialBridge?.reload()
+                PickupClearOutcome.RecordsFailed(
+                    reason = cleared.reason,
+                    sessions = sessions,
+                )
+            }
 
             ParcelClearResult.Cleared -> {
                 records = emptyList()
@@ -344,7 +374,9 @@ class DefaultPickupCoordinator(
                 dismissedClipboard.clear()
                 corrupt = false
                 publishLocked()
-                PickupClearOutcome.Cleared(clearSessionsSafely())
+                val sessions = clearSessionsSafely()
+                officialBridge?.reload()
+                PickupClearOutcome.Cleared(sessions)
             }
         }
     }
@@ -353,6 +385,7 @@ class DefaultPickupCoordinator(
         val loaded = try {
             store.load()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             ParcelLoad.Corrupt(e.javaClass.simpleName)
         }
         when (loaded) {
@@ -478,6 +511,7 @@ class DefaultPickupCoordinator(
         try {
             sessionCleaner.clearPickupSessions()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             ScopedSessionClearResult.Failed(e.javaClass.simpleName)
         }
 

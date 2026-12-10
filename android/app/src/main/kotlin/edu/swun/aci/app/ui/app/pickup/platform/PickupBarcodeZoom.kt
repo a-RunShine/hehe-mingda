@@ -1,8 +1,5 @@
 package edu.swun.aci.app.ui.app.pickup.platform
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.view.WindowManager
 import androidx.compose.foundation.Image
@@ -10,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +36,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
 
 /**
  * 身份码条码图片：把官方页面投影出的原始字节解码显示。
@@ -57,13 +57,21 @@ fun PickupBarcodeImage(imageBytes: ByteArray, modifier: Modifier = Modifier) {
             contentScale = ContentScale.Fit,
         )
     } else {
-        Text(
-            "官方条码图片读取失败，请打开官方网页出示。",
-            color = AppColors.BadInk,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
+        // 纯白底配固定深墨：深色主题的浅色失败字在这里读不出来。
+        Row(
             modifier = modifier,
-        )
+            verticalAlignment = Alignment.Top,
+        ) {
+            StatusBadge(error = true, foreground = AppColors.BarcodeBadInk)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "官方条码图片读取失败，请打开官方网页出示。",
+                color = AppColors.BarcodeBadInk,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -76,10 +84,14 @@ fun PickupBarcodeImage(imageBytes: ByteArray, modifier: Modifier = Modifier) {
  * 页面保持纯白（[AppColors.BarcodeCanvas]）不跟深浅主题，方便驿站出库设备识别。
  */
 @Composable
-fun PickupBarcodeZoom(imageBytes: ByteArray?, onClose: () -> Unit) {
+fun PickupBarcodeZoom(
+    imageBytes: ByteArray?,
+    identity: OfficialIdentityCodeState,
+    onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val rootView = LocalView.current
-    val activity = context.findActivity()
+    val activity = context.findPickupActivity()
 
     DisposableEffect(activity, rootView) {
         val window = activity?.window
@@ -136,22 +148,31 @@ fun PickupBarcodeZoom(imageBytes: ByteArray?, onClose: () -> Unit) {
                     .padding(horizontal = 12.dp),
             )
         } else {
+            // 纯白底配固定深墨：深色主题的浅色墨字在这里读不出来。
+            // 错误态带图标徽，与提示条的 `!` / `i` 约定一致。
+            val error = identity is OfficialIdentityCodeState.ProjectionFailed ||
+                identity is OfficialIdentityCodeState.LoginRequired ||
+                identity is OfficialIdentityCodeState.ChallengeRequired
+            val foreground = if (error) AppColors.BarcodeBadInk else AppColors.BarcodeInk
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                StatusBadge(error = error, foreground = foreground)
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    "身份码正在重新加载…",
-                    color = AppColors.Ink,
+                    zoomTitle(identity),
+                    color = AppColors.BarcodeInk,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "返回驿站页稍候，等卡片重新显示出条码再点开。",
-                    color = AppColors.Ink3,
+                    zoomHint(identity),
+                    color = AppColors.BarcodeInkMuted,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
                 )
@@ -160,7 +181,7 @@ fun PickupBarcodeZoom(imageBytes: ByteArray?, onClose: () -> Unit) {
 
         Text(
             "关闭",
-            color = AppColors.Ink,
+            color = AppColors.BarcodeInk,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
@@ -174,7 +195,7 @@ fun PickupBarcodeZoom(imageBytes: ByteArray?, onClose: () -> Unit) {
 
         Text(
             "屏幕亮度已调至最高，并保持常亮",
-            color = AppColors.Ink3,
+            color = AppColors.BarcodeInkMuted,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -186,11 +207,26 @@ fun PickupBarcodeZoom(imageBytes: ByteArray?, onClose: () -> Unit) {
     }
 }
 
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return current as? Activity
+private fun zoomTitle(identity: OfficialIdentityCodeState): String = when (identity) {
+    is OfficialIdentityCodeState.Ready -> "身份码正在重新加载…"
+    OfficialIdentityCodeState.Loading -> "身份码正在重新加载…"
+    OfficialIdentityCodeState.LoginRequired -> "需要先登录淘宝"
+    OfficialIdentityCodeState.ChallengeRequired -> "需要完成安全验证"
+    is OfficialIdentityCodeState.ProjectionFailed -> "条码投影失败"
+}
+
+private fun zoomHint(identity: OfficialIdentityCodeState): String = when (identity) {
+    OfficialIdentityCodeState.Loading,
+    is OfficialIdentityCodeState.Ready,
+    -> "返回驿站页稍候，等卡片重新显示出条码再点开。"
+
+    OfficialIdentityCodeState.LoginRequired ->
+        "返回驿站页，点卡片去官方网页登录淘宝，登录成功后再点开。"
+
+    OfficialIdentityCodeState.ChallengeRequired ->
+        "返回驿站页，点卡片去官方网页完成滑块验证后再点开。"
+
+    is OfficialIdentityCodeState.ProjectionFailed ->
+        edu.swun.aci.app.ui.app.pickup.PickupCodePolicy.identityFailureHint(identity.reason) +
+            "。返回驿站页，点卡片打开官方网页出示。"
 }

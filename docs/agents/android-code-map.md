@@ -60,6 +60,23 @@
 | 轻提示 | `android/app/.../ui/app/popup/Snackbar.kt` |
 | 弹窗源码契约 | `tests/test_android_popup_host.py`、`test_android_popup_migrations.py`、`test_android_popup_contract.py` |
 
+## 快递驿站取件码（#11 / #12 / #13 / #14）
+
+纯 Kotlin 核心在 `pickup/` 根目录（禁 `android.*`，见 `tests/test_android_pickup_core.py`），
+Android 适配在 `pickup/platform/`，调试页 `PickupCodeScreen.kt` 例外。术语以 `GLOSSARY.md`
+「快递取件」为准，架构见 `docs/adr/0017-pickup-code-identity-display.md`。
+
+| 关心什么 | 先看 |
+|---|---|
+| 协调器（两态统计、合并只新增、清空复位投影） | `android/app/.../ui/app/pickup/PickupCoordinator.kt` |
+| 上游唯一来源（地址/白名单/探测脚本/快照解析/稳定性） | `android/app/.../ui/app/pickup/PickupOfficialConfig.kt` |
+| 共用文本规则（取件码/驿站/快递公司） | `android/app/.../ui/app/pickup/ParcelTextRules.kt` |
+| 加密存储（`Dispatchers.IO`）、记录模型、端口 | `android/app/.../ui/app/pickup/ParcelFileStore.kt`、`ParcelRecord.kt`、`PickupPorts.kt` |
+| 受控 WebView 桥（投影/同步/跨域裁剪/渲染进程退出） | `android/app/.../ui/app/pickup/platform/TaobaoIdentityWebBridge.kt` |
+| 聚合页、大码页、平台小件 | `android/app/.../ui/app/pickup/platform/PickupHubScreen.kt`、`PickupBarcodeZoom.kt`、`PickupPlatformUi.kt` |
+| 分享入口富文本读取（`getCharSequenceExtra`） | `android/app/.../MainActivity.kt` 的 `applySharedText` |
+| JVM 单测 | `android/app/src/test/.../ui/app/pickup/` |
+
 ## 功能引导
 
 | 关心什么 | 先看 |

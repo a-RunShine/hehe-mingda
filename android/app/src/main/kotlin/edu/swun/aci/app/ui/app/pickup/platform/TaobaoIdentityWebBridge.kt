@@ -1,9 +1,9 @@
 package edu.swun.aci.app.ui.app.pickup.platform
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -19,6 +20,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import edu.swun.aci.app.ui.app.pickup.BarcodeRect
 import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
 import edu.swun.aci.app.ui.app.pickup.OfficialParcelExtraction
 import edu.swun.aci.app.ui.app.pickup.OfficialPickupWebBridge
@@ -28,6 +30,7 @@ import edu.swun.aci.app.ui.app.pickup.PickupOfficialConfig
 import edu.swun.aci.app.ui.app.pickup.WaitingPickupSnapshot
 import edu.swun.aci.app.web.WebViewProfile
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +86,7 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
     private var waitingHost: ViewGroup? = null
     private var waitingContinuation: CancellableContinuation<OfficialParcelExtraction>? = null
     private var waitingNoiseSeen: Boolean = false
+    private var waitingStableEmptyCount: Int = 0
     private var waitingStartedAtMillis: Long = 0L
 
     private val waitingTimeoutRunnable = Runnable {
@@ -197,14 +201,31 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
         }
         waitingContinuation = continuation
         waitingNoiseSeen = false
+        waitingStableEmptyCount = 0
         waitingStartedAtMillis = SystemClock.elapsedRealtime()
         continuation.invokeOnCancellation { handler.post { cancelWaitingExtraction() } }
 
-        val view = createWaitingWebView()
-        waitingWebView = view
-        attachOffscreen(view)
-        view.loadUrl(PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL)
-        handler.postDelayed(waitingTimeoutRunnable, WAITING_TIMEOUT_MILLIS)
+        // WebView 创建或加载抛异常时不能把 continuation 晾在一边：
+        // 清掉挂起状态并如实失败，否则下一次同步永远卡在 "sync-already-running"。
+        try {
+            val view = createWaitingWebView()
+            waitingWebView = view
+            attachOffscreen(view)
+            view.loadUrl(PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL)
+            handler.postDelayed(waitingTimeoutRunnable, WAITING_TIMEOUT_MILLIS)
+        } catch (e: Exception) {
+            if (e is CancellationException) {
+                waitingContinuation = null
+                cleanupWaitingExtraction()
+                throw e
+            }
+            val pending = waitingContinuation
+            waitingContinuation = null
+            cleanupWaitingExtraction()
+            if (pending != null && pending.isActive) {
+                pending.resume(OfficialParcelExtraction.Failed("waiting-page-create-failed"))
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -263,6 +284,18 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
                     )
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean {
+                // 渲染进程崩溃：App 不跟随崩溃；结束这次同步并如实失败，
+                // 由调用方决定是否让用户重试或回官方网页。
+                finishWaitingExtraction(
+                    OfficialParcelExtraction.Failed("waiting-renderer-gone"),
+                )
+                return true
+            }
         }
 
         webChromeClient = object : WebChromeClient() {
@@ -282,6 +315,8 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
     private fun handleWaitingProbe(result: String?) {
         if (released || waitingContinuation == null) return
         if (result == null || result == PickupOfficialConfig.PROBE_PENDING) {
+            // 页面还没渲染好：稳定性计数清零，继续轮询直到超时。
+            waitingStableEmptyCount = 0
             val elapsed = SystemClock.elapsedRealtime() - waitingStartedAtMillis
             if (elapsed >= WAITING_READY_TIMEOUT_MILLIS) {
                 finishWaitingExtraction(
@@ -307,7 +342,7 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
                 val snapshot = PickupOfficialConfig.parseWaitingSnapshot(
                     result.removePrefix(PickupOfficialConfig.PROBE_SNAPSHOT),
                 )
-                finishWaitingExtraction(snapshot.toExtraction(waitingNoiseSeen))
+                handleWaitingSnapshot(snapshot)
             }
 
             result.startsWith(PickupOfficialConfig.PROBE_ERROR) ->
@@ -318,6 +353,57 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
             else -> finishWaitingExtraction(
                 OfficialParcelExtraction.Failed("waiting-probe-unknown"),
             )
+        }
+    }
+
+    /**
+     * 待取页快照 → 同步结果。
+     *
+     * 明确空态（命中「暂无待取」）立即下结论；推断空（只有通用关键词，多半是
+     * 首个探针的页面骨架）必须攒够连续稳定性才下结论，否则继续 2s 轮询，
+     * 等包裹出现或超时 settled。
+     */
+    private fun handleWaitingSnapshot(snapshot: WaitingPickupSnapshot) {
+        when (snapshot) {
+            is WaitingPickupSnapshot.Parsed -> {
+                waitingStableEmptyCount = 0
+                finishWaitingExtraction(snapshot.toExtraction(waitingNoiseSeen))
+            }
+
+            is WaitingPickupSnapshot.Empty -> {
+                if (snapshot.explicit) {
+                    waitingStableEmptyCount = 0
+                    finishWaitingExtraction(snapshot.toExtraction(waitingNoiseSeen))
+                    return
+                }
+                waitingStableEmptyCount += 1
+                val elapsed = SystemClock.elapsedRealtime() - waitingStartedAtMillis
+                when {
+                    PickupOfficialConfig.shouldConcludeEmpty(
+                        waitingStableEmptyCount,
+                        elapsed,
+                    ) -> finishWaitingExtraction(
+                        OfficialParcelExtraction.Extracted(
+                            parcels = emptyList(),
+                            secondaryNoiseIgnored = snapshot.noiseIgnored || waitingNoiseSeen,
+                        ),
+                    )
+
+                    elapsed >= WAITING_READY_TIMEOUT_MILLIS -> finishWaitingExtraction(
+                        OfficialParcelExtraction.Failed("waiting-page-timeout"),
+                    )
+
+                    else -> handler.postDelayed(
+                        waitingProbeRunnable,
+                        PickupOfficialConfig.PROBE_INTERVAL_MILLIS,
+                    )
+                }
+            }
+
+            is WaitingPickupSnapshot.Failed -> {
+                waitingStableEmptyCount = 0
+                finishWaitingExtraction(snapshot.toExtraction(waitingNoiseSeen))
+            }
         }
     }
 
@@ -372,23 +458,15 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
 
     /** 临时 WebView 需要一个窗口宿主才会稳定执行脚本；挂在 decorView 上但不可见。 */
     private fun attachOffscreen(view: WebView) {
-        val parent = findActivity()?.window?.decorView as? ViewGroup ?: return
+        val parent = context.findPickupActivity()?.window?.decorView as? ViewGroup ?: return
         view.visibility = View.INVISIBLE
         try {
             parent.addView(view, ViewGroup.LayoutParams(1, 1))
             waitingHost = parent
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             waitingHost = null
         }
-    }
-
-    private fun findActivity(): Activity? {
-        var current: Context? = context
-        while (current is ContextWrapper) {
-            if (current is Activity) return current
-            current = current.baseContext
-        }
-        return current as? Activity
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -453,6 +531,33 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
                     failProjection("official-page-http-error")
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean {
+                // 渲染进程崩溃：App 不跟随崩溃；安全拆掉已死的渲染实例，
+                // 卡片回落到官方网页，不展示空白或过期条码。
+                handler.removeCallbacks(probeRunnable)
+                pageLoadedAtMillis = 0L
+                lastReadyBytes = null
+                val dead = webView
+                webView = null
+                if (dead != null) {
+                    try {
+                        dead.stopLoading()
+                        dead.loadUrl("about:blank")
+                        dead.removeAllViews()
+                        dead.clearHistory()
+                        dead.destroy()
+                    } catch (_: Exception) {
+                        // 已死的实例拆不动也无妨：状态已置失败，不再碰它。
+                    }
+                }
+                _identityCode.value =
+                    OfficialIdentityCodeState.ProjectionFailed("网页渲染进程意外退出")
+                return true
+            }
         }
         // 官方页面的脚本弹窗照常工作；多窗口已关闭，不实现 onCreateWindow。
         webChromeClient = WebChromeClient()
@@ -505,19 +610,16 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
                 val bytes = decodeImageDataUrl(
                     result.removePrefix(PickupOfficialConfig.PROBE_READY),
                 )
-                when {
-                    bytes == null || bytes.isEmpty() ->
-                        _identityCode.value =
-                            OfficialIdentityCodeState.ProjectionFailed("barcode-image-decode-failed")
+                publishBarcodeBytes(bytes)
+            }
 
-                    // 同一张图不重复推送，避免卡片每 2 秒重新解码一遍。
-                    lastReadyBytes?.contentEquals(bytes) == true -> Unit
-
-                    else -> {
-                        lastReadyBytes = bytes
-                        _identityCode.value = OfficialIdentityCodeState.Ready(bytes)
-                    }
-                }
+            result.startsWith(PickupOfficialConfig.PROBE_RECT) -> {
+                // 跨域图片读不出像素：从 WebView 已渲染的像素里裁同一块。
+                // 不额外发请求、不做 OCR、不按数字重画条码。
+                val rect = PickupOfficialConfig.parseBarcodeRect(
+                    result.removePrefix(PickupOfficialConfig.PROBE_RECT),
+                )
+                publishBarcodeBytes(rect?.let { cropWebViewRect(it) })
             }
 
             result.startsWith(PickupOfficialConfig.PROBE_ERROR) -> {
@@ -527,11 +629,63 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
         }
     }
 
+    /** 同一张图不重复推送，避免卡片每 2 秒重新解码一遍。 */
+    private fun publishBarcodeBytes(bytes: ByteArray?) {
+        when {
+            // 跨域且当前视口裁不出来：如实失败，不碰数字、不重画。
+            bytes == null || bytes.isEmpty() ->
+                _identityCode.value =
+                    OfficialIdentityCodeState.ProjectionFailed(
+                        "official-barcode-cross-origin-unavailable",
+                    )
+
+            lastReadyBytes?.contentEquals(bytes) == true -> Unit
+
+            else -> {
+                lastReadyBytes = bytes
+                _identityCode.value = OfficialIdentityCodeState.Ready(bytes)
+            }
+        }
+    }
+
+    /**
+     * 按官方视口矩形从当前 WebView 像素里裁条码。
+     *
+     * 视口不可用（宽高为 0）或裁剪失败时返回 null，调用方回落到
+     * 「官方条码跨域且当前不可裁剪」的诚实失败。
+     */
+    private fun cropWebViewRect(rect: BarcodeRect): ByteArray? {
+        val view = webView ?: return null
+        if (view.width <= 0 || view.height <= 0) return null
+        return try {
+            val full = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(full))
+            var left = (rect.left * rect.dpr).toInt()
+            var top = (rect.top * rect.dpr).toInt()
+            var width = (rect.width * rect.dpr).toInt()
+            var height = (rect.height * rect.dpr).toInt()
+            if (width <= 0 || height <= 0) return null
+            left = left.coerceIn(0, full.width - 1)
+            top = top.coerceIn(0, full.height - 1)
+            width = width.coerceAtMost(full.width - left)
+            height = height.coerceAtMost(full.height - top)
+            if (width <= 0 || height <= 0) return null
+            val cropped = Bitmap.createBitmap(full, left, top, width, height)
+            val out = java.io.ByteArrayOutputStream()
+            if (!cropped.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
+    }
+
     private fun decodeJsString(raw: String?): String? {
         if (raw.isNullOrBlank() || raw == "null") return null
         return try {
             JSONTokener(raw).nextValue() as? String
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             null
         }
     }

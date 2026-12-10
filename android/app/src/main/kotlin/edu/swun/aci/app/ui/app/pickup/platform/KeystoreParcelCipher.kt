@@ -3,6 +3,7 @@ package edu.swun.aci.app.ui.app.pickup.platform
 import android.content.Context
 import android.util.Log
 import com.google.crypto.tink.Aead
+import kotlinx.coroutines.CancellationException
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
@@ -46,6 +47,7 @@ class KeystoreParcelCipher(context: Context) : ParcelCipher {
                 .clear()
                 .commit()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             Log.w(TAG, "清理包裹记录 Keyset 失败：${e.javaClass.simpleName}")
         }
         try {
@@ -53,6 +55,7 @@ class KeystoreParcelCipher(context: Context) : ParcelCipher {
             keyStore.load(null)
             if (keyStore.containsAlias(MASTER_KEY_ALIAS)) keyStore.deleteEntry(MASTER_KEY_ALIAS)
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             Log.w(TAG, "删除包裹记录主密钥失败：${e.javaClass.simpleName}")
         }
     }

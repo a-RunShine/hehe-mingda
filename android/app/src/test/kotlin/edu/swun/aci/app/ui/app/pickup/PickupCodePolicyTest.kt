@@ -247,6 +247,42 @@ class PickupCodePolicyTest {
     }
 
     @Test
+    fun `上游地址与白名单的唯一来源是OfficialConfig_别名保持一致`() {
+        assertEquals(PickupOfficialConfig.TAOBAO_IDENTITY_URL, PickupCodePolicy.TAOBAO_IDENTITY_URL)
+        assertEquals(PickupOfficialConfig.CAINIAO_IDENTITY_URL, PickupCodePolicy.CAINIAO_IDENTITY_URL)
+        assertEquals(
+            PickupOfficialConfig.TAOBAO_WAITING_PICKUP_URL,
+            PickupCodePolicy.TAOBAO_WAITING_PICKUP_URL,
+        )
+        assertEquals(
+            PickupOfficialConfig.COMBINED_PICKUP_URL_BASE,
+            PickupCodePolicy.COMBINED_PICKUP_URL_BASE,
+        )
+        assertEquals(PickupOfficialConfig.YISHOUFA_PACKAGE, PickupCodePolicy.YISHOUFA_PACKAGE)
+        assertEquals(PickupOfficialConfig.COOKIE_PROBE_URLS, PickupCodePolicy.cookieProbeUrls())
+    }
+
+    @Test
+    fun `投影失败原因给出中文前缀并附原代号`() {
+        assertEquals(
+            "官方页面上没找到条码，可能改版了（official-barcode-not-found）",
+            PickupCodePolicy.identityFailureHint("official-barcode-not-found"),
+        )
+        assertEquals(
+            "官方条码跨域且当前不可裁剪（official-barcode-cross-origin-unavailable）",
+            PickupCodePolicy.identityFailureHint("official-barcode-cross-origin-unavailable"),
+        )
+        assertEquals(
+            "网页渲染进程意外退出",
+            PickupCodePolicy.identityFailureHint("网页渲染进程意外退出"),
+        )
+        assertEquals(
+            "官方页面投影失败（weird-code）",
+            PickupCodePolicy.identityFailureHint("weird-code"),
+        )
+    }
+
+    @Test
     fun `Cookie探测入口覆盖两个主页面与登录主机`() {
         val urls = PickupCodePolicy.cookieProbeUrls()
         assertTrue(urls.any { it.contains("page.cainiao.com") })

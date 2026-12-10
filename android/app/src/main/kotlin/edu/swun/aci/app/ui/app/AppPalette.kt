@@ -286,6 +286,17 @@ data class AppPalette(
      * `tests/test_android_color_module.py`），静态白没有必须新增字段的理由。
      */
     val barcodeCanvas: Color get() = Color.White
+
+    /**
+     * 纯白条码底上的固定深墨三档：正文 / 次级说明 / 失败提示。
+     *
+     * 纯白底不跟主题，压在上面的字也不能跟主题——深色那套浅墨字
+     * （`ink` / `ink3` / `badInk`）在纯白上对比度不够。取值与浅色三档一致，
+     * 同样做成派生属性，不占构造参数槽。
+     */
+    val barcodeInk: Color get() = Color(0xFF101318)
+    val barcodeInkMuted: Color get() = Color(0xFF626C7C)
+    val barcodeBadInk: Color get() = Color(0xFF7D2018)
 }
 
 /**

@@ -1,13 +1,12 @@
 package edu.swun.aci.app.ui.app.pickup
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -56,6 +55,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.pickup.platform.PickupCookieCleaner
+import edu.swun.aci.app.ui.app.pickup.platform.YISHOUFA_INSTALL_HINT
+import edu.swun.aci.app.ui.app.pickup.platform.findPickupActivity
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.web.WebViewProfile
@@ -72,7 +73,7 @@ import edu.swun.aci.app.web.WebViewProfile
 fun PickupCodeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val rootView = LocalView.current
-    val activity = context.findActivity()
+    val activity = context.findPickupActivity()
     val popups = LocalPopupController.current
 
     val holder = remember { PickupWebViewHolder() }
@@ -297,6 +298,28 @@ fun PickupCodeScreen(onBack: () -> Unit) {
                                 error = false,
                             )
                         },
+                        onRenderProcessGone = {
+                            // 渲染进程崩溃：App 不跟随崩溃；拆掉已死的实例并如实提示，
+                            // 用户点刷新（holder 已空，不会误操作野指针）或离开重进。
+                            pageLoaded = false
+                            pageFailed = true
+                            notice = PickupNotice(
+                                "官方网页渲染进程意外退出，已停止加载。点右上角「刷新」重试。",
+                                error = true,
+                            )
+                            holder.view?.let { dead ->
+                                try {
+                                    dead.stopLoading()
+                                    dead.loadUrl("about:blank")
+                                    dead.removeAllViews()
+                                    dead.clearHistory()
+                                    dead.destroy()
+                                } catch (_: Exception) {
+                                    // 已死的实例拆不动也无妨：状态已置失败，不再碰它。
+                                }
+                            }
+                            holder.view = null
+                        },
                     ).also { holder.view = it }
                 },
                 // 离开页面即销毁渲染内容；顺序与离屏探针一致：停加载 → about:blank → 移除子视图 → 销毁。
@@ -384,12 +407,12 @@ fun PickupCodeScreen(onBack: () -> Unit) {
                                     launchIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     context.startActivity(launchIntent)
                                 } catch (_: Exception) {
-                                    notice = PickupNotice(PICKUP_INSTALL_HINT, error = true)
+                                    notice = PickupNotice(YISHOUFA_INSTALL_HINT, error = true)
                                 }
                             }
 
                             YishoufaLaunch.NEED_INSTALL ->
-                                notice = PickupNotice(PICKUP_INSTALL_HINT, error = true)
+                                notice = PickupNotice(YISHOUFA_INSTALL_HINT, error = true)
                         }
                     },
                 )
@@ -399,9 +422,6 @@ fun PickupCodeScreen(onBack: () -> Unit) {
 }
 
 private const val COMBINED_DIALOG_ID = "pickup.combined.station"
-
-private const val PICKUP_INSTALL_HINT =
-    "没找到驿收发 App。可以到应用商店安装，或在微信里搜索「驿收发」小程序后再出示身份码。"
 
 private class PickupWebViewHolder {
     var view: WebView? = null
@@ -422,6 +442,7 @@ private fun createPickupWebView(
     onLoaded: () -> Unit,
     onMainFrameError: () -> Unit,
     onBlockedNavigation: () -> Unit,
+    onRenderProcessGone: () -> Unit,
 ): WebView = WebView(context).apply {
     // 配置只有一份来源；这里只补取件码模式需要的显式收紧。
     WebViewProfile.apply(this)
@@ -466,6 +487,15 @@ private fun createPickupWebView(
         ) {
             val status = errorResponse?.statusCode ?: return
             if (request?.isForMainFrame == true && status >= 400) onMainFrameError()
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView?,
+            detail: RenderProcessGoneDetail?,
+        ): Boolean {
+            // 由调用方拆掉已死实例并提示；返回 true 表示已接管，App 不崩溃。
+            onRenderProcessGone()
+            return true
         }
     }
     // 让官方页面的脚本弹窗正常工作；不实现 onCreateWindow，因为多窗口已关闭。
@@ -706,13 +736,4 @@ private fun PickupActionButton(
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return current as? Activity
 }

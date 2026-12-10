@@ -2294,9 +2294,10 @@ class MainActivity : ComponentActivity() {
     private fun applySharedText(intent: Intent?) {
         if (intent == null) return
         val text = try {
-            intent.getStringExtra(Intent.EXTRA_TEXT)
+            // 富文本分享（Spanned）用 getStringExtra 会直接丢掉：读 CharSequence 再转纯文本。
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         } catch (_: Exception) {
-            // extra 不是字符串（异常调用）：按不可用处理，不让它崩溃。
+            // extra 不是文本（异常调用）：按不可用处理，不让它崩溃。
             null
         }
         when (

@@ -62,19 +62,8 @@ object ParcelNotificationParser {
     /** 从匹配到的「标签 + 码列表」里逐个抠出候选码。 */
     private val CODE_ONLY = Regex(CODE_BODY)
 
-    private val STATION_PATTERNS = listOf(
-        Regex(
-            "(?:(?:已)?放至|(?:已)?放到|(?:已)?放在|(?:已)?存放至|(?:已)?到达|(?:已)?到|至)\\s*" +
-                "([\\u4e00-\\u9fa5A-Za-z0-9·（）()\\-]{2,24}?" +
-                "(?:快递驿站|驿站|快递柜|服务站|网点|站点|寄存点|代收点))",
-        ),
-        Regex("(?:驿站|网点|站点|寄存点|代收点)\\s*[:：]\\s*([^\\s，,。；;]{2,24})"),
-    )
-
-    private val COURIERS = listOf(
-        "顺丰", "圆通", "中通", "申通", "韵达", "极兔", "邮政", "EMS", "京东", "丹鸟",
-        "德邦", "百世", "天天", "宅急送", "丰网",
-    )
+    // 驿站 / 快递公司 / 码合法性只有一份真相，见 [ParcelTextRules]；这里只留
+    // 通知文本特有的「标签 + 码列表」正则（上下文是整段 prose，与待取页卡片不同）。
 
     fun parse(text: String): PickupParseResult {
         if (text.isBlank()) return PickupParseResult.Empty
@@ -103,22 +92,9 @@ object ParcelNotificationParser {
     }
 
     /** 位数太少/太多或混入非数字字符的候选码不算识别成功。 */
-    private fun validCode(raw: String): String? {
-        val normalized = ParcelCodes.normalize(raw)
-        if (normalized.any { !(it.isDigit() || it == '-') }) return null
-        val digits = normalized.count { it.isDigit() }
-        if (digits !in 4..12) return null
-        return normalized
-    }
+    private fun validCode(raw: String): String? = ParcelTextRules.validPickupCode(raw)
 
-    private fun stationOf(text: String): String? {
-        for (pattern in STATION_PATTERNS) {
-            val value = pattern.find(text)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrEmpty()) return value
-        }
-        return null
-    }
+    private fun stationOf(text: String): String? = ParcelTextRules.stationOf(text)
 
-    private fun courierOf(text: String): String? =
-        COURIERS.firstOrNull { text.contains(it, ignoreCase = true) }
+    private fun courierOf(text: String): String? = ParcelTextRules.courierOf(text)
 }

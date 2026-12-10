@@ -1,6 +1,9 @@
 package edu.swun.aci.app.ui.app.pickup
 
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -21,44 +24,49 @@ class ParcelFileStore(
 
     private val file: File get() = File(directory, DEFAULT_FILE_NAME)
 
-    override suspend fun load(): ParcelLoad {
+    // 文件与加解密 IO 一律走 Dispatchers.IO：调用方在主线程同步/清空时
+    // 不会把界面卡住；取消必须向上传，不能吞成损坏或失败结果。
+    override suspend fun load(): ParcelLoad = withContext(Dispatchers.IO) {
         val target = file
-        if (!target.isFile) return ParcelLoad.Absent
-        return try {
+        if (!target.isFile) return@withContext ParcelLoad.Absent
+        try {
             val plain = cipher.decrypt(target.readBytes())
             val payload = json.decodeFromString(
                 ParcelPayload.serializer(),
                 plain.toString(Charsets.UTF_8),
             )
             if (payload.version != FORMAT_VERSION) {
-                return ParcelLoad.Corrupt("unsupported-version")
+                return@withContext ParcelLoad.Corrupt("unsupported-version")
             }
             ParcelLoad.Loaded(payload.records.map { it.toRecord() })
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             // 只记异常类型，不把密文或明文写进日志。
             ParcelLoad.Corrupt(e.javaClass.simpleName)
         }
     }
 
-    override suspend fun save(records: List<ParcelRecord>): ParcelSaveResult {
-        return try {
-            if (!directory.isDirectory && !directory.mkdirs()) {
-                return ParcelSaveResult.Failed("mkdir-failed")
+    override suspend fun save(records: List<ParcelRecord>): ParcelSaveResult =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!directory.isDirectory && !directory.mkdirs()) {
+                    return@withContext ParcelSaveResult.Failed("mkdir-failed")
+                }
+                val payload = ParcelPayload(FORMAT_VERSION, records.map(ParcelDto::from))
+                val plain = json
+                    .encodeToString(ParcelPayload.serializer(), payload)
+                    .toByteArray(Charsets.UTF_8)
+                val sealed = cipher.encrypt(plain)
+                writeAtomically(sealed)
+                ParcelSaveResult.Saved
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                ParcelSaveResult.Failed(e.javaClass.simpleName)
             }
-            val payload = ParcelPayload(FORMAT_VERSION, records.map(ParcelDto::from))
-            val plain = json
-                .encodeToString(ParcelPayload.serializer(), payload)
-                .toByteArray(Charsets.UTF_8)
-            val sealed = cipher.encrypt(plain)
-            writeAtomically(sealed)
-            ParcelSaveResult.Saved
-        } catch (e: Exception) {
-            ParcelSaveResult.Failed(e.javaClass.simpleName)
         }
-    }
 
-    override suspend fun clear(): ParcelClearResult {
-        return try {
+    override suspend fun clear(): ParcelClearResult = withContext(Dispatchers.IO) {
+        try {
             val temp = tempFile()
             if (temp.exists()) temp.delete()
             if (file.exists() && !file.delete()) {
@@ -67,6 +75,7 @@ class ParcelFileStore(
                 ParcelClearResult.Cleared
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             ParcelClearResult.Failed(e.javaClass.simpleName)
         }
     }

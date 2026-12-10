@@ -150,6 +150,15 @@ class PickupOfficialIdentityTest {
     }
 
     @Test
+    fun `一键清空后官方投影桥被复位_卡片不留上一手条码`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+        harness.coordinator.clearAll()
+        // Cookie 清理之后 reload：投影回到 Loading 再按登录态重出，不过期残留。
+        assertEquals(1, (harness.official as FakeOfficialBridge).reloads)
+    }
+
+    @Test
     fun `导航白名单与外部scheme不变式仍然成立`() {
         assertEquals(
             PickupNavigationDecision.ALLOW,

@@ -1,9 +1,11 @@
 package edu.swun.aci.app.ui.app.pickup
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -19,21 +21,27 @@ class PickupCoordinatorTest {
     ) : ParcelStore {
         var saveResult: ParcelSaveResult = ParcelSaveResult.Saved
         var clearResult: ParcelClearResult = ParcelClearResult.Cleared
+        var loadThrowable: Throwable? = null
+        var saveThrowable: Throwable? = null
+        var clearThrowable: Throwable? = null
         var saved: List<ParcelRecord> = emptyList()
         var loadCalls: Int = 0
 
         override suspend fun load(): ParcelLoad {
             loadCalls += 1
+            loadThrowable?.let { throw it }
             return loadResult
         }
 
         override suspend fun save(records: List<ParcelRecord>): ParcelSaveResult {
+            saveThrowable?.let { throw it }
             if (saveResult is ParcelSaveResult.Failed) return saveResult
             saved = records
             return ParcelSaveResult.Saved
         }
 
         override suspend fun clear(): ParcelClearResult {
+            clearThrowable?.let { throw it }
             if (clearResult is ParcelClearResult.Cleared) {
                 saved = emptyList()
                 loadResult = ParcelLoad.Absent
@@ -238,6 +246,57 @@ class PickupCoordinatorTest {
             outcome,
         )
         assertTrue(harness.coordinator.state.value.items.isEmpty())
+    }
+
+    @Test
+    fun `存储抛取消异常时直接传播_不吞成失败结果`() = runBlocking {
+        val harness = Harness()
+        harness.coordinator.load()
+
+        harness.store.saveThrowable = CancellationException("leaving-screen")
+        try {
+            harness.coordinator.importNotification("取件码：0000，请到南区驿站取件。")
+            fail("取消异常必须直接传播，不能被协调器吞掉")
+        } catch (e: CancellationException) {
+            assertEquals("leaving-screen", e.message)
+        }
+        // 取消不写内存状态：界面不会看到一条其实没落盘的记录。
+        assertTrue(harness.coordinator.state.value.items.isEmpty())
+
+        // 同步入口同样不得把取消吞成失败结果。
+        val syncBridge = object : OfficialPickupWebBridge {
+            override val identityCode =
+                kotlinx.coroutines.flow.MutableStateFlow<OfficialIdentityCodeState>(
+                    OfficialIdentityCodeState.Loading,
+                )
+            override fun reload() = Unit
+            override suspend fun extractPendingParcels(): OfficialParcelExtraction {
+                throw CancellationException("sync-cancelled")
+            }
+        }
+        val syncCoordinator = DefaultPickupCoordinator(
+            harness.store,
+            harness.cleaner,
+            now = { harness.clock },
+            officialBridge = syncBridge,
+        )
+        syncCoordinator.load()
+        try {
+            syncCoordinator.sync()
+            fail("同步里的取消异常必须直接传播")
+        } catch (e: CancellationException) {
+            assertEquals("sync-cancelled", e.message)
+        }
+    }
+
+    @Test
+    fun `剪贴板读取结果区分空与失败`() {
+        assertEquals(ClipboardReadResult.Empty, ClipboardReadResult.ofText(null))
+        assertEquals(ClipboardReadResult.Empty, ClipboardReadResult.ofText("  \n "))
+        assertEquals(
+            ClipboardReadResult.Text("取件码：0000"),
+            ClipboardReadResult.ofText("取件码：0000"),
+        )
     }
 
     @Test

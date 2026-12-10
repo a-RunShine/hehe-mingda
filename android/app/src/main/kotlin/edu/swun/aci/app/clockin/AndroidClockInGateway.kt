@@ -1,18 +1,25 @@
 package edu.swun.aci.app.clockin
 
 import android.content.Context
+import android.util.Log
 import edu.swun.aci.clockin.ClockInGateway
 import edu.swun.aci.clockin.ClockInHumanReason
 import edu.swun.aci.clockin.ClockInPoint
 import edu.swun.aci.clockin.ClockInRecord
+import edu.swun.aci.clockin.ClockInSessionExpired
 import edu.swun.aci.clockin.ClockInStatusFacts
 import edu.swun.aci.clockin.ClockInTriggerResult
 import edu.swun.aci.clockin.ClockInWindow
+import edu.swun.aci.clockin.ClockInWindowUnavailable
 import edu.swun.aci.signer.session.HumanReason
 import edu.swun.aci.signer.session.SiteReadiness
 import edu.swun.aci.app.web.ProbeReply
+import java.security.GeneralSecurityException
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,9 +35,14 @@ import org.json.JSONObject
  * needclock/isclock」做保守提取；提取不到就返回 null / 让模块转 `WINDOW_NOT_PUBLISHED`
  * 或 `Failed`，**不猜一个时间**。
  */
-class AndroidClockInGateway(context: Context) : ClockInGateway {
+class AndroidClockInGateway internal constructor(
+    private val session: ClockInPageSession,
+    private val logger: (String) -> Unit = { msg -> Log.w(TAG, msg) },
+) : ClockInGateway {
 
-    private val session = GyglxtPageSession(context.applicationContext)
+    constructor(context: Context) : this(GyglxtPageSession(context.applicationContext))
+
+    private var ssoRefreshAttempted = false
 
     override suspend fun readiness(): SiteReadiness = when (val loaded = session.ensureLoaded()) {
         GyglxtPageSession.LoadResult.Ready -> SiteReadiness.Ready
@@ -45,29 +57,129 @@ class AndroidClockInGateway(context: Context) : ClockInGateway {
     }
 
     override suspend fun window(today: LocalDate): ClockInWindow? {
-        val reply = session.evaluate(GyglxtScripts::window)
-        val payload = payloadOf(reply)
-            ?: throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段查询超时或页面已刷新")
-        val code = codeOf(payload)
-            ?: throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段回包缺少业务 code")
+        val payload = evaluateWithSsoRetry(
+            actionName = "时段查询",
+            buildScript = GyglxtScripts::window,
+            onMissingPayload = {
+                logger("时段查询超时或页面已刷新")
+                throw ClockInWindowUnavailable("时段查询超时或页面已刷新")
+            },
+        )
+        val code = codeOf(payload) ?: run {
+            logger("时段回包缺少业务 code")
+            throw ClockInWindowUnavailable("时段回包缺少业务 code")
+        }
         if (code != 0) {
-            throw edu.swun.aci.clockin.ClockInWindowUnavailable("时段查询返回 code=$code")
+            val msg = messageOf(payload)
+            logger("时段查询失败：code=$code, msg=$msg")
+            throw ClockInWindowUnavailable("时段查询返回 code=$code（$msg）")
         }
         // code == 0 但解析不到时段 = 服务端明确说今天没有时段（周末 / 节假日）。
         return parseWindow(payload)
     }
 
     override suspend fun status(): ClockInStatusFacts {
-        val reply = session.evaluate(GyglxtScripts::status)
-        val payload = payloadOf(reply) ?: throw IllegalStateException("晚打卡状态查询超时")
-        if (codeOf(payload)?.let { it != 0 } == true) {
-            throw IllegalStateException("晚打卡状态查询失败")
+        val payload = evaluateWithSsoRetry(
+            actionName = "晚打卡状态查询",
+            buildScript = GyglxtScripts::status,
+            onMissingPayload = {
+                logger("晚打卡状态查询超时")
+                throw IllegalStateException("晚打卡状态查询超时")
+            },
+        )
+        val code = codeOf(payload)
+        if (code != null && code != 0) {
+            val msg = messageOf(payload)
+            logger("晚打卡状态查询失败：code=$code, msg=$msg")
+            throw IllegalStateException("晚打卡状态查询失败：code=$code（$msg）")
         }
-        return parseStatus(payload) ?: throw IllegalStateException("晚打卡状态字段不可识别")
+        return parseStatus(payload) ?: run {
+            logger("晚打卡状态字段不可识别")
+            throw IllegalStateException("晚打卡状态字段不可识别")
+        }
     }
 
+    private suspend inline fun evaluateWithSsoRetry(
+        actionName: String,
+        noinline buildScript: (requestId: String) -> String,
+        onMissingPayload: () -> Nothing,
+    ): JSONObject {
+        val first = payloadOf(session.evaluate(buildScript)) ?: onMissingPayload()
+        if (!isUnauthorized(first)) return first
+        if (!ssoRefreshAttempted) {
+            ssoRefreshAttempted = true
+            logger("$actionName 返回 401，尝试通过统一认证换取公寓系统会话")
+            when (val refreshed = session.refreshSsoSession()) {
+                GyglxtPageSession.LoadResult.Ready -> {
+                    val second = payloadOf(session.evaluate(buildScript)) ?: onMissingPayload()
+                    if (!isUnauthorized(second)) return second
+                }
+                GyglxtPageSession.LoadResult.NeedsLogin -> {
+                    logger("$actionName 换取公寓系统会话失败：统一认证已过期")
+                    throw ClockInSessionExpired("统一认证已过期，需要重新登录")
+                }
+                is GyglxtPageSession.LoadResult.Failed -> {
+                    logger("$actionName 换取公寓系统会话失败：${refreshed.detail}")
+                    throw ClockInSessionExpired("换取公寓系统会话失败：${refreshed.detail}")
+                }
+            }
+        }
+        logger("$actionName 仍返回 401，公寓系统会话无效")
+        throw ClockInSessionExpired("$actionName 返回 401，需要重新登录")
+    }
+
+    private fun isUnauthorized(payload: JSONObject): Boolean =
+        payload.optInt("status", 200) == 401 || codeOf(payload) == 401
+
     override suspend fun triggerCheckIn(point: ClockInPoint): ClockInTriggerResult {
-        val reply = session.evaluate { rid -> GyglxtScripts.trigger(rid, point) }
+        val prepPayload = try {
+            evaluateWithSsoRetry(
+                actionName = "准备提交参数",
+                buildScript = { rid -> GyglxtScripts.prepareTrigger(rid, point) },
+                onMissingPayload = {
+                    logger("提交参数准备超时或页面已刷新")
+                    return ClockInTriggerResult.TransportFailed("提交脚本超时或页面已刷新")
+                },
+            )
+        } catch (expired: ClockInSessionExpired) {
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.SESSION_EXPIRED,
+                expired.message.orEmpty().ifBlank { "提交前会话已失效，需要重新登录" },
+            )
+        }
+        val prepError = prepPayload.optString("error").takeIf { it.isNotBlank() }
+        if (prepError != null) {
+            val detail = prepPayload.optString("detail").ifBlank { prepError }
+            logger("提交参数准备失败：$detail")
+            return if (prepError.contains("page_contract_broken")) {
+                ClockInTriggerResult.Rejected(ClockInHumanReason.PAGE_CONTRACT_BROKEN, detail)
+            } else {
+                ClockInTriggerResult.TransportFailed(detail)
+            }
+        }
+        val personId = prepPayload.optString("personId")
+        val clockTime = prepPayload.optString("clockTime")
+        val plain = prepPayload.optString("plain")
+        if (personId.isBlank() || clockTime.isBlank() || plain.isBlank()) {
+            logger("提交参数缺失：personIdBlank=${personId.isBlank()}")
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.PAGE_CONTRACT_BROKEN,
+                "缺少提交所需的学号或明文载荷",
+            )
+        }
+        val encryptedData = try {
+            encryptAesEcbPkcs7(plain, CLOCK_IN_AES_KEY)
+        } catch (error: GeneralSecurityException) {
+            logger("提交载荷加密失败：${error.javaClass.simpleName}")
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.PAGE_CONTRACT_BROKEN,
+                "AES 密钥格式无效",
+            )
+        }
+
+        val reply = session.evaluate { rid ->
+            GyglxtScripts.submitEncrypted(rid, personId, clockTime, encryptedData)
+        }
         val payload = payloadOf(reply)
             ?: return ClockInTriggerResult.TransportFailed("提交脚本超时或页面已刷新")
         val error = payload.optString("error").takeIf { it.isNotBlank() }
@@ -96,6 +208,13 @@ class AndroidClockInGateway(context: Context) : ClockInGateway {
             return ClockInTriggerResult.TransportFailed("提交返回 HTTP $httpStatus")
         }
         val code = codeOf(payload) ?: return ClockInTriggerResult.TransportFailed("回包缺少业务 code")
+        if (code == 401) {
+            logger("提交返回 code=401，需要重新登录")
+            return ClockInTriggerResult.Rejected(
+                ClockInHumanReason.SESSION_EXPIRED,
+                "提交返回 401，需要重新登录",
+            )
+        }
         return if (code == 0) {
             ClockInTriggerResult.Accepted
         } else {
@@ -290,7 +409,17 @@ class AndroidClockInGateway(context: Context) : ClockInGateway {
         return LocalTime.of(hour, minute)
     }
 
+    private fun encryptAesEcbPkcs7(plain: String, aesKey: String): String {
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        val keySpec = SecretKeySpec(aesKey.toByteArray(Charsets.UTF_8), "AES")
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec)
+        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return Base64.getEncoder().encodeToString(encrypted)
+    }
+
     private companion object {
+        const val TAG = "AndroidClockInGateway"
+        const val CLOCK_IN_AES_KEY = "appcoChangeLocat"
         val TIME = Regex("(\\d{1,2}):(\\d{2})")
     }
 }

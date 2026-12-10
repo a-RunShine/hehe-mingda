@@ -24,17 +24,20 @@ var token = '';
 try { token = localStorage.getItem('token') || localStorage.getItem('TOKEN') || ''; } catch (e) {}
 var headers = { 'Content-Type': 'application/json' };
 if (token) { headers['token'] = token; }
-var call = async function (path, body) {
+var call = async function (path, body, method) {
+  var m = method || 'POST';
   try {
-    if (window.axios && typeof window.axios.post === 'function') {
-      var resp = await window.axios.post(path, body || {}, { headers: headers });
+    if (window.axios && typeof window.axios[m.toLowerCase()] === 'function') {
+      var resp = m === 'GET'
+        ? await window.axios.get(path, { headers: headers })
+        : await window.axios.post(path, body || {}, { headers: headers });
       return { status: (resp && resp.status) || 200, json: (resp && resp.data) || null, raw: null };
     }
   } catch (e) {}
   try {
-    var r = await fetch(path, {
-      method: 'POST', headers: headers, credentials: 'include', body: JSON.stringify(body || {})
-    });
+    var opts = { method: m, headers: headers, credentials: 'include' };
+    if (m !== 'GET') { opts.body = JSON.stringify(body || {}); }
+    var r = await fetch(path, opts);
     var text = await r.text();
     var json = null;
     try { json = JSON.parse(text); } catch (e) {}
@@ -43,13 +46,36 @@ var call = async function (path, body) {
     return { error: String(e) };
   }
 };
+var resolveUserId = async function () {
+  var id = '';
+  try {
+    id = localStorage.getItem('personId') || localStorage.getItem('person_id') ||
+      localStorage.getItem('userId') || '';
+  } catch (e) {}
+  if (!id) {
+    var m = String(location.href).match(/personId=([0-9]+)/);
+    if (m) id = m[1];
+  }
+  if (id) return id;
+  var ui = await call('/appsys/sys/user/info?t=' + Date.now(), null, 'GET');
+  var root = (ui && ui.json) || {};
+  var u = root.user || root.data || root;
+  if (u && typeof u === 'object') {
+    id = u.personsn || u.personId || u.person_id || u.username || u.userId || u.id || '';
+  }
+  return id ? String(id) : '';
+};
+var userQuery = async function () {
+  var id = await resolveUserId();
+  return 't=' + Date.now() + (id ? '&userId=' + encodeURIComponent(id) : '');
+};
 """
     }
 
     fun status(rid: String): String = """
 (async function () {
 ${common(rid)}
-  var r = await call('/appao/appApi/getNeedClockStatus', {});
+  var r = await call('/appao/appApi/getNeedClockStatus?t=' + Date.now(), {});
   post(r);
 })();
 """
@@ -57,7 +83,7 @@ ${common(rid)}
     fun window(rid: String): String = """
 (async function () {
 ${common(rid)}
-  var r = await call('/appao/appApi/getClockTimeRange', {});
+  var r = await call('/appao/appApi/getClockTimeRange?' + (await userQuery()), {});
   post(r);
 })();
 """
@@ -65,65 +91,21 @@ ${common(rid)}
     fun verify(rid: String): String = """
 (async function () {
 ${common(rid)}
-  var real = await call('/appao/appApi/getStudentRealClock', {});
-  var status = await call('/appao/appApi/getNeedClockStatus', {});
+  var real = await call('/appao/appApi/getStudentRealClock?' + (await userQuery()), {});
+  var status = await call('/appao/appApi/getNeedClockStatus?t=' + Date.now(), {});
   post({ real: real, status: status });
 })();
 """
 
     /**
-     * 提交。明文与页面同款：`clockTime / lat / lng / personId / location / type / imgUrl`。
-     *
-     * AES-128-ECB/PKCS7 使用页面环境里的 `CryptoJS` 与 `/appsys/sys/config/listAll`
-     * 下发的 `interfaceParam` 密钥；两者缺一就明确返回 `page_contract_broken`，
-     * 不退回硬编码密钥、不伪造成功。
+     * 准备提交所需的动态学号 `personId` 与明文载荷（保持 `type: 'gcj02'` 与 `imgUrl: null`）。
+     * AES-128-ECB/PKCS7 加密在 Kotlin 侧完成，不依赖页面是否把 `CryptoJS` 挂到 `window`。
      */
-    fun trigger(rid: String, point: ClockInPoint): String = """
+    fun prepareTrigger(rid: String, point: ClockInPoint): String = """
 (async function () {
 ${common(rid)}
-  var cfg = await call('/appsys/sys/config/listAll', {});
-  var findKey = function (o) {
-    if (!o || typeof o !== 'object') return '';
-    if (Array.isArray(o)) {
-      for (var i = 0; i < o.length; i++) {
-        var k = findKey(o[i]);
-        if (k) return k;
-      }
-      return '';
-    }
-    var label = o.label || o.name || o.key || '';
-    if (String(label) === 'interfaceParam') {
-      return o.value || o.configValue || o.val || '';
-    }
-    for (var key in o) {
-      if (Object.prototype.hasOwnProperty.call(o, key)) {
-        var found = findKey(o[key]);
-        if (found) return found;
-      }
-    }
-    return '';
-  };
-  var aesKey = findKey(cfg && cfg.json);
-  if (!aesKey) {
-    try { aesKey = localStorage.getItem('interfaceParam') || ''; } catch (e) {}
-  }
-  if (!aesKey) { post({ error: 'page_contract_broken', detail: 'AES 密钥未下发' }); return; }
-
-  var personId = '';
-  try {
-    personId = localStorage.getItem('personId') || localStorage.getItem('person_id') ||
-      localStorage.getItem('userId') || '';
-  } catch (e) {}
-  if (!personId) {
-    var m = String(location.href).match(/personId=([0-9]+)/);
-    if (m) personId = m[1];
-  }
+  var personId = await resolveUserId();
   if (!personId) { post({ error: 'page_contract_broken', detail: '缺少 personId' }); return; }
-
-  if (!window.CryptoJS || !window.CryptoJS.AES) {
-    post({ error: 'page_contract_broken', detail: '页面 CryptoJS 不可用' });
-    return;
-  }
   var pad = function (n) { return (n < 10 ? '0' : '') + n; };
   var d = new Date();
   var clockTime = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
@@ -132,18 +114,28 @@ ${common(rid)}
     clockTime: clockTime,
     lat: ${point.latitude},
     lng: ${point.longitude},
-    personId: personId,
+    personId: String(personId),
     location: '定位成功',
     type: 'gcj02',
     imgUrl: null
   });
-  var data = window.CryptoJS.AES.encrypt(
-    plain,
-    window.CryptoJS.enc.Utf8.parse(aesKey),
-    { mode: window.CryptoJS.mode.ECB, padding: window.CryptoJS.pad.Pkcs7 }
-  ).toString();
+  post({ personId: String(personId), clockTime: clockTime, plain: plain });
+})();
+"""
+
+    fun submitEncrypted(
+        rid: String,
+        personId: String,
+        clockTime: String,
+        encryptedData: String,
+    ): String = """
+(async function () {
+${common(rid)}
   var r = await call('/appao/appApi/saveClockRecordByMobileAction', {
-    userId: personId, clockTime: clockTime, data: data, t: Date.now()
+    userId: ${jsQuote(personId)},
+    clockTime: ${jsQuote(clockTime)},
+    data: ${jsQuote(encryptedData)},
+    t: Date.now()
   });
   post(r);
 })();

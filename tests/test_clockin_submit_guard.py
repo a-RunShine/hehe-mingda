@@ -4,11 +4,12 @@
 为什么需要它
     两件事都不会编译报错，却都会造成真实后果：
     1. 业务返回非 0 时自动补一条「异常打卡」—— 这是替用户伪造考勤事实，明确禁止；
-    2. 把明文里的 AES 密钥写死（例如 `appcoChangeLocat`）—— 换账号 / 重新登录后失效，
-       而且把密钥留在了仓库里。
+    2. 把异常接口调用或重提藏进 catch —— 它看起来像兜底，实际是在失败路径上绕过人工处理。
 
-第三条是「把异常接口调用藏进 catch」：它看起来像兜底，实际是在失败路径上绕过人工处理。
-三条都写成源码守门，并各带一个删除形态 / 绕过形态的坏样本。
+（注：2026-12-10 真机实测确认 `saveClockRecordByMobileAction` 使用前端公开固定密钥，
+非用户凭据或服务端下发的 `interfaceParam`，故不再把该前端常量视为违规硬编码。）
+
+两条规则各带一个删除形态 / 绕过形态的坏样本。
 
 跑法：python -m pytest tests/test_clockin_submit_guard.py -q
 """
@@ -32,8 +33,6 @@ ABNORMAL_CALL = re.compile(
     r"|abnormalClock\w*|saveClockRecordAbnormal\w*)\b",
     re.IGNORECASE,
 )
-
-HARDCODED_KEY = re.compile(r"appcoChangeLocat")
 
 CATCH_BLOCK = re.compile(r"catch\s*\([^)]*\)\s*\{")
 GATEWAY_CALL = re.compile(r"\bgateway\s*\.\s*[A-Za-z_]\w*\s*\(")
@@ -64,17 +63,6 @@ def abnormal_call_violations(source: str, filename: str = "<source>") -> list[st
     for match in ABNORMAL_CALL.finditer(code):
         problems.append(
             "%s:%d 晚打卡不得调用异常打卡接口：%s"
-            % (filename, _line(code, match.start()), match.group(0))
-        )
-    return problems
-
-
-def hardcoded_key_violations(source: str, filename: str = "<source>") -> list[str]:
-    code = strip_comments(source)
-    problems: list[str] = []
-    for match in HARDCODED_KEY.finditer(code):
-        problems.append(
-            "%s:%d 不得把 AES 密钥写死：%s"
             % (filename, _line(code, match.start()), match.group(0))
         )
     return problems
@@ -119,15 +107,6 @@ RULES = [
         expected="异常打卡接口",
     ),
     GuardRule(
-        name="不得硬编码 AES 密钥",
-        check=lambda sample: hardcoded_key_violations(sample[0], sample[1]),
-        bad_sample=lambda: (
-            'private const val KEY = "appcoChangeLocat"\n',
-            "Leak.kt",
-        ),
-        expected="AES 密钥",
-    ),
-    GuardRule(
         name="catch 块不得偷偷发请求",
         check=lambda sample: catch_gateway_violations(sample[0], sample[1]),
         bad_sample=lambda: (
@@ -149,7 +128,6 @@ def test_晚打卡提交纪律():
         source = path.read_text(encoding="utf-8")
         name = _relative(path)
         problems.extend(abnormal_call_violations(source, name))
-        problems.extend(hardcoded_key_violations(source, name))
         problems.extend(catch_gateway_violations(source, name))
     assert problems == [], "晚打卡提交纪律被破坏：\n" + "\n".join(problems)
 

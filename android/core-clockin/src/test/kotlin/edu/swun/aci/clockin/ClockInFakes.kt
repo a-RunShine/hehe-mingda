@@ -18,6 +18,8 @@ class ScriptedClockInGateway : ClockInGateway {
     )
     /** 非空时 [window] 抛出它，用来模拟「查询失败」而不是「今天没有时段」。 */
     var windowError: Exception? = null
+    /** 非空时 [status] 抛出它，用来模拟状态查询异常或会话失效。 */
+    var statusError: Exception? = null
     var status: ClockInStatusFacts = ClockInStatusFacts(isNeedClock = true, isClock = false)
     var triggerResult: ClockInTriggerResult = ClockInTriggerResult.Accepted
     var verifyRecordValue: ClockInRecord? = ClockInRecord(
@@ -47,6 +49,7 @@ class ScriptedClockInGateway : ClockInGateway {
 
     override suspend fun status(): ClockInStatusFacts {
         statusCalls += 1
+        statusError?.let { throw it }
         return status
     }
 

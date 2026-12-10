@@ -86,6 +86,9 @@ object MeRowProjector {
         MeRowId.APPEARANCE -> MeRowValue(facts.appearance.label, MeValueTone.NORMAL)
 
         MeRowId.ABOUT -> MeRowValue.EMPTY
+
+        // 调试入口不参与常规投影：只有 debuggable 包才由页面条件插入这一行。
+        MeRowId.PICKUP -> MeRowValue.EMPTY
     }
 
     /**
@@ -110,6 +113,8 @@ enum class MeRowId(val title: String) {
     WIDGETS("桌面小组件"),
     APPEARANCE("外观"),
     ABOUT("关于"),
+    /** 仅 debuggable 包可见；不进入 [MeRowProjector.ORDER]，由「我的」页条件插入。 */
+    PICKUP("取件码（调试）"),
 }
 
 /** 值的语气：绿=正常、琥珀=需要处理、蓝=正在发生、灰=没有状态。 */

@@ -78,6 +78,9 @@ fun MeScreen(
     onOpenWidgets: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
+    /** 取件码原型入口：只有 debuggable 包为 true，release 包不出现这一行。 */
+    pickupCodeEntryVisible: Boolean = false,
+    onOpenPickupCode: () -> Unit = {},
 ) {
     val facts = MeFacts(
         syncing = syncing,
@@ -189,7 +192,20 @@ fun MeScreen(
             // ---- 其他 ----
             MeLabel("其他")
             MeGroup {
-                MeRow(row(MeRowId.APPEARANCE), divider = false, onClick = onOpenAppearance)
+                if (pickupCodeEntryVisible) {
+                    MeRow(
+                        MeRow(
+                            id = MeRowId.PICKUP,
+                            title = MeRowId.PICKUP.title,
+                            value = MeRowValue("仅调试包", MeValueTone.NORMAL),
+                        ),
+                        divider = false,
+                        onClick = onOpenPickupCode,
+                    )
+                    MeRow(row(MeRowId.APPEARANCE), divider = true, onClick = onOpenAppearance)
+                } else {
+                    MeRow(row(MeRowId.APPEARANCE), divider = false, onClick = onOpenAppearance)
+                }
                 MeRow(row(MeRowId.ABOUT), divider = true, onClick = onOpenAbout)
             }
 

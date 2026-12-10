@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -118,6 +119,7 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.AppThemeHost
 import edu.swun.aci.app.ui.app.Appearance
 import edu.swun.aci.app.ui.app.AppearanceSubContent
+import edu.swun.aci.app.ui.app.pickup.PickupCodePolicy
 import edu.swun.aci.app.ui.app.Palettes
 import edu.swun.aci.app.ui.app.ResolvedAppearance
 import edu.swun.aci.app.ui.app.resolveAppearance
@@ -1814,6 +1816,11 @@ class MainActivity : ComponentActivity() {
             meSubContent = { sub, open, closeAll ->
                 MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance)
             },
+            // 取件码原型只在 debuggable 包出现：debug 构建或手动开了 FLAG_DEBUGGABLE 的测试包。
+            pickupCodeEntryVisible = PickupCodePolicy.entryVisible(
+                debugBuild = BuildConfig.DEBUG,
+                applicationDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+            ),
             pendingSub = pendingMeSub,
             onPendingSubConsumed = { pendingMeSub = null },
             coldStart = playColdStart && !coldStartConsumed,

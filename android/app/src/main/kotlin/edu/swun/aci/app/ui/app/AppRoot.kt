@@ -83,6 +83,7 @@ import edu.swun.aci.app.ui.glass.GlassElevation
 import edu.swun.aci.app.ui.glass.GlassRenderMode
 import edu.swun.aci.app.ui.glass.glassRenderMode
 import edu.swun.aci.app.ui.glass.liquidGlassSurface
+import edu.swun.aci.app.ui.app.pickup.PickupCodeScreen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -271,6 +272,11 @@ fun AppRoot(
     meSubContent: @Composable (MeSub, (MeSub) -> Unit, () -> Unit) -> Unit,
     pendingSub: MeSub? = null,
     onPendingSubConsumed: () -> Unit = {},
+    /**
+     * 「我的 › 取件码（调试）」入口是否可见。由 MainActivity 按 `BuildConfig.DEBUG`
+     * 或 `FLAG_DEBUGGABLE` 判定；release 包传 false，入口与页面都不可达。
+     */
+    pickupCodeEntryVisible: Boolean = false,
     coldStart: Boolean = false,
     /** 调用方（如 MainActivity）需要自己提请求时传入同一个实例；为空则由根部自建。 */
     popupController: PopupController? = null,
@@ -338,6 +344,8 @@ fun AppRoot(
     // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
     var scoresOpen by remember { mutableStateOf(false) }
     var calendarOpen by remember { mutableStateOf(false) }
+    // 取件码原型（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
+    var pickupCodeOpen by remember { mutableStateOf(false) }
     // 待处理清单：必须画在底栏之后，否则玻璃底栏会压在清单上面（与二级页同理）。
     var homeWarningSheetOpen by remember { mutableStateOf(false) }
     // 切页就收起清单：清单属于首页，状态留在组合里会盖住课表/我的。
@@ -356,6 +364,7 @@ fun AppRoot(
             // 二级页只属于「我的」：功能引导在值守步收尾时用 INTRO 的落点把用户带回
             // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
             meSubStack.clear()
+            pickupCodeOpen = false
         }
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
@@ -712,6 +721,8 @@ fun AppRoot(
                                     onOpenWidgets = { meWidgetSheetOpen = true },
                                     onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
                                     onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
+                                    pickupCodeEntryVisible = pickupCodeEntryVisible,
+                                    onOpenPickupCode = { pickupCodeOpen = true },
                                 )
                             }
                             }
@@ -847,6 +858,12 @@ fun AppRoot(
                             }
                         },
                     )
+                }
+
+                // 取件码原型：只有 debuggable 包才会打开；全屏盖住底栏，返回即销毁 WebView。
+                if (pickupCodeOpen && pickupCodeEntryVisible) {
+                    BackHandler { pickupCodeOpen = false }
+                    PickupCodeScreen(onBack = { pickupCodeOpen = false })
                 }
             }
 

@@ -376,9 +376,8 @@ fun LateCheckInSheetBody() {
                                 message = when (report) {
                                     LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
                                     is LateCheckInRuntime.SyncReport.Scheduled ->
-                                        "已排定今晚 " + report.targetAt.toLocalTime() + " 提交"
+                                        "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
                                     LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
-                                    LateCheckInRuntime.SyncReport.AwaitingWindow -> "今天的时段还没到"
                                     is LateCheckInRuntime.SyncReport.Unavailable ->
                                         if (report.reason == edu.swun.aci.clockin.ClockInUnavailable.WINDOW_ABSENT) {
                                             "今天没有晚打卡时段"

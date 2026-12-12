@@ -918,12 +918,8 @@ class MainActivity : ComponentActivity() {
                 // 无意义的前台服务唤醒（#355 关闭开关的验收）。
                 if (!enabled) {
                     runCatching { LateCheckInAlarmPlanner.cancel(this@MainActivity) }
-                    // 前台服务若正跑着晚打卡，也一并收口；课堂值守在跑时不动它。
-                    if (ProbeForegroundService.activeServiceMode ==
-                        LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
-                    ) {
-                        runCatching { ProbeForegroundService.stopScheduledDuty(this@MainActivity) }
-                    }
+                    // 前台服务若正跑着晚打卡轮询，也一并收口；课堂值守在跑时不动它。
+                    runCatching { ProbeForegroundService.stopLateClockIn(this@MainActivity) }
                 }
                 runCatching { store.saveConfig(config.copy(enabled = enabled)) }
                 refreshClockInHome()
@@ -933,7 +929,8 @@ class MainActivity : ComponentActivity() {
                             context = this@MainActivity,
                             now = LocalDateTime.now(),
                             zoneId = ZoneId.systemDefault(),
-                            startNowIfDue = false,
+                            // 21:30～23:50 之间开开关立刻开始轮询，不等明天。
+                            startNowIfDue = true,
                         )
                     }
                 }

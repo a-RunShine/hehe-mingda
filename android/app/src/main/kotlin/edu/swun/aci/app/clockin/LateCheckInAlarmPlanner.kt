@@ -13,106 +13,88 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * 晚打卡的两条闹钟：**每天一次「查时段」** + **当天目标时刻一次「提交」**。
+ * 晚打卡的固定闹钟：每天一条 **21:30** 精确唤醒（ADR-0018）。
+ *
+ * 旧的 20:30 规划唤醒、随机目标时刻与补查唤醒已全部取消。只剩两种闹钟：
+ *  - [REQUEST_CODE_FIXED_START]：每天 21:30，准点拉起前台服务开始每分钟一轮的轮询；
+ *  - [REQUEST_CODE_BOOT_RETRY]：21:30～23:50 之间开机且当天未收工时，1 分钟后补拉轮询。
  *
  * 不新增接收器：仍走 `ProbeAlarmReceiver`，只多一个 [MODE_LATE_CLOCK_IN]。
- * requestCode 从 2200 起，避开课堂的 2100/2101 与探活的 2001/2002。
+ * requestCode 从 2200 起，避开课堂的 2100/2101、看门狗与探活的 2001 段。
+ *
+ * [cancel] 会把旧版本的三条闹钟（目标 / 规划 / 补查）一并清掉：升级用户残留的
+ * 20:30 规划唤醒必须在第一次对齐时消失，否则每天多一次无意义唤醒。
  */
 object LateCheckInAlarmPlanner {
 
     const val MODE_LATE_CLOCK_IN: String = "late_clockin"
 
-    /** 当天目标时刻的提交唤醒。 */
-    const val REQUEST_CODE_TARGET: Int = 2200
+    /** 每天 21:30 的固定唤醒（沿用旧目标时刻的 requestCode，避免与残留闹钟错位）。 */
+    const val REQUEST_CODE_FIXED_START: Int = 2200
 
-    /** 每天「查时段」的规划唤醒。 */
-    const val REQUEST_CODE_DAILY_PLAN: Int = 2201
+    /** 旧版本：每天 20:30 的规划唤醒。只在 [cancel] 里清理，不再排。 */
+    const val REQUEST_CODE_LEGACY_DAILY_PLAN: Int = 2201
 
-    /** 时段还没下发时的补查唤醒（不覆盖明天的那条规划唤醒）。 */
-    const val REQUEST_CODE_RETRY: Int = 2202
+    /** 开机补打 / 旧版本补查唤醒。 */
+    const val REQUEST_CODE_BOOT_RETRY: Int = 2202
 
-    /** 规划唤醒的固定墙钟：只决定「何时去查」，不决定「时段是什么」。 */
-    val PLAN_CHECK_TIME: LocalTime = LocalTime.of(20, 30)
+    /** 固定唤醒的墙钟：只决定「何时开始轮询」，不决定「时段是什么」。 */
+    val FIXED_START_TIME: LocalTime = LocalTime.of(21, 30)
 
-    fun targetIntent(context: Context): Intent =
+    /** 查不到当天时段截止时刻时的兜底收工时刻（与核心轮询会话一致）。 */
+    val FALLBACK_END_TIME: LocalTime = LocalTime.of(23, 50)
+
+    fun fixedStartIntent(context: Context): Intent =
         Intent(context, ProbeAlarmReceiver::class.java)
             .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
             .putExtra(edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE, MODE_LATE_CLOCK_IN)
-            .setData(Uri.parse("swun-aci://late-clockin/target"))
+            .setData(Uri.parse("swun-aci://late-clockin/fixed-start"))
 
-    fun dailyPlanIntent(context: Context): Intent =
+    fun bootRetryIntent(context: Context): Intent =
         Intent(context, ProbeAlarmReceiver::class.java)
             .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
             .putExtra(edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE, MODE_LATE_CLOCK_IN)
-            .putExtra(EXTRA_DAILY_PLAN, true)
-            .setData(Uri.parse("swun-aci://late-clockin/daily-plan"))
+            .setData(Uri.parse("swun-aci://late-clockin/boot-retry"))
 
-    /** 排当天目标时刻。返回系统是否真的受理（false = 没有精确闹钟权限或被拒）。 */
-    fun scheduleTarget(context: Context, targetAt: LocalDateTime, zoneId: ZoneId): Boolean =
+    /** 排下一次 21:30。返回系统是否真的受理（false = 没有精确闹钟权限或被拒）。 */
+    fun scheduleFixedStart(context: Context, at: LocalDateTime, zoneId: ZoneId): Boolean =
         ScheduleAlarmPlanner.scheduleExact(
             context = context,
-            triggerAtMillis = targetAt.atZone(zoneId).toInstant().toEpochMilli(),
-            intent = targetIntent(context),
-            requestCode = REQUEST_CODE_TARGET,
+            triggerAtMillis = at.atZone(zoneId).toInstant().toEpochMilli(),
+            intent = fixedStartIntent(context),
+            requestCode = REQUEST_CODE_FIXED_START,
         )
 
-    /** 时段还没下发时的补查。 */
-    fun scheduleRetry(
+    /** 开机补打：1 分钟后拉起一次轮询。 */
+    fun scheduleBootRetry(
         context: Context,
         retryAt: LocalDateTime,
         zoneId: ZoneId,
     ): Boolean = ScheduleAlarmPlanner.scheduleExact(
         context = context,
         triggerAtMillis = retryAt.atZone(zoneId).toInstant().toEpochMilli(),
-        intent = Intent(context, ProbeAlarmReceiver::class.java)
-            .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
-            .putExtra(
-                edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE,
-                MODE_LATE_CLOCK_IN,
-            )
-            .setData(Uri.parse("swun-aci://late-clockin/retry")),
-        requestCode = REQUEST_CODE_RETRY,
+        intent = bootRetryIntent(context),
+        requestCode = REQUEST_CODE_BOOT_RETRY,
     )
 
-    /** 排下一次「查时段」。 */
-    fun scheduleNextDailyPlan(
-        context: Context,
-        now: LocalDateTime,
-        zoneId: ZoneId,
-    ): Boolean {
-        val next = nextDailyPlanAt(now)
-        return ScheduleAlarmPlanner.scheduleExact(
-            context = context,
-            triggerAtMillis = next.atZone(zoneId).toInstant().toEpochMilli(),
-            intent = dailyPlanIntent(context),
-            requestCode = REQUEST_CODE_DAILY_PLAN,
-        )
-    }
-
-    /** 今天 20:30 还没过就排今天，否则排明天。 */
-    fun nextDailyPlanAt(now: LocalDateTime): LocalDateTime {
-        val today = LocalDateTime.of(now.toLocalDate(), PLAN_CHECK_TIME)
+    /** 今天 21:30 还没过就排今天，否则排明天。 */
+    fun nextFixedStartAt(now: LocalDateTime): LocalDateTime {
+        val today = LocalDateTime.of(now.toLocalDate(), FIXED_START_TIME)
         return if (today.isAfter(now)) today else today.plusDays(1)
     }
 
+    /** 是否落在 21:30～23:50 的轮询窗口内（含两端）。窗口内开开关立刻启动轮询。 */
+    fun isInPollingWindow(time: LocalTime): Boolean =
+        !time.isBefore(FIXED_START_TIME) && !time.isAfter(FALLBACK_END_TIME)
+
     fun cancel(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        for (requestCode in intArrayOf(
-            REQUEST_CODE_TARGET,
-            REQUEST_CODE_DAILY_PLAN,
-            REQUEST_CODE_RETRY,
-        )) {
-            val intent = when (requestCode) {
-                REQUEST_CODE_TARGET -> targetIntent(context)
-                REQUEST_CODE_DAILY_PLAN -> dailyPlanIntent(context)
-                else -> Intent(context, ProbeAlarmReceiver::class.java)
-                    .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
-                    .putExtra(
-                        edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE,
-                        MODE_LATE_CLOCK_IN,
-                    )
-                    .setData(Uri.parse("swun-aci://late-clockin/retry"))
-            }
+        val intents = listOf(
+            REQUEST_CODE_FIXED_START to fixedStartIntent(context),
+            REQUEST_CODE_LEGACY_DAILY_PLAN to legacyDailyPlanIntent(context),
+            REQUEST_CODE_BOOT_RETRY to bootRetryIntent(context),
+        ) + legacyTargetAndRetryIntents(context)
+        for ((requestCode, intent) in intents) {
             val pending = PendingIntent.getBroadcast(
                 context,
                 requestCode,
@@ -127,7 +109,31 @@ object LateCheckInAlarmPlanner {
         }
     }
 
-    const val EXTRA_DAILY_PLAN: String = "extra_late_clockin_daily_plan"
+    private fun legacyDailyPlanIntent(context: Context): Intent =
+        Intent(context, ProbeAlarmReceiver::class.java)
+            .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
+            .putExtra(edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE, MODE_LATE_CLOCK_IN)
+            .setData(Uri.parse("swun-aci://late-clockin/daily-plan"))
+
+    /**
+     * 旧版本残留的 data URI（目标时刻 / 补查）：requestCode 与现用值相同，
+     * 但 data 不同会形成另一条 PendingIntent，必须显式清掉。
+     */
+    private fun legacyTargetAndRetryIntents(context: Context): List<Pair<Int, Intent>> {
+        val base = { data: String ->
+            Intent(context, ProbeAlarmReceiver::class.java)
+                .setAction(ScheduleAlarmPlanner.ACTION_SCHEDULE_ALARM)
+                .putExtra(
+                    edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE,
+                    MODE_LATE_CLOCK_IN,
+                )
+                .setData(Uri.parse(data))
+        }
+        return listOf(
+            REQUEST_CODE_FIXED_START to base("swun-aci://late-clockin/target"),
+            REQUEST_CODE_BOOT_RETRY to base("swun-aci://late-clockin/retry"),
+        )
+    }
 
     private const val TAG = "LateCheckInAlarmPlanner"
 }

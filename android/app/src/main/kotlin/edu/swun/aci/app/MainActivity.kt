@@ -918,12 +918,8 @@ class MainActivity : ComponentActivity() {
                 // 无意义的前台服务唤醒（#355 关闭开关的验收）。
                 if (!enabled) {
                     runCatching { LateCheckInAlarmPlanner.cancel(this@MainActivity) }
-                    // 前台服务若正跑着晚打卡，也一并收口；课堂值守在跑时不动它。
-                    if (ProbeForegroundService.activeServiceMode ==
-                        LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
-                    ) {
-                        runCatching { ProbeForegroundService.stopScheduledDuty(this@MainActivity) }
-                    }
+                    // 前台服务若正跑着晚打卡轮询，也一并收口；课堂值守在跑时不动它。
+                    runCatching { ProbeForegroundService.stopLateClockIn(this@MainActivity) }
                 }
                 runCatching { store.saveConfig(config.copy(enabled = enabled)) }
                 refreshClockInHome()
@@ -933,7 +929,8 @@ class MainActivity : ComponentActivity() {
                             context = this@MainActivity,
                             now = LocalDateTime.now(),
                             zoneId = ZoneId.systemDefault(),
-                            startNowIfDue = false,
+                            // 21:30～23:50 之间开开关立刻开始轮询，不等明天。
+                            startNowIfDue = true,
                         )
                     }
                 }
@@ -3843,6 +3840,9 @@ class MainActivity : ComponentActivity() {
                     .takeIf { left -> !left.isNegative && !left.isZero }
             },
             doneAt = ledger?.verifiedAt?.toLocalTime() ?: ledger?.attemptAt?.toLocalTime(),
+            // 后台轮询进行中由前台服务的 mode 暴露：首页半卡据此投影「正在轮询打卡…」。
+            pollingActive = ProbeForegroundService.activeServiceMode ==
+                LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN,
             detail = when {
                 ledgerCorrupt -> "本地账本损坏 · 去核对"
                 else -> when (ledger?.phase) {

@@ -416,6 +416,10 @@ class ProbeForegroundService : Service() {
             stopScheduledDutyNow()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_STOP_LATE_CLOCK_IN) {
+            stopLateClockInNow()
+            return START_NOT_STICKY
+        }
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_PROBE
         if (mode == ScheduleAlarmPlanner.MODE_WINDOW_WATCHDOG &&
             activeServiceMode == MODE_COURSE_WINDOW &&
@@ -554,6 +558,36 @@ class ProbeForegroundService : Service() {
     /** 把「队列里还有定时命令」同步给外部（关闭总开关时要据此决定是否发停止 Intent）。 */
     private fun refreshQueuedScheduledFlag() {
         hasQueuedScheduledCommands = commands.any { ServiceRuntimeLogic.isScheduledMode(it.mode) }
+        hasQueuedLateClockInCommands = commands.any { ServiceRuntimeLogic.isLateClockInMode(it.mode) }
+    }
+
+    /**
+     * 用户把晚打卡开关关掉了：**立刻**停下正在跑或排队的晚打卡轮询。
+     *
+     * 只碰晚打卡自己的命令：课堂值守（早间同步 / 课表窗口 / 看门狗）正在跑或排队时
+     * 一律不动它；反之关闭课堂总开关也走不到这里（见 `stopScheduledDutyNow`）。
+     * 手动发起的命令（manual = true）与定时路径一样保留：那是用户亲手点的测试，
+     * 半路掐掉只会让人以为按钮坏了。
+     */
+    private fun stopLateClockInNow() {
+        val removed = commands.filter {
+            ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual
+        }.size
+        commands.removeAll { ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual }
+        refreshQueuedScheduledFlag()
+        RecentRunLogStore.append(this, "收到「立即停止晚打卡轮询」：清空 " + removed + " 条排队中的晚打卡命令")
+        val command = runningCommand
+        if (command != null && !command.manual && ServiceRuntimeLogic.isLateClockInMode(command.mode)) {
+            val job = runningJob
+            RecentRunLogStore.append(this, "立刻取消正在执行的晚打卡轮询")
+            if (job != null && job.isActive) {
+                // 取消后由它自己的 finally 收口：release / stopSelf / 账本复位一样不少。
+                job.cancel()
+            }
+        }
+        if (commands.isEmpty() && runningJob?.isActive != true) {
+            stopSelfCleanly()
+        }
     }
 
     private fun stopScheduledDutyNow() {
@@ -780,19 +814,20 @@ class ProbeForegroundService : Service() {
     // ------------------------------------------------------------ 晚打卡
 
     /**
-     * 晚打卡值守：一次运行 = 查当天时段 → （Ready 时）run → 按事实发通知。
+     * 晚打卡值守：前台服务内完整轮询（ADR-0018），每 1 分钟一轮直到收工或截止。
      *
-     * 这里**不做任何提交判定**：四条铁律（每天查时段、Attempting、二次核验、
-     * 非 0 只告警）全部在 `:core-clockin` 的 `LateCheckInDuty` 里，壳层只转交。
+     * 这里**不做任何提交判定**：铁律（每天查时段、Attempting、二次核验、
+     * 非 0 只告警、传输失败先核验再补提）全部在 `:core-clockin` 里，壳层只转交
+     * 进度（前台通知）与收口（通知 + 排下一次 21:30）。
      */
     private suspend fun runLateClockIn(manual: Boolean) {
-        startInForeground("晚打卡：正在检查今天的时段…")
-        val report = edu.swun.aci.app.clockin.LateCheckInRuntime.run(
+        startInForeground("晚打卡轮询中…")
+        val report = edu.swun.aci.app.clockin.LateCheckInRuntime.runPolling(
             context = this,
-            now = clock.currentLocalDateTime(),
-            zoneId = ZoneId.systemDefault(),
             manual = manual,
-        )
+        ) { progress ->
+            startInForeground(progress)
+        }
         RecentRunLogStore.append(this, "晚打卡：" + report.message)
         startInForeground("晚打卡：" + report.message)
     }
@@ -1863,6 +1898,20 @@ class ProbeForegroundService : Service() {
         var hasQueuedScheduledCommands: Boolean = false
             private set
 
+        /**
+         * 队列里是否还有晚打卡命令在等。
+         *
+         * 关闭晚打卡开关时只看它：课堂值守跑着的时候也不能误发课堂的停止 Intent，
+         * 反过来也一样（见 [stopLateClockIn]）。
+         */
+        @Volatile
+        var hasQueuedLateClockInCommands: Boolean = false
+            private set
+
+
+        /** 「立即停止晚打卡轮询」的动作。它只停晚打卡，**不**碰课堂值守。 */
+        const val ACTION_STOP_LATE_CLOCK_IN = "edu.swun.aci.app.action.STOP_LATE_CLOCK_IN"
+
 
         /** 「立即停止定时值守」的动作。它只停定时唤醒，**不**碰手动测试。 */
         const val ACTION_STOP_SCHEDULED_DUTY = "edu.swun.aci.app.action.STOP_SCHEDULED_DUTY"
@@ -1895,6 +1944,30 @@ class ProbeForegroundService : Service() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "通知服务停止定时值守失败：" + e.javaClass.simpleName)
+            }
+        }
+
+        /**
+         * 由晚打卡开关关闭时调用：立刻停下正在跑或排队的晚打卡轮询。
+         *
+         * 判据只看晚打卡自己（[isRunningInProcess] + [activeServiceMode] +
+         * [hasQueuedLateClockInCommands]）：课堂值守跑着的时候不能把它一起停掉。
+         */
+        fun stopLateClockIn(context: Context) {
+            val runningLate = isRunningInProcess && activeServiceMode == MODE_LATE_CLOCK_IN
+            if (!runningLate && !hasQueuedLateClockInCommands) {
+                return
+            }
+            val intent = Intent(context.applicationContext, ProbeForegroundService::class.java)
+                .setAction(ACTION_STOP_LATE_CLOCK_IN)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.applicationContext.startForegroundService(intent)
+                } else {
+                    context.applicationContext.startService(intent)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "通知服务停止晚打卡轮询失败：" + e.javaClass.simpleName)
             }
         }
 

@@ -25,20 +25,18 @@ class LateCheckInDutyTest {
         gateway: ScriptedClockInGateway,
         store: InMemoryClockInStore,
         now: LocalDateTime = inWindow,
-        random: Double = 0.5,
     ): DefaultLateCheckInDuty = DefaultLateCheckInDuty(
         gateway = gateway,
         store = store,
         clock = MutableClock(now),
         runLog = RecordingRunLog(),
-        randomUnit = fixedRandom(random),
     )
 
     private fun ready(planStore: InMemoryClockInStore = InMemoryClockInStore()): ClockInPlan.Ready =
         ClockInPlan.Ready(
             date = date,
             window = window,
-            targetAt = LocalDateTime.of(date, LocalTime.of(21, 35)),
+            targetAt = LocalDateTime.of(date, LocalTime.of(21, 30)),
             point = ClockInPoint.DEFAULT,
         )
 
@@ -177,8 +175,8 @@ class LateCheckInDutyTest {
     }
 
     @Test
-    @DisplayName("Attempting 后核验不到：不重提，返回 SubmittedUnverified")
-    fun Attempting后核验不到不重提() = runBlocking {
+    @DisplayName("Attempting 中断后核验不到记录：先查服务端确认未打卡，再补提一次")
+    fun Attempting后核验不到则补提() = runBlocking {
         val store = InMemoryClockInStore().apply {
             ledgers[date] = ClockInLedgerEntry(
                 date = date,
@@ -188,10 +186,24 @@ class LateCheckInDutyTest {
                 result = ClockInResult.PENDING,
             )
         }
-        val gateway = ScriptedClockInGateway().apply { verifyRecordValue = null }
+        // 服务端状态仍说没打过，且记录核验不到：确认未打上，允许补提；
+        // 补提成功后，第二次核验能查到记录 → 收口成功。
+        val gateway = ScriptedClockInGateway().apply {
+            verifyRecordValue = null
+            onVerify = {
+                if (verifyCalls >= 2) {
+                    verifyRecordValue = ClockInRecord(
+                        clockAt = LocalDateTime.of(date, LocalTime.of(21, 36)),
+                        pointName = "校园安全中心点",
+                    )
+                }
+            }
+        }
         val outcome = duty(gateway, store).run(ready())
-        assertTrue(outcome is ClockInOutcome.SubmittedUnverified)
-        assertEquals(0, gateway.triggerCalls)
+
+        assertTrue(outcome is ClockInOutcome.Submitted, "确认未打卡后必须补提：$outcome")
+        assertEquals(1, gateway.triggerCalls, "只补提一次，不得重复提交")
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]!!.phase)
     }
 
     @Test
@@ -237,63 +249,120 @@ class LateCheckInDutyTest {
     }
 
     @Test
-    @DisplayName("传输失败：不重试提交、不核验，返回 Failed")
-    fun 传输失败不重试() = runBlocking {
+    @DisplayName("传输失败：本轮返回 Failed，下一轮先核验再补提")
+    fun 传输失败后下一轮先核验再补提() = runBlocking {
+        val store = InMemoryClockInStore()
         val gateway = ScriptedClockInGateway().apply {
             triggerResult = ClockInTriggerResult.TransportFailed("timeout")
+            verifyRecordValue = null
         }
-        val store = InMemoryClockInStore()
-        val outcome = duty(gateway, store).run(ready())
-        assertTrue(outcome is ClockInOutcome.Failed)
+        val instance = duty(gateway, store)
+        val first = instance.run(ready())
+        assertTrue(first is ClockInOutcome.Failed)
         assertEquals(1, gateway.triggerCalls)
-        assertEquals(0, gateway.verifyCalls)
         assertEquals(ClockInResult.TRANSPORT_FAILED, store.ledgers[date]!!.result)
+
+        // 下一轮：服务端仍未打卡 → 先核验（无记录）再补提，补提成功。
+        gateway.triggerResult = ClockInTriggerResult.Accepted
+        // 补提前核验（第 1 次）无记录；补提成功后核验（第 2 次）能查到 → 收口成功。
+        gateway.onVerify = {
+            if (gateway.verifyCalls >= 2) {
+                gateway.verifyRecordValue = ClockInRecord(
+                    clockAt = LocalDateTime.of(date, LocalTime.of(21, 36)),
+                    pointName = "校园安全中心点",
+                )
+            }
+        }
+        val second = instance.run(ready())
+        assertTrue(second is ClockInOutcome.Submitted, "确认未打卡后必须补提：$second")
+        assertEquals(2, gateway.triggerCalls, "只补提一次，不得重复提交")
+        assertTrue(gateway.verifyCalls >= 1, "补提前必须先核验")
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]!!.phase)
     }
 
     @Test
-    @DisplayName("plan：targetAt 在时段开始后、上限内，且至少早于结束 15 分钟")
-    fun 计划时刻有上限且留余量() {
-        val target = ClockInTiming.targetAt(
-            date = date,
-            window = ClockInWindow(LocalTime.of(21, 30), LocalTime.of(23, 25)),
-            maxDelayMinutes = 10,
-            seed = 123456789L,
-        )
-        val start = LocalDateTime.of(date, LocalTime.of(21, 30))
-        assertFalse(target.isBefore(start), "不能早于时段开始：$target")
-        assertTrue(
-            !target.isAfter(start.plusMinutes(10)),
-            "不能超过配置上限 10 分钟：$target",
-        )
-        assertTrue(
-            !target.isAfter(LocalDateTime.of(date, LocalTime.of(23, 10))),
-            "必须至少早于结束 15 分钟：$target",
-        )
-    }
-
-    @Test
-    @DisplayName("plan：短窗口也不能把 targetAt 推到结束前 15 分钟之后")
-    fun 短窗口留余量() {
-        val target = ClockInTiming.targetAt(
-            date = date,
-            window = ClockInWindow(LocalTime.of(21, 30), LocalTime.of(21, 38)),
-            maxDelayMinutes = 10,
-            seed = 42L,
-        )
-        assertFalse(target.isBefore(LocalDateTime.of(date, LocalTime.of(21, 30))))
-        assertTrue(!target.isAfter(LocalDateTime.of(date, LocalTime.of(21, 30))))
-    }
-
-    @Test
-    @DisplayName("plan：同一天重排沿用同一随机种子，目标时刻不变")
-    fun 同日重排沿用种子() = runBlocking {
-        val gateway = ScriptedClockInGateway()
+    @DisplayName("传输失败后服务端其实已落上：下一轮核验到记录，直接收口不再补提")
+    fun 传输失败后已落上则直接收口() = runBlocking {
         val store = InMemoryClockInStore()
-        val first = duty(gateway, store, random = 0.1).plan(date, inWindow)
-        val second = duty(gateway, store, random = 0.9).plan(date, inWindow)
+        val gateway = ScriptedClockInGateway().apply {
+            triggerResult = ClockInTriggerResult.TransportFailed("timeout")
+            verifyRecordValue = null
+        }
+        val instance = duty(gateway, store)
+        assertTrue(instance.run(ready()) is ClockInOutcome.Failed)
+
+        // 传输失败那次其实已落上：下一轮核验到记录，直接收口成功，不再提交。
+        gateway.verifyRecordValue = ClockInRecord(
+            clockAt = LocalDateTime.of(date, LocalTime.of(21, 36)),
+            pointName = "校园安全中心点",
+        )
+        val second = instance.run(ready())
+        assertTrue(second is ClockInOutcome.Submitted, "核验到记录就该收口：$second")
+        assertEquals(1, gateway.triggerCalls, "已落上时绝不能再提交第二次")
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]!!.phase)
+    }
+
+    @Test
+    @DisplayName("连续传输失败不设次数上限：第 4 次及以后仍可补提")
+    fun 传输失败无限次补提() = runBlocking {
+        val store = InMemoryClockInStore()
+        val gateway = ScriptedClockInGateway().apply {
+            triggerResult = ClockInTriggerResult.TransportFailed("timeout")
+            verifyRecordValue = null
+        }
+        val instance = duty(gateway, store)
+        repeat(5) { round ->
+            val outcome = instance.run(ready())
+            assertTrue(outcome is ClockInOutcome.Failed, "第 ${round + 1} 轮仍应可补提：$outcome")
+        }
+        assertEquals(5, gateway.triggerCalls, "传输失败不设 3 次上限")
+    }
+
+    @Test
+    @DisplayName("已回包待核对账本：后续轮只核验，绝不重复提交")
+    fun 已回包待核对只核验不重提() = runBlocking {
+        val store = InMemoryClockInStore().apply {
+            ledgers[date] = ClockInLedgerEntry(
+                date = date,
+                attemptAt = LocalDateTime.of(date, LocalTime.of(21, 32)),
+                point = ClockInPoint.DEFAULT,
+                phase = ClockInPhase.SUBMITTED,
+                result = ClockInResult.SUBMITTED_UNVERIFIED,
+                detail = "回包成功，等待核验",
+            )
+        }
+        val gateway = ScriptedClockInGateway().apply { verifyRecordValue = null }
+        val outcome = duty(gateway, store).run(ready())
+        assertTrue(outcome is ClockInOutcome.SubmittedUnverified)
+        assertEquals(0, gateway.triggerCalls, "已回包成功绝不重复提交")
+        assertEquals(1, gateway.verifyCalls, "后续轮只做核验")
+    }
+
+    @Test
+    @DisplayName("plan：targetAt 恒等于时段开始，不再随机延迟")
+    fun 计划时刻恒等于时段开始() = runBlocking {
+        val first = duty(ScriptedClockInGateway(), InMemoryClockInStore()).plan(date, inWindow)
         assertTrue(first is ClockInPlan.Ready)
-        assertTrue(second is ClockInPlan.Ready)
-        assertEquals((first as ClockInPlan.Ready).targetAt, (second as ClockInPlan.Ready).targetAt)
+        assertEquals(
+            LocalDateTime.of(date, LocalTime.of(21, 30)),
+            (first as ClockInPlan.Ready).targetAt,
+            "取消随机延迟：目标时刻就是时段开始",
+        )
+    }
+
+    @Test
+    @DisplayName("plan：旧配置里的延迟字段被兼容读取但不再参与调度")
+    fun 旧延迟配置被忽略() = runBlocking {
+        val store = InMemoryClockInStore().apply {
+            config = ClockInConfig(enabled = true, maxDelayMinutes = 15)
+        }
+        val plan = duty(ScriptedClockInGateway(), store).plan(date, inWindow)
+        assertTrue(plan is ClockInPlan.Ready)
+        assertEquals(
+            LocalDateTime.of(date, LocalTime.of(21, 30)),
+            (plan as ClockInPlan.Ready).targetAt,
+            "存量 15 分钟延迟不得再推迟目标时刻",
+        )
     }
 
     @Test

@@ -43,8 +43,8 @@ class ClockInSessionExpired(message: String) : Exception(message)
 /**
  * 账本键存在但解析失败（JSON 损坏 / 字段缺失 / 枚举名变了）。
  *
- * **不能把它当成「今天还没写过账本」**：那会让同一天第二次提交重新走一遍
- * `Attempting -> trigger`，直接违反「同一自然日最多提交一次」。见 CODING_STANDARDS 第 3 条。
+ * **不能把它当成「今天还没写过账本」**：损坏的账本可能对应一次已经落上的提交，
+ * 直接重提等于冒第二次提交的风险。见 CODING_STANDARDS 第 3 条。
  */
 class ClockInLedgerCorrupt(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -77,6 +77,11 @@ sealed class ClockInPlan {
     data class Ready(
         val date: LocalDate,
         val window: ClockInWindow,
+        /**
+         * 恒等于时段开始（ADR-0018 取消随机延迟）。
+         *
+         * 保留字段只为兼容旧调用方构造；调度不再读写随机种子。
+         */
         val targetAt: LocalDateTime,
         val point: ClockInPoint,
     ) : ClockInPlan()
@@ -190,8 +195,13 @@ sealed class ClockInTriggerResult {
 data class ClockInConfig(
     /** 默认关闭：用户必须亲手打开。 */
     val enabled: Boolean = false,
-    /** 随机延迟上限（分钟）。默认 10，且实现会再按「至少早于结束 15 分钟」夹一次。 */
-    val maxDelayMinutes: Int = 10,
+    /**
+     * 历史遗留的随机延迟上限（分钟）。
+     *
+     * ADR-0018 已取消随机延迟：调度不再读取它。保留字段只为兼容读取旧版本存下的
+     * 配置（5 / 10 / 15），读到旧值不报错、不迁移、不生效。
+     */
+    val maxDelayMinutes: Int = 0,
     /** 成功且核验通过是否也发通知；默认静默。 */
     val notifyOnSuccess: Boolean = false,
 ) {
@@ -202,9 +212,6 @@ data class ClockInConfig(
     companion object {
         const val DEFAULT_MAX_DELAY_MINUTES: Int = 10
         const val MAX_DELAY_MINUTES: Int = 60
-
-        /** 票面硬约束：提交与核验必须留出至少 15 分钟余量。 */
-        const val MIN_TAIL_MINUTES: Long = 15L
     }
 }
 

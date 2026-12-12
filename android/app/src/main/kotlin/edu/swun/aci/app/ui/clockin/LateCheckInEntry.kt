@@ -198,6 +198,12 @@ fun LateCheckInSheetBody() {
         plan = plan,
         ledger = ledger,
         lastOutcome = lastOutcome,
+        // 后台轮询进行中由前台服务的 mode 暴露：详情沿用可打卡态并提示轮询中。
+        pollingActive = remember {
+            edu.swun.aci.app.probe.ProbeForegroundService.activeServiceMode ==
+                LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
+        },
+        enabled = config.enabled,
     )
 
     Column(Modifier.fillMaxWidth()) {
@@ -343,7 +349,7 @@ fun LateCheckInSheetBody() {
             Column(Modifier.weight(1f)) {
                 Text("自动值守", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "开启后按当天时段随机延迟提交；关闭只保留手动入口",
+                    "开启后每天 21:30 自动开始轮询并立即打卡；关闭只保留手动入口",
                     color = AppColors.Ink3,
                     fontSize = 11.sp,
                 )
@@ -376,9 +382,8 @@ fun LateCheckInSheetBody() {
                                 message = when (report) {
                                     LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
                                     is LateCheckInRuntime.SyncReport.Scheduled ->
-                                        "已排定今晚 " + report.targetAt.toLocalTime() + " 提交"
+                                        "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
                                     LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
-                                    LateCheckInRuntime.SyncReport.AwaitingWindow -> "今天的时段还没到"
                                     is LateCheckInRuntime.SyncReport.Unavailable ->
                                         if (report.reason == edu.swun.aci.clockin.ClockInUnavailable.WINDOW_ABSENT) {
                                             "今天没有晚打卡时段"
@@ -396,39 +401,6 @@ fun LateCheckInSheetBody() {
                     checkedTrackColor = AppColors.SwitchOn,
                 ),
             )
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Text("随机延迟上限", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Text(
-            "时段开始后最多等这么久再提交；始终给核验留出 15 分钟余量",
-            color = AppColors.Ink3,
-            fontSize = 11.sp,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (minutes in listOf(5, 10, 15)) {
-                ChoiceChip(
-                    label = minutes.toString() + " 分钟",
-                    selected = config.maxDelayMinutes == minutes,
-                ) {
-                    scope.launch {
-                        val next = config.copy(maxDelayMinutes = minutes)
-                        LateCheckInRuntime.store(context).saveConfig(next)
-                        config = next
-                        if (next.enabled) {
-                            LateCheckInRuntime.syncSchedule(
-                                context = context,
-                                now = LocalDateTime.now(),
-                                zoneId = ZoneId.systemDefault(),
-                                startNowIfDue = false,
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -456,26 +428,6 @@ fun LateCheckInSheetBody() {
                 ),
             )
         }
-    }
-}
-
-@Composable
-private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) AppColors.PrimarySoft else AppColors.Sel)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = if (selected) AppColors.PrimaryInk else AppColors.Ink2,
-            fontSize = 12.sp,
-            maxLines = 1,
-        )
     }
 }
 

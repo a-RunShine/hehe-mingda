@@ -9,20 +9,25 @@ import edu.swun.aci.clockin.ClockInStore
 import edu.swun.aci.clockin.ClockInUnavailable
 import edu.swun.aci.clockin.DefaultLateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInDuty
+import edu.swun.aci.clockin.LateCheckInPollingSession
 import edu.swun.aci.signer.Clock
-import edu.swun.aci.signer.RandomUnit
 import edu.swun.aci.signer.RunLog
+import edu.swun.aci.signer.Sleeper
 import edu.swun.aci.app.probe.ProbeForegroundService
+import edu.swun.aci.app.probe.ServiceRuntimeLogic
 import edu.swun.aci.app.web.RecentRunLogStore
 import java.time.LocalDateTime
 import java.time.ZoneId
-import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 /**
  * 晚打卡运行时装配：存储、网关、通知、值守模块与闹钟的唯一组装点。
  *
  * 服务、开机接收器、设置页与详情弹层都从这里取，避免各入口各拼一套（那正是
  * 「一个入口忘了写 Attempting」的来源）。
+ *
+ * 调度只有一条固定闹钟（每天 21:30，ADR-0018）：[syncSchedule] 负责「排下一次
+ * 21:30」；21:30～23:50 之间开开关或开机未收工则立刻拉起前台轮询。
  */
 object LateCheckInRuntime {
 
@@ -37,13 +42,13 @@ object LateCheckInRuntime {
         store = store,
         clock = Clock.system(),
         runLog = RunLog { text -> RecentRunLogStore.append(context, text) },
-        randomUnit = RandomUnit { Random.nextDouble() },
     )
 
     /**
-     * 每天 / 手动刷新时对齐闹钟：查当天时段 → 排目标时刻 → 排明天的规划唤醒。
+     * 每天 / 开关切换 / 手动刷新时对齐闹钟：排下一次 21:30；窗口内且允许立刻启动时拉起服务。
      *
-     * 开关关闭时清掉晚打卡闹钟并返回 [SyncReport.Disabled]。
+     * 开关关闭时清掉晚打卡闹钟并返回 [SyncReport.Disabled]。只碰晚打卡自己的三条闹钟，
+     * 绝不动课堂值守的排程（反之亦然，见 `stopLateClockInNow`）。
      */
     suspend fun syncSchedule(
         context: Context,
@@ -58,60 +63,20 @@ object LateCheckInRuntime {
             LateCheckInAlarmPlanner.cancel(appContext)
             return SyncReport.Disabled
         }
-        val gateway = AndroidClockInGateway(appContext)
-        val duty = duty(appContext, gateway, store)
-        return try {
-            val plan = duty.plan(now.toLocalDate(), now)
-            when (plan) {
-                is ClockInPlan.Ready -> {
-                    store.cacheWindow(plan.date, plan.window)
-                    when {
-                        plan.targetAt.isAfter(now) -> {
-                            LateCheckInAlarmPlanner.scheduleTarget(
-                                appContext,
-                                plan.targetAt,
-                                zoneId,
-                            )
-                            SyncReport.Scheduled(plan.targetAt)
-                        }
-                        plan.window.contains(now) && startNowIfDue -> {
-                            startService(appContext, manual = false)
-                            SyncReport.StartedNow
-                        }
-                        else -> {
-                            // 计划时刻已过但还在窗内：补一次短延迟唤醒，而不是跳过今天。
-                            if (plan.window.contains(now)) {
-                                LateCheckInAlarmPlanner.scheduleRetry(
-                                    appContext,
-                                    now.plusMinutes(1),
-                                    zoneId,
-                                )
-                            }
-                            SyncReport.AwaitingWindow
-                        }
-                    }
-                }
-                is ClockInPlan.Unavailable -> {
-                    if (plan.reason == ClockInUnavailable.WINDOW_NOT_PUBLISHED ||
-                        plan.reason == ClockInUnavailable.UNKNOWN
-                    ) {
-                        val retryAt = now.plusMinutes(RETRY_MINUTES)
-                        if (retryAt.toLocalTime().isBefore(LATEST_PLAN_TIME)) {
-                            LateCheckInAlarmPlanner.scheduleRetry(appContext, retryAt, zoneId)
-                        }
-                    }
-                    SyncReport.Unavailable(plan.reason)
-                }
-            }.also {
-                LateCheckInAlarmPlanner.scheduleNextDailyPlan(appContext, now, zoneId)
-            }
-        } finally {
-            gateway.release()
+        val next = LateCheckInAlarmPlanner.nextFixedStartAt(now)
+        LateCheckInAlarmPlanner.scheduleFixedStart(appContext, next, zoneId)
+        if (startNowIfDue && ServiceRuntimeLogic.shouldStartLateClockInNow(config.enabled, now)) {
+            startService(appContext, manual = false)
+            return SyncReport.StartedNow
         }
+        return SyncReport.Scheduled(next)
     }
 
     /**
-     * 执行一次晚打卡（自动或手动）。结果同时交给通知层；返回给调用方做界面收口。
+     * 执行一次晚打卡（自动首轮或手动「立即打卡」）。结果同时交给通知层。
+     *
+     * 手动与自动共用同一账本与前置核验规则：传输失败后允许再次手动提交，
+     * 由核心账本保证「先核验再补提」。
      */
     suspend fun run(
         context: Context,
@@ -134,22 +99,21 @@ object LateCheckInRuntime {
             var outcome: ClockInOutcome? = null
             if (plan is ClockInPlan.Ready) {
                 store.cacheWindow(plan.date, plan.window)
-                when {
-                    // 手动「立即打卡」不等随机延迟，但仍要过时段 / 状态 / 账本闸门。
-                    manual && plan.window.contains(now) -> outcome = duty.run(plan)
-                    // 规划唤醒（例如 20:30）只负责把目标时刻排上，不提前提交。
-                    now.isBefore(plan.targetAt) -> {
-                        LateCheckInAlarmPlanner.scheduleTarget(appContext, plan.targetAt, zoneId)
-                    }
-                    plan.window.contains(now) -> outcome = duty.run(plan)
-                    else -> Unit
+                // 手动「立即打卡」不等 21:30，但仍要过时段 / 状态 / 账本闸门；
+                // 自动首轮只在窗内提交，窗外等轮询会话的下一轮。
+                if (plan.window.contains(now)) {
+                    outcome = duty.run(plan)
                 }
                 if (outcome != null) {
                     notifier.notifyOutcome(now.toLocalDate(), outcome, plan.point.name)
                 }
             }
             if (config.enabled) {
-                LateCheckInAlarmPlanner.scheduleNextDailyPlan(appContext, now, zoneId)
+                LateCheckInAlarmPlanner.scheduleFixedStart(
+                    appContext,
+                    LateCheckInAlarmPlanner.nextFixedStartAt(now),
+                    zoneId,
+                )
             }
             RunReport(plan, outcome, describe(plan, outcome))
         } finally {
@@ -158,19 +122,101 @@ object LateCheckInRuntime {
     }
 
     /**
-     * 开机只做**本地**重排：不碰网络、不拉 WebView，只把明天的规划唤醒补上。
+     * 前台服务内的完整轮询：每 1 分钟一轮，直到收工或到达截止时刻后退出。
      *
-     * Android 15 禁止 BOOT_COMPLETED 启动受限前台服务，也不该在开机时跑一轮页面会话。
+     * 截止时刻优先用本次规划到的当天时段结束；规划不到时用缓存时段；都没有时按
+     * 23:50 兜底。退出后排好下一次 21:30，服务即可干净收口。
+     *
+     * @param onProgress 每轮开始时的进度回调（服务层据此刷新前台通知）。
+     */
+    suspend fun runPolling(
+        context: Context,
+        manual: Boolean,
+        onProgress: (String) -> Unit = {},
+    ): RunReport {
+        val appContext = context.applicationContext
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        val now = Clock.system().currentLocalDateTime()
+        if (!config.enabled && !manual) {
+            LateCheckInAlarmPlanner.cancel(appContext)
+            return RunReport(null, null, "晚打卡已关闭，忽略定时唤醒")
+        }
+        val gateway = AndroidClockInGateway(appContext)
+        val duty = duty(appContext, gateway, store)
+        val notifier = AndroidClockInNotifier(appContext, store)
+        return try {
+            val today = now.toLocalDate()
+            val window = runCatching { duty.plan(today, now) }
+                .getOrNull()
+                .let { it as? ClockInPlan.Ready }?.window
+                ?: runCatching { store.cachedWindow(today) }.getOrNull()
+            val deadline = LateCheckInPollingSession.resolveDeadline(window, today)
+            onProgress("晚打卡轮询中…")
+            RecentRunLogStore.append(appContext, "晚打卡轮询开始（截止 $deadline）")
+            val session = LateCheckInPollingSession(
+                duty = duty,
+                clock = Clock.system(),
+                sleeper = Sleeper { millis -> delay(millis) },
+                runLog = RunLog { text -> RecentRunLogStore.append(appContext, text) },
+            )
+            val result = session.runPolling(today, deadline)
+            if (config.enabled) {
+                LateCheckInAlarmPlanner.scheduleFixedStart(
+                    appContext,
+                    LateCheckInAlarmPlanner.nextFixedStartAt(Clock.system().currentLocalDateTime()),
+                    ZoneId.systemDefault(),
+                )
+            }
+            val pointName = runCatching { store.loadPoint()?.name }.getOrNull().orEmpty()
+            notifier.notifyOutcome(today, result.outcome, pointName)
+            val doneAt = Clock.system().currentLocalDateTime()
+            RecentRunLogStore.append(
+                appContext,
+                "晚打卡轮询收口（${result.rounds} 轮）：${describe(null, result.outcome)}",
+            )
+            RunReport(null, result.outcome, describe(null, result.outcome) + "（${result.rounds} 轮，止于 ${doneAt.toLocalTime()}）")
+        } finally {
+            gateway.release()
+        }
+    }
+
+    /**
+     * 开机只做**本地**重排：不碰网络、不拉 WebView。
+     *
+     * 21:30～23:50 之间且当天未收工 → 1 分钟后拉起轮询补打；其余只排下一次 21:30。
+     * Android 15 禁止 BOOT_COMPLETED 启动受限前台服务，补打走一条精确闹钟。
      */
     suspend fun rescheduleOnBoot(context: Context, now: LocalDateTime, zoneId: ZoneId) {
         val appContext = context.applicationContext
-        val config = runCatching { store(appContext).loadConfig() }.getOrDefault(ClockInConfig())
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!config.enabled) {
             LateCheckInAlarmPlanner.cancel(appContext)
             return
         }
-        LateCheckInAlarmPlanner.scheduleNextDailyPlan(appContext, now, zoneId)
-        Log.i(TAG, "开机重排晚打卡规划唤醒")
+        val today = now.toLocalDate()
+        // 本地账本已收口（VERIFIED）= 当天已打完：只排明天 21:30。
+        val doneToday = runCatching {
+            store.loadLedger(today)?.phase == edu.swun.aci.clockin.ClockInPhase.VERIFIED
+        }.getOrDefault(false)
+        when (ServiceRuntimeLogic.decideLateClockInBoot(config.enabled, now, doneToday)) {
+            ServiceRuntimeLogic.LateClockInBootAction.Skip -> {
+                LateCheckInAlarmPlanner.cancel(appContext)
+            }
+            ServiceRuntimeLogic.LateClockInBootAction.BootRetry -> {
+                LateCheckInAlarmPlanner.scheduleBootRetry(appContext, now.plusMinutes(1), zoneId)
+                Log.i(TAG, "开机重排晚打卡：窗内未收工，1 分钟后补打")
+            }
+            ServiceRuntimeLogic.LateClockInBootAction.ScheduleNext -> {
+                LateCheckInAlarmPlanner.scheduleFixedStart(
+                    appContext,
+                    LateCheckInAlarmPlanner.nextFixedStartAt(now),
+                    zoneId,
+                )
+                Log.i(TAG, "开机重排晚打卡：排下一次 21:30")
+            }
+        }
     }
 
     private fun startService(context: Context, manual: Boolean) {
@@ -189,7 +235,7 @@ object LateCheckInRuntime {
         }
     }
 
-    private fun describe(plan: ClockInPlan, outcome: ClockInOutcome?): String = when {
+    private fun describe(plan: ClockInPlan?, outcome: ClockInOutcome?): String = when {
         outcome != null -> when (outcome) {
             is ClockInOutcome.Submitted -> "已提交并核验"
             is ClockInOutcome.SubmittedUnverified -> "已提交，待核对"
@@ -209,22 +255,15 @@ object LateCheckInRuntime {
             ClockInUnavailable.SESSION_UNAVAILABLE -> "会话不可用"
             ClockInUnavailable.UNKNOWN -> "状态未知"
         }
-        else -> "等待时段"
+        else -> "等待 21:30 开始轮询"
     }
-
-    /** 规划唤醒的补查间隔：时段可能晚一点才下发。 */
-    const val RETRY_MINUTES: Long = 20L
-
-    /** 超过这个时刻就不再补查（避免半夜反复唤醒）。 */
-    val LATEST_PLAN_TIME: java.time.LocalTime = java.time.LocalTime.of(23, 50)
 
     private const val TAG = "LateCheckInRuntime"
 
     sealed class SyncReport {
         data object Disabled : SyncReport()
-        data class Scheduled(val targetAt: LocalDateTime) : SyncReport()
+        data class Scheduled(val nextStartAt: LocalDateTime) : SyncReport()
         data object StartedNow : SyncReport()
-        data object AwaitingWindow : SyncReport()
         data class Unavailable(val reason: ClockInUnavailable) : SyncReport()
     }
 

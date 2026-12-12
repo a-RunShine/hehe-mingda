@@ -227,8 +227,8 @@ class DutyWatchdogTest {
     fun `watchdog requestCode does not collide with late clock-in or widget or window codes`() {
         val watchdogCode = ScheduleAlarmPlanner.REQUEST_CODE_WINDOW_WATCHDOG
         assertTrue(WidgetAlarmCodes.overlapsReserved(watchdogCode))
-        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_TARGET, watchdogCode)
-        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_DAILY_PLAN, watchdogCode)
-        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_RETRY, watchdogCode)
+        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_FIXED_START, watchdogCode)
+        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_LEGACY_DAILY_PLAN, watchdogCode)
+        assertNotEquals(LateCheckInAlarmPlanner.REQUEST_CODE_BOOT_RETRY, watchdogCode)
     }
 }

@@ -398,10 +398,51 @@ object ServiceRuntimeLogic {
     fun runsProbeRounds(mode: ServiceMode?): Boolean = mode == ServiceMode.PROBE
 
     /**
+     * 这条命令是不是晚打卡值守。
+     *
+     * 晚打卡有自己的独立开关：[isScheduledMode] 永远把它排除在外 —— 关闭课堂总开关
+     * 不误停晚打卡轮询，关闭晚打卡开关也不影响课堂值守（见 `stopLateClockInNow`）。
+     */
+    fun isLateClockInMode(wire: String?): Boolean =
+        ServiceMode.fromWire(wire) == ServiceMode.LATE_CLOCK_IN
+
+    /**
+     * 窗口内打开晚打卡开关时是否应立刻启动轮询。
+     *
+     * 判据：开关开着 **且** 此刻落在 21:30～23:50 轮询窗口内。窗口外只排下一次 21:30。
+     */
+    fun shouldStartLateClockInNow(enabled: Boolean, now: LocalDateTime): Boolean =
+        enabled && edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.isInPollingWindow(now.toLocalTime())
+
+    /** 开机重排时对晚打卡的本地决策（不碰网络，只读本地账本结论）。 */
+    sealed class LateClockInBootAction {
+        /** 开关关闭：调用方负责 cancel，什么都不排。 */
+        data object Skip : LateClockInBootAction()
+
+        /** 窗内且当天未收工：1 分钟后拉起一次轮询补打。 */
+        data object BootRetry : LateClockInBootAction()
+
+        /** 已收工 / 已过窗口 / 窗外：只排下一次 21:30。 */
+        data object ScheduleNext : LateClockInBootAction()
+    }
+
+    fun decideLateClockInBoot(
+        enabled: Boolean,
+        now: LocalDateTime,
+        doneToday: Boolean,
+    ): LateClockInBootAction = when {
+        !enabled -> LateClockInBootAction.Skip
+        !edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.isInPollingWindow(now.toLocalTime()) ->
+            LateClockInBootAction.ScheduleNext
+        doneToday -> LateClockInBootAction.ScheduleNext
+        else -> LateClockInBootAction.BootRetry
+    }
+
+    /**
      * 这条命令是不是「定时唤醒」驱动的（早间同步 / 课表窗口）。
      *
      * 判据只有两条，与 [shouldSkipForDisabledAutoDuty] 同源：只有这两种会被总开关拦住、
-     * 也只有这两种在用户关闭值守时必须立刻取消。手动测试与探活永远不在其中。
+     * 也只有这两种在用户关闭值守时必须立刻取消。手动测试、探活与晚打卡永远不在其中。
      */
     fun isScheduledMode(wire: String?): Boolean {
         val mode = ServiceMode.fromWire(wire) ?: return false

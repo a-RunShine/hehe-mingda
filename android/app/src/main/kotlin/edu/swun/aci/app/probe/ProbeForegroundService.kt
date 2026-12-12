@@ -566,14 +566,18 @@ class ProbeForegroundService : Service() {
      *
      * 只碰晚打卡自己的命令：课堂值守（早间同步 / 课表窗口 / 看门狗）正在跑或排队时
      * 一律不动它；反之关闭课堂总开关也走不到这里（见 `stopScheduledDutyNow`）。
+     * 手动发起的命令（manual = true）与定时路径一样保留：那是用户亲手点的测试，
+     * 半路掐掉只会让人以为按钮坏了。
      */
     private fun stopLateClockInNow() {
-        val removed = commands.filter { ServiceRuntimeLogic.isLateClockInMode(it.mode) }.size
-        commands.removeAll { ServiceRuntimeLogic.isLateClockInMode(it.mode) }
+        val removed = commands.filter {
+            ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual
+        }.size
+        commands.removeAll { ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual }
         refreshQueuedScheduledFlag()
         RecentRunLogStore.append(this, "收到「立即停止晚打卡轮询」：清空 " + removed + " 条排队中的晚打卡命令")
         val command = runningCommand
-        if (command != null && ServiceRuntimeLogic.isLateClockInMode(command.mode)) {
+        if (command != null && !command.manual && ServiceRuntimeLogic.isLateClockInMode(command.mode)) {
             val job = runningJob
             RecentRunLogStore.append(this, "立刻取消正在执行的晚打卡轮询")
             if (job != null && job.isActive) {

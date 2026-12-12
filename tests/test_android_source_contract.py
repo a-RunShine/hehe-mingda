@@ -2078,6 +2078,23 @@ def relogin_and_stop_violations(files: dict) -> list[str]:
         problems.append(
             "服务没有 isRunningInProcess：DutyStatus 无法回答「服务还活着吗」，"
             "心跳兜底之外没有第二层判据")
+
+    # 关闭晚打卡开关 -> 必须**立刻**停掉正在跑或排队的晚打卡轮询，且绝不动课堂值守。
+    late_stop = _compact(_body(service, "private fun stopLateClockInNow("))
+    if not late_stop:
+        problems.append("找不到 stopLateClockInNow：关闭晚打卡开关后轮询不会立刻停")
+    else:
+        if "runningJob" not in late_stop or "job.cancel()" not in late_stop:
+            problems.append(
+                "stopLateClockInNow 没有取消正在执行的晚打卡轮询：用户关掉开关后还会继续跑")
+        if "isLateClockInMode" not in late_stop or "isScheduledMode" in late_stop:
+            problems.append(
+                "stopLateClockInNow 没有限定晚打卡命令：会误停课堂值守")
+        if "!command.manual" not in late_stop and "!it.manual" not in late_stop:
+            problems.append(
+                "stopLateClockInNow 没有保留手动命令：用户亲手点的测试会被误杀")
+    if "ACTION_STOP_LATE_CLOCK_IN" not in compact_service:
+        problems.append("服务里没有 ACTION_STOP_LATE_CLOCK_IN：外部无法要求立即停止晚打卡轮询")
     return problems
 
 
@@ -2898,9 +2915,14 @@ def test_守门能抓到立即停止不取消正在跑的定时命令():
     files = _slice2_files()
     service = files["ProbeForegroundService.kt"]
     # 注释掉（而不是删掉）是最常见的退化写法：守门必须先剥注释才抓得到它。
-    patched = service.replace("                job.cancel()\n", "                // job.cancel() removed\n", 1)
-    assert patched != service, "坏样本没注入进去"
-    files["ProbeForegroundService.kt"] = patched
+    # 注入只落在 stopScheduledDutyNow 体内：晚打卡的 stopLateClockInNow 里还有一条
+    # 同缩进的 job.cancel()，全文件 replace(..., 1) 会打偏到它身上。
+    head, sep, tail = service.partition("private fun stopScheduledDutyNow(")
+    assert sep, "坏样本没注入进去"
+    patched_tail = tail.replace(
+        "                job.cancel()\n", "                // job.cancel() removed\n", 1)
+    assert patched_tail != tail, "坏样本没注入进去"
+    files["ProbeForegroundService.kt"] = head + sep + patched_tail
     problems = relogin_and_stop_violations(files)
     assert any("定时命令" in p for p in problems), problems
 
@@ -2918,6 +2940,36 @@ def test_守门能抓到stopScheduledDutyNow误杀手动测试():
     files["ProbeForegroundService.kt"] = patched
     problems = relogin_and_stop_violations(files)
     assert any("手动测试" in p for p in problems), problems
+
+
+def test_守门能抓到stopLateClockInNow不取消正在跑的晚打卡轮询():
+    """红证明：把 stopLateClockInNow 里的 job.cancel() 删掉，守门必须报红。"""
+    files = _slice2_files()
+    service = files["ProbeForegroundService.kt"]
+    head, sep, tail = service.partition("private fun stopLateClockInNow(")
+    assert sep, "坏样本没注入进去"
+    patched_tail = tail.replace(
+        "                job.cancel()\n", "                // job.cancel() removed\n", 1)
+    assert patched_tail != tail, "坏样本没注入进去"
+    files["ProbeForegroundService.kt"] = head + sep + patched_tail
+    problems = relogin_and_stop_violations(files)
+    assert any("晚打卡" in p for p in problems), problems
+
+
+def test_守门能抓到stopLateClockInNow误杀课堂值守():
+    """红证明：把晚打卡限定换成课堂判据（复制粘贴式退化），守门必须报红。"""
+    files = _slice2_files()
+    service = files["ProbeForegroundService.kt"]
+    head, sep, tail = service.partition("private fun stopLateClockInNow(")
+    assert sep, "坏样本没注入进去"
+    patched_tail = tail.replace(
+        "ServiceRuntimeLogic.isLateClockInMode",
+        "ServiceRuntimeLogic.isScheduledMode",
+    )
+    assert patched_tail != tail, "坏样本没注入进去"
+    files["ProbeForegroundService.kt"] = head + sep + patched_tail
+    problems = relogin_and_stop_violations(files)
+    assert any("晚打卡" in p for p in problems), problems
 
 
 # 上面那条已经把「真源码全绿」与契约本身合成一条（#91 / S8）。省下来的位置补一条

@@ -82,15 +82,13 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
     }
 
     /**
-     * 旧版本按日期存过随机种子（`seed_<epochDay>`）。ADR-0018 起不再读写：
-     * 残留键原地保留、不报错、不迁移，读配置时兼容忽略。
-     */
-
-    /**
      * 读账本：**键不存在**返回 null；**键存在但解析失败**抛 [ClockInLedgerCorrupt]。
      *
      * 两者绝不能混成一个 null：后者会被当成「今天还没写过账本」，于是可能把一次
      * 已经落上的提交再提一次（CODING_STANDARDS 第 3 条）。
+     *
+     * 旧版本还按日期存过随机种子（`seed_<epochDay>`）：ADR-0018 起不再读写，
+     * 残留键原地保留、不报错、不迁移。
      */
     override suspend fun loadLedger(date: LocalDate): ClockInLedgerEntry? {
         val key = "entry_" + date.toEpochDay()

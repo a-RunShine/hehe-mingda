@@ -582,7 +582,7 @@ class AttendanceOrchestrator(
                 deepLink = DeepLinkTarget.Today,
             )
         }
-        return firstSkip ?: DutyStep.Idle
+        return firstSkip ?: DutyStep.Idle()
     }
 
     /** 发送收口摘要并清除常驻条。 */
@@ -771,7 +771,7 @@ class WindowDuty internal constructor(
 
     /** 推进一轮探测并在每轮刷新常驻条时间戳（含秒）。 */
     override suspend fun step(): DutyStep {
-        if (closed) return DutyStep.Idle
+        if (closed) return DutyStep.Idle()
         val now = orchestrator.currentNow()
         orchestrator.refreshForeground(courses, now, config)
         val outcome = orchestrator.pollRound(

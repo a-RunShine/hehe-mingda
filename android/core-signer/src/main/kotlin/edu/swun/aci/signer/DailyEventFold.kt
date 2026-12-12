@@ -37,6 +37,12 @@ object DailyEventFold {
      * `sign_code_missing` / `signin_detail_failed` / `room_unconfirmed` /
      * `fallback_blocked`）、早间同步结论（`morning_sync*`）、自动重登结论
      * （`auto_relogin*`）、持久化失败（`persist_failed`）等结论一律不受合并影响。
+     *
+     * 注意区分两种「未匹配」：这里的 `course_info_unmatched`
+     * 只是早间同步的课表信息备注（queryCourseInfo 没对上完整时段，保留原时段），
+     * 同一原因高频出现才合并；签到时刻的未匹配地点拒绝行
+     * （`sign_failed` 位置越界、`room_unconfirmed`、`fallback_blocked`
+     * 等结论行）永远逐条保留，不参与合并。
      */
     private val MERGEABLE_KINDS = setOf(
         "course_info_unmatched",
@@ -73,9 +79,9 @@ object DailyEventFold {
         var serial = 0
         val groups = LinkedHashMap<String, FoldGroup>()
         for (event in events) {
-            if (event.kind in INTERNAL_ONLY_KINDS) continue
+            if (shouldDrop(event.kind)) continue
             val clean = RedactedSummary.scrub(event.detail)
-            val key = if (event.kind in MERGEABLE_KINDS) {
+            val key = if (shouldMerge(event.kind)) {
                 event.kind + GROUP_SEPARATOR + courseKeyOf(clean)
             } else {
                 // 结论类：每条独立成组，时刻与正文原样逐条保留。
@@ -112,14 +118,11 @@ object DailyEventFold {
                 continue
             }
             val kind = parsed.groupValues[1]
-            if (kind in INTERNAL_ONLY_KINDS) continue
-            var detail = RedactedSummary.scrub(parsed.groupValues[2])
-            var baseCount = 1
-            COUNT_SUFFIX_RE.find(detail)?.let { suffix ->
-                baseCount = suffix.groupValues[1].toIntOrNull() ?: 1
-                detail = detail.substring(0, suffix.range.first).trimEnd()
-            }
-            if (kind !in MERGEABLE_KINDS) {
+            if (shouldDrop(kind)) continue
+            val unsuffixed = stripCountSuffix(RedactedSummary.scrub(parsed.groupValues[2]))
+            val detail = unsuffixed.first
+            val baseCount = unsuffixed.second
+            if (!shouldMerge(kind)) {
                 serial += 1
                 val text = kind + ": " + detail
                 groups["@" + serial + GROUP_SEPARATOR + text] = LineGroup(text, baseCount, null, null)
@@ -167,12 +170,9 @@ object DailyEventFold {
         for (raw in lines) {
             val clean = RedactedSummary.scrub(raw)
             val body = RUN_CLOCK_RE.find(clean)?.groupValues?.get(2) ?: clean
-            var detail = body
-            var baseCount = 1
-            COUNT_SUFFIX_RE.find(detail)?.let { suffix ->
-                baseCount = suffix.groupValues[1].toIntOrNull() ?: 1
-                detail = detail.substring(0, suffix.range.first).trimEnd()
-            }
+            val unsuffixed = stripCountSuffix(body)
+            val detail = unsuffixed.first
+            val baseCount = unsuffixed.second
             val idleKey = if (isIdleProbe(detail)) {
                 "idle:" + IDLE_ROUND_RE.replace(detail, IDLE_ROUND_SLOT).trim().replace(Regex("\\s+"), " ")
             } else {
@@ -219,6 +219,23 @@ object DailyEventFold {
     /** 空闲探测行：轮号可能不同，但课程与健康状态逐字相同的才算同一段。 */
     private fun isIdleProbe(detail: String): Boolean =
         detail.contains("轮探测") && detail.contains("暂无待签活动")
+
+    /** 内部拼数据过程行：展示层直接丢弃，不进屏内日志与上报文本。 */
+    private fun shouldDrop(kind: String): Boolean = kind in INTERNAL_ONLY_KINDS
+
+    /** 允许合并的高频诊断行：不在这里的种类（含结论类）一律逐条保留。 */
+    private fun shouldMerge(kind: String): Boolean = kind in MERGEABLE_KINDS
+
+    /**
+     * 去掉已折叠行尾巴上的 `×N`，返回（正文，计数）。
+     *
+     * 重复折叠先还原计数再参与合并，不会叠出 `×8 ×8`。
+     */
+    private fun stripCountSuffix(detail: String): Pair<String, Int> {
+        val suffix = COUNT_SUFFIX_RE.find(detail) ?: return detail to 1
+        val count = suffix.groupValues[1].toIntOrNull() ?: 1
+        return detail.substring(0, suffix.range.first).trimEnd() to count
+    }
 
     private class FoldGroup(val first: DailyEvent, val cleanDetail: String, var count: Int)
 

@@ -122,7 +122,7 @@ class WindowSessionTest {
                 if (endless.shouldHaltWindow) closed = true
                 return endless
             }
-            val next = if (queue.isEmpty()) ScriptedStep(DutyStep.Idle) else queue.removeFirst()
+            val next = if (queue.isEmpty()) ScriptedStep(DutyStep.Idle()) else queue.removeFirst()
             signed = signed + next.serverSigned
             // 每轮事实随脚本走：null 必须真的把上一轮的旧事实覆盖掉。
             serverSignStatus = next.serverSignStatus
@@ -342,7 +342,7 @@ class WindowSessionTest {
     fun warmUpHeartbeatAndPollingStart() = runBlocking {
         val h = Harness(
             plan = plan(wakeAt = start.plusMinutes(5).plusSeconds(25), stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle), ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle()), ScriptedStep(DutyStep.Idle())),
         )
 
         val result = h.run()
@@ -369,7 +369,7 @@ class WindowSessionTest {
     fun warmUpReachesStopAt() = runBlocking {
         val h = Harness(
             plan = plan(wakeAt = start.plusMinutes(5), stopAt = start.plusMinutes(5)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
         )
 
         h.run()
@@ -387,7 +387,7 @@ class WindowSessionTest {
         val stopAt = start.plusMinutes(1)
         val h = Harness(
             plan = plan(stopAt = stopAt),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
         )
 
         h.run()
@@ -408,12 +408,12 @@ class WindowSessionTest {
             plan = plan(stopAt = start.plusMinutes(3)),
             script = listOf(
                 ScriptedStep(
-                    DutyStep.Idle,
+                    DutyStep.Idle(),
                     serverSignStatus = ServerSignStatus.NOT_IN_TIME,
                     activityEndsAtEpochMillis = endsAt,
                 ),
                 // 第二轮没选中活动：事实必须是 null，而不是沿用上一轮。
-                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle()),
             ),
         )
 
@@ -430,7 +430,7 @@ class WindowSessionTest {
     @DisplayName("服务端说不在时间不改变轮询节奏、不提前收口（ADR-0010）")
     fun serverNotInTimeDoesNotChangeCadence() = runBlocking {
         fun harnessWith(status: ServerSignStatus?): Harness =
-            Harness(plan = plan(stopAt = start.plusMinutes(5)), endless = DutyStep.Idle).also {
+            Harness(plan = plan(stopAt = start.plusMinutes(5)), endless = DutyStep.Idle()).also {
                 it.duty.serverSignStatus = status
             }
         val allowed = harnessWith(ServerSignStatus.ALLOW)
@@ -455,7 +455,7 @@ class WindowSessionTest {
         val h = Harness(
             plan = plan(wakeAt = start, stopAt = start.plusMinutes(6), spanKey = spanKey),
             script = listOf(
-                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle()),
                 ScriptedStep(DutyStep.Signed("act-1")),
             ),
         )
@@ -531,7 +531,7 @@ class WindowSessionTest {
     fun autoDutyOffDuringPolling() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
             autoEnabled = false,
         )
 
@@ -548,7 +548,7 @@ class WindowSessionTest {
     fun manualBypassesAutoDutySwitch() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
             autoEnabled = false,
         )
 
@@ -569,7 +569,7 @@ class WindowSessionTest {
             script = listOf(
                 ScriptedStep(DutyStep.Signed("a1")),
                 ScriptedStep(DutyStep.Skipped("a2", "教室未确认")),
-                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle()),
             ),
         )
         h.duty.closeResult = WindowDutyResult(
@@ -596,8 +596,8 @@ class WindowSessionTest {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
             script = listOf(
-                ScriptedStep(DutyStep.Idle, serverSigned = emptySet()),
-                ScriptedStep(DutyStep.Idle, serverSigned = setOf("s1")),
+                ScriptedStep(DutyStep.Idle(), serverSigned = emptySet()),
+                ScriptedStep(DutyStep.Idle(), serverSigned = setOf("s1")),
             ),
         )
 
@@ -690,7 +690,7 @@ class WindowSessionTest {
     fun remainingBelowPollFloor() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusNanos(500_000_000)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
         )
 
         h.run()
@@ -706,7 +706,7 @@ class WindowSessionTest {
     fun jitterClampedToRemaining() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusNanos(5_500_000_000L)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
         )
 
         h.run()
@@ -723,7 +723,7 @@ class WindowSessionTest {
         // 若 module 把 0.5 写死，这两条都会是 8 秒。
         val lowest = Harness(
             plan = plan(stopAt = start.plusMinutes(1)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
             randomUnit = RandomUnit { 0.0 },
         )
         lowest.run()
@@ -731,7 +731,7 @@ class WindowSessionTest {
 
         val highest = Harness(
             plan = plan(stopAt = start.plusMinutes(1)),
-            endless = DutyStep.Idle,
+            endless = DutyStep.Idle(),
             randomUnit = RandomUnit { 1.0 },
         )
         highest.run()
@@ -743,14 +743,14 @@ class WindowSessionTest {
     fun wakeLockRenewal() = runBlocking {
         val short = Harness(
             plan = plan(stopAt = start.plusMinutes(5)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
         short.run()
         assertEquals(listOf(WindowTiming.MIN_WAKE_LOCK_MILLIS), short.wakeLock.acquires)
 
         val long = Harness(
             plan = plan(stopAt = start.plusMinutes(20)),
-            script = listOf(ScriptedStep(DutyStep.Idle), ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle()), ScriptedStep(DutyStep.Idle())),
         )
         long.run()
         assertEquals(2, long.wakeLock.acquires.size, "长窗口应在首轮之后续期一次")
@@ -766,7 +766,7 @@ class WindowSessionTest {
         val clock = FakeClock()
         val ledger = RecordingLedger()
         val notifier = RecordingWindowNotifier()
-        val duty = FakeDuty(clock, endless = DutyStep.Idle)
+        val duty = FakeDuty(clock, endless = DutyStep.Idle())
         val session = WindowSession(
             clock = clock,
             sleeper = Sleeper { millis ->
@@ -806,7 +806,7 @@ class WindowSessionTest {
         val clock = FakeClock()
         val ledger = RecordingLedger()
         val notifier = RecordingWindowNotifier()
-        val duty = FakeDuty(clock, endless = DutyStep.Idle)
+        val duty = FakeDuty(clock, endless = DutyStep.Idle())
         val sleeping = CompletableDeferred<Unit>()
         val session = WindowSession(
             clock = clock,
@@ -851,7 +851,7 @@ class WindowSessionTest {
     fun missedSignAlertsWhenDiscoveredButUnsigned() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
         h.duty.closeResult = WindowDutyResult(
             signedActivityIds = emptyList(),
@@ -871,7 +871,7 @@ class WindowSessionTest {
     fun noMissedSignAlertWhenSigned() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
         h.duty.closeResult = WindowDutyResult(
             signedActivityIds = listOf("a1"),
@@ -914,7 +914,7 @@ class WindowSessionTest {
         val key = "2026-11-26T18:00:00~2026-11-26T18:30:00"
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30), spanKey = key),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
 
         val result = h.run()
@@ -931,7 +931,7 @@ class WindowSessionTest {
         val stopAt = start.plusMinutes(30)
         val h = Harness(
             plan = plan(stopAt = stopAt, wakeAt = wakeAt),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
 
         val result = h.run()
@@ -945,7 +945,7 @@ class WindowSessionTest {
     fun plannedSpanKeyUnknown() = runBlocking {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
 
         val result = h.run()
@@ -963,7 +963,7 @@ class WindowSessionTest {
     fun openingLogAndClosingReset() = runBlocking {
         val h = Harness(
             plan = plan(week = 13, stopAt = start.plusMinutes(30)),
-            script = listOf(ScriptedStep(DutyStep.Idle)),
+            script = listOf(ScriptedStep(DutyStep.Idle())),
         )
 
         h.run()
@@ -980,7 +980,7 @@ class WindowSessionTest {
     @Test
     @DisplayName("空闲轮降噪：30 个连续 Idle 只保留第一行，收口汇总总数（#22）")
     fun idleNoiseReductionKeepsFirstIdleAndClosingSummary() = runBlocking {
-        val script = List(30) { ScriptedStep(DutyStep.Idle) }
+        val script = List(30) { ScriptedStep(DutyStep.Idle()) }
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
             script = script,
@@ -1008,11 +1008,11 @@ class WindowSessionTest {
         val h = Harness(
             plan = plan(stopAt = start.plusMinutes(30)),
             script = listOf(
-                ScriptedStep(DutyStep.Idle),
-                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle()),
+                ScriptedStep(DutyStep.Idle()),
                 ScriptedStep(DutyStep.Signed("a1")),
-                ScriptedStep(DutyStep.Idle),
-                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle()),
+                ScriptedStep(DutyStep.Idle()),
             ),
         )
         h.duty.closeResult = WindowDutyResult(
@@ -1035,6 +1035,49 @@ class WindowSessionTest {
             h.runLog.entries.toString(),
         )
         assertEquals(5, h.ledger.steps.size)
+    }
+
+    @Test
+    @DisplayName("空闲轮降噪：健康变化打破静默（ok→异常→ok 各追加一行）")
+    fun idleHealthChangeBreaksSilence() = runBlocking {
+        // 注：脚本化的 Idle 自带健康线，只为检验静默规则；
+        // 生产里异常健康走中止分支（本窗口直接收口），不经过这里。
+        val h = Harness(
+            plan = plan(stopAt = start.plusMinutes(30)),
+            script = listOf(
+                ScriptedStep(DutyStep.Idle(HealthState.OK)),
+                ScriptedStep(DutyStep.Idle(HealthState.OK)),
+                ScriptedStep(DutyStep.Idle(HealthState.SESSION_EXPIRED)),
+                ScriptedStep(DutyStep.Idle(HealthState.SESSION_EXPIRED)),
+                ScriptedStep(DutyStep.Idle(HealthState.OK)),
+            ),
+        )
+
+        h.run()
+
+        val idleRows = h.runLog.entries.filter { it.contains("暂无待签活动 · 健康") }
+        assertEquals(3, idleRows.size, "首行 + 两次健康变化各一行：" + h.runLog.entries)
+        assertTrue(idleRows[0].startsWith("第 1 轮探测"), idleRows.toString())
+        assertTrue(idleRows[0].contains("健康 ok"), idleRows.toString())
+        assertTrue(idleRows[1].startsWith("第 3 轮探测"), idleRows.toString())
+        assertTrue(idleRows[1].contains("健康 session_expired"), idleRows.toString())
+        assertTrue(idleRows[2].startsWith("第 5 轮探测"), idleRows.toString())
+        assertTrue(idleRows[2].contains("健康 ok"), idleRows.toString())
+        // 收口汇总仍在，账本心跳每轮都写且健康与本轮一致。
+        assertTrue(
+            h.runLog.contains("本窗口值守会话共探测 5 轮，其中暂无待签活动 5 轮"),
+            h.runLog.entries.toString(),
+        )
+        assertEquals(
+            listOf(
+                HealthState.OK.wire,
+                HealthState.OK.wire,
+                HealthState.SESSION_EXPIRED.wire,
+                HealthState.SESSION_EXPIRED.wire,
+                HealthState.OK.wire,
+            ),
+            h.ledger.steps.map { it.healthWire },
+        )
     }
 
     private companion object {

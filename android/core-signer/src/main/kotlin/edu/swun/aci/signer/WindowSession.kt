@@ -235,7 +235,8 @@ class WindowSession(
         var closedResult: WindowSessionResult? = null
         // 空闲轮降噪（#22）：只收敛 runLog 写路径。账本心跳、轮询节拍、收口条件一律不动。
         // round = 本窗口已执行的轮询轮数；idleRounds = 其中 Idle 轮数；
-        // lastWasIdle = 上一轮是否为 Idle，用于「连续 Idle 只保留每段第一行」。
+        // lastWasIdle = 上一轮是否为 Idle，用于「连续 Idle 只保留每段第一行，
+        // 健康线变了则打破静默追加一行」。
         var round = 0
         var idleRounds = 0
         var lastWasIdle = false
@@ -303,10 +304,14 @@ class WindowSession(
                 // 先自增再写账本（#91 / D5）：旧顺序先写账本、后 +1，界面上的
                 // 「本节已签 N 次」固定落后一轮（约一个 pollInterval）。
                 if (step is DutyStep.Signed) lastSigned += 1
+                // 上一轮的健康线：空闲行只在「连续暂无待签活动」里静默，
+                // 健康变了必须打破静默，否则这段异常在屏内日志里完全没有痕迹。
+                val previousHealthWire = lastHealthWire
                 lastHealthWire = when (step) {
                     is DutyStep.SessionLost -> HealthState.SESSION_EXPIRED.wire
                     DutyStep.RushiBlocked -> HealthState.RUSHI_BLOCKED.wire
                     is DutyStep.PersistFailed -> HealthState.API_ERROR.wire
+                    is DutyStep.Idle -> step.health.wire
                     else -> HealthState.OK.wire
                 }
                 // 心跳必须每轮都写：它是「服务还活着」的唯一证据（心跳超时规则的判据）。
@@ -367,12 +372,14 @@ class WindowSession(
                         runLog.append("值守中止：瑞数拦截未通过")
                         ledger.onRushiBlocked(clock.nowEpochMillis(), loopNow.toLocalDate())
                     }
-                    DutyStep.Idle -> {
+                    is DutyStep.Idle -> {
                         // 每轮发现查询也要留痕（Spec #155）：Idle 轮同样要能在记录日志页看见。
                         // 空闲轮降噪（#22）：连续 Idle 只保留每段第一行，后续轮次静默，
                         // 收口时统一汇总（总轮数与暂无待签活动轮数）。
+                        // 健康变化打破静默：连续暂无待签活动里健康线变了
+                        // （暂无待签活动·健康 ok → 异常，或反向），必须追加一行。
                         idleRounds += 1
-                        if (!lastWasIdle) {
+                        if (!lastWasIdle || previousHealthWire != lastHealthWire) {
                             runLog.append(
                                 "第 $round 轮探测（" + (liveTarget?.kcm ?: "本节") + "）：暂无待签活动 · 健康 " +
                                     (lastHealthWire ?: "ok"),

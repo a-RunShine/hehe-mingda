@@ -81,8 +81,16 @@ sealed class DutyStep {
     /** 这一轮还能不能继续等下一轮。true = 调用方必须立即收口（break 出循环并 close()）。 */
     abstract val shouldHaltWindow: Boolean
 
-    /** 这一轮什么都没发生（没活动 / 全部课都不在可签时段内）。 */
-    data object Idle : DutyStep() {
+    /**
+     * 这一轮什么都没发生（没活动 / 全部课都不在可签时段内）。
+     *
+     * [health] 是本轮探针健康，默认 [HealthState.OK]。
+     * 值守侧只拿它决定空闲行要不要打破静默（连续暂无待签活动里健康变了就追加一行），
+     * 不参与轮询节拍与收口判定（[shouldHaltWindow] 恒为 false）。
+     */
+    data class Idle(
+        val health: HealthState = HealthState.OK,
+    ) : DutyStep() {
         override val shouldHaltWindow: Boolean get() = false
     }
 

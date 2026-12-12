@@ -29,10 +29,42 @@ sys.exit(r.returncode)
 PRE_PUSH = f'''#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 {MARKER}
+import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+
+def _gradle_env(repo: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    java_home = env.get("JAVA_HOME", "")
+    # Gradle 8.11.x 不兼容 JDK 25+；macOS 默认 JDK 过高或未设 JAVA_HOME 时自动选 17/21。
+    need_jdk = not java_home
+    if not need_jdk:
+        m = re.search(r"(?:jdk|temurin|zulu|openjdk)[@-]?(\\d+)", java_home, re.IGNORECASE)
+        if m and int(m.group(1)) >= 25:
+            need_jdk = True
+    if need_jdk and Path("/usr/libexec/java_home").exists():
+        for ver in ("17", "21"):
+            probe = subprocess.run(
+                ["/usr/libexec/java_home", "-v", ver],
+                capture_output=True,
+                text=True,
+            )
+            if probe.returncode == 0 and probe.stdout.strip():
+                env["JAVA_HOME"] = probe.stdout.strip()
+                break
+    # 新 worktree 默认没有 gitignore 的 local.properties；未设 ANDROID_HOME 时探测常见路径。
+    local_props = repo / "android" / "local.properties"
+    if not env.get("ANDROID_HOME") and not env.get("ANDROID_SDK_ROOT") and not local_props.exists():
+        for candidate in (Path.home() / "Library" / "Android" / "sdk", Path.home() / "Android" / "Sdk"):
+            if candidate.is_dir():
+                env["ANDROID_HOME"] = str(candidate)
+                break
+    return env
+
 
 top = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip()
@@ -46,6 +78,7 @@ if shutil.which("gradle"):
     g = subprocess.run(
         ["gradle", "-p", str(repo / "android"), ":core-signer:test", ":core-campus:test", ":core-clockin:test", ":app:testDebugUnitTest"],
         cwd=str(repo),
+        env=_gradle_env(repo),
     )
     sys.exit(g.returncode)
 sys.exit(0)

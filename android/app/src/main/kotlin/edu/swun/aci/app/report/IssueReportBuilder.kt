@@ -87,7 +87,10 @@ object IssueReportBuilder {
         if (logs.isNotEmpty()) {
             sb.appendLine()
             sb.appendLine("### 最近运行日志（最多 $MAX_RECENT_LOGS 条）")
-            logs.forEach { sb.appendLine("- ${scrubReportText(it)}") }
+            // 与记录页共用折叠口（#24）：连续空闲探测行合并计数，签到成功、
+            // 会话失效、瑞数拦截、收口等结论行逐条保留。脱敏在先、折叠在后。
+            DailyEventFold.foldRunLines(logs.map { scrubReportText(it) })
+                .forEach { sb.appendLine("- $it") }
         }
 
         if (input.dailyEvents.isNotEmpty()) {

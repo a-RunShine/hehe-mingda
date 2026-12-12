@@ -158,4 +158,75 @@ class DailyEventFoldTest {
         val twice = DailyEventFold.foldLines(once)
         assertEquals(once, twice)
     }
+
+    private fun idleProbe(clock: String, round: Int, health: String = "ok"): String =
+        clock + " 第 " + round + " 轮探测（计算机组成原理(02)）：暂无待签活动 · 健康 " + health
+
+    @Test
+    @DisplayName("#24 / issue 19：连续 30 轮空闲探测合并为 1 行附次数，时刻取段首")
+    fun foldsThirtyConsecutiveIdleProbesIntoOneRow() {
+        val lines = (117..146).map { round ->
+            val total = 46 * 60 + 44 + (round - 117) * 7
+            val clock = "08:" + String.format("%02d", total / 60) + ":" + String.format("%02d", total % 60)
+            idleProbe(clock, round)
+        }
+        val folded = DailyEventFold.foldRunLines(lines)
+        assertEquals(1, folded.size, folded.toString())
+        assertTrue(folded.single().endsWith("×30"), folded.toString())
+        assertTrue(folded.single().startsWith("08:46:44"), folded.toString())
+        assertTrue(folded.single().contains("第 117 轮"), folded.toString())
+        assertTrue(folded.single().contains("计算机组成原理(02)"), folded.toString())
+    }
+
+    @Test
+    @DisplayName("结论行切断连续段：前后两段各算各的，结论逐条保留")
+    fun conclusionsSplitIdleRuns() {
+        val lines = listOf(
+            idleProbe("08:46:44", 117),
+            idleProbe("08:46:52", 118),
+            "08:47:00 签到了：7b872e35cdb74fe4（本窗口第 1 次）",
+            idleProbe("08:47:10", 120),
+            idleProbe("08:47:20", 121),
+        )
+        val folded = DailyEventFold.foldRunLines(lines)
+        assertEquals(3, folded.size, folded.toString())
+        assertTrue(folded[0].endsWith("×2"), folded.toString())
+        assertEquals("08:47:00 签到了：7b872e35cdb74fe4（本窗口第 1 次）", folded[1])
+        assertTrue(folded[2].endsWith("×2"), folded.toString())
+        assertTrue(folded[2].contains("第 120 轮"), folded.toString())
+    }
+
+    @Test
+    @DisplayName("健康状态变化另起一段：ok 与异常不合并")
+    fun healthChangeStartsNewRun() {
+        val folded = DailyEventFold.foldRunLines(
+            listOf(
+                idleProbe("08:46:44", 117, "ok"),
+                idleProbe("08:46:52", 118, "rushi_blocked"),
+            ),
+        )
+        assertEquals(2, folded.size, folded.toString())
+        assertFalse(folded.any { it.contains("×") }, folded.toString())
+    }
+
+    @Test
+    @DisplayName("不同课程不合并：各留一段")
+    fun differentCoursesDoNotMerge() {
+        val folded = DailyEventFold.foldRunLines(
+            listOf(
+                "08:46:44 第 117 轮探测（计算机组成原理(02)）：暂无待签活动 · 健康 ok",
+                "08:46:52 第 118 轮探测（线性代数Ⅰ(06)）：暂无待签活动 · 健康 ok",
+            ),
+        )
+        assertEquals(2, folded.size, folded.toString())
+    }
+
+    @Test
+    @DisplayName("运行行重复折叠不叠次数：×30 再折仍是 ×30")
+    fun foldRunLinesIsIdempotent() {
+        val once = DailyEventFold.foldRunLines((117..146).map { idleProbe("08:46:44", it) })
+        assertEquals(1, once.size)
+        assertTrue(once.single().endsWith("×30"), once.toString())
+        assertEquals(once, DailyEventFold.foldRunLines(once))
+    }
 }

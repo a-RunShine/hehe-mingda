@@ -1,7 +1,7 @@
 package edu.swun.aci.signer
 
 /**
- * 当日诊断事件的共享折叠口（#23 / Spec #21）。
+ * 当日诊断事件的共享折叠口（#23 / #24 / Spec #21）。
  *
  * 同一原因的重复诊断行按「种类 + 课程身份」合并为一行并附重复次数（`×N`），
  * 时刻取首次出现时刻。调用方只做展示时折叠：本地落盘格式、排序与 30 条上限不变，
@@ -9,7 +9,8 @@ package edu.swun.aci.signer
  *
  * 两条调用链共用这一份实现，不各写一遍：
  *  - 记录页投影（`:app` 的 `buildLogTimeline` 与今日控制旧记录区块）走 [fold]；
- *  - 问题上报预览文本（`:app` 的 `IssueReportBuilder`）走 [foldLines]。
+ *  - 问题上报预览文本（`:app` 的 `IssueReportBuilder`）走 [foldLines]；
+ *  - 上报文本里的最近运行日志连续空闲探测行走 [foldRunLines]（#24）。
  *
  * 合并口径：
  *  - 可合并的只是已知的高频诊断行（[MERGEABLE_KINDS]），未知种类一律逐条保留，
@@ -57,6 +58,9 @@ object DailyEventFold {
     private val COURSE_RE = Regex("""课程=([^\s,，；;]+)""")
     private val KIND_LINE_RE = Regex("""^([A-Za-z][A-Za-z0-9_]*):\s?(.*)$""")
     private val COUNT_SUFFIX_RE = Regex("""\s+[×x](\d+)$""")
+    private val RUN_CLOCK_RE = Regex("""^(\d{1,2}:\d{2}(?::\d{2})?)\s+(.*)$""")
+    private val IDLE_ROUND_RE = Regex("""第\s*\d+\s*轮""")
+    private const val IDLE_ROUND_SLOT = "第_轮"
     private const val GROUP_SEPARATOR = ""
 
     /**
@@ -137,6 +141,64 @@ object DailyEventFold {
     }
 
     /**
+     * 折叠上报文本里的最近运行日志行（`IssueReportBuilder` 用，#24）。
+     *
+     * 只合并**连续**的空闲探测行（正文含 `轮探测` 与 `暂无待签活动`）：
+     * 轮号差异归一化后逐字相同的连续段合并为段首行并附 `×N`，时刻取段首行。
+     * 结论行（签到成功、跳过、中止原因、收口汇总等）永远逐条保留：
+     * 结论把连续段切断，前后两段各算各的，位置也不动。
+     * 健康状态变化（`健康 ok` → 别的）本来就是逐字不同，自然另起一段。
+     *
+     * 脱敏在先、折叠在后；已带 `×N` 尾巴的行先还原计数再参与合并，
+     * 重复折叠不会叠出 `×30 ×30`。
+     */
+    fun foldRunLines(lines: List<String>): List<String> {
+        val out = ArrayList<String>(lines.size)
+        var runKey: String? = null
+        var runFirst: String? = null
+        var runCount = 0
+        fun flush() {
+            val first = runFirst ?: return
+            out.add(if (runCount <= 1) first else first + " ×" + runCount)
+            runKey = null
+            runFirst = null
+            runCount = 0
+        }
+        for (raw in lines) {
+            val clean = RedactedSummary.scrub(raw)
+            val body = RUN_CLOCK_RE.find(clean)?.groupValues?.get(2) ?: clean
+            var detail = body
+            var baseCount = 1
+            COUNT_SUFFIX_RE.find(detail)?.let { suffix ->
+                baseCount = suffix.groupValues[1].toIntOrNull() ?: 1
+                detail = detail.substring(0, suffix.range.first).trimEnd()
+            }
+            val idleKey = if (isIdleProbe(detail)) {
+                "idle:" + IDLE_ROUND_RE.replace(detail, IDLE_ROUND_SLOT).trim().replace(Regex("\\s+"), " ")
+            } else {
+                null
+            }
+            if (idleKey == null) {
+                flush()
+                // 结论行原样逐条保留：只过脱敏，不碰计数。
+                out.add(clean)
+                continue
+            }
+            if (runKey == idleKey) {
+                runCount += baseCount
+            } else {
+                flush()
+                val clock = RUN_CLOCK_RE.find(clean)?.groupValues?.get(1)
+                runFirst = if (clock == null) detail else clock + " " + detail
+                runKey = idleKey
+                runCount = baseCount
+            }
+        }
+        flush()
+        return out
+    }
+
+    /**
      * 课程身份：决定「同一门课的同一原因」是不是同一组。
      *
      * 优先级：`jxbid`（含时段则连时段一起，同课不同节不串组）→ 签到活动
@@ -153,6 +215,10 @@ object DailyEventFold {
         COURSE_RE.find(detail)?.let { return "course:" + it.groupValues[1] }
         return "detail:" + detail.trim().replace(Regex("\\s+"), " ")
     }
+
+    /** 空闲探测行：轮号可能不同，但课程与健康状态逐字相同的才算同一段。 */
+    private fun isIdleProbe(detail: String): Boolean =
+        detail.contains("轮探测") && detail.contains("暂无待签活动")
 
     private class FoldGroup(val first: DailyEvent, val cleanDetail: String, var count: Int)
 

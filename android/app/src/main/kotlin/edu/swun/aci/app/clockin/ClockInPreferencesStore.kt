@@ -81,20 +81,16 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
         return configPrefs.getLong(KEY_POINT_UPDATED_AT, 0L).takeIf { it > 0L }
     }
 
-    override suspend fun loadRandomSeed(date: LocalDate): Long? {
-        val key = "seed_" + date.toEpochDay()
-        return if (configPrefs.contains(key)) configPrefs.getLong(key, 0L) else null
-    }
-
-    override suspend fun saveRandomSeed(date: LocalDate, seed: Long) {
-        configPrefs.edit().putLong("seed_" + date.toEpochDay(), seed).apply()
-    }
+    /**
+     * 旧版本按日期存过随机种子（`seed_<epochDay>`）。ADR-0018 起不再读写：
+     * 残留键原地保留、不报错、不迁移，读配置时兼容忽略。
+     */
 
     /**
      * 读账本：**键不存在**返回 null；**键存在但解析失败**抛 [ClockInLedgerCorrupt]。
      *
-     * 两者绝不能混成一个 null：后者会被当成「今天还没写过账本」，于是同一天重新
-     * 走一遍 `Attempting -> trigger`，直接违反「同一自然日最多提交一次」。
+     * 两者绝不能混成一个 null：后者会被当成「今天还没写过账本」，于是可能把一次
+     * 已经落上的提交再提一次（CODING_STANDARDS 第 3 条）。
      */
     override suspend fun loadLedger(date: LocalDate): ClockInLedgerEntry? {
         val key = "entry_" + date.toEpochDay()

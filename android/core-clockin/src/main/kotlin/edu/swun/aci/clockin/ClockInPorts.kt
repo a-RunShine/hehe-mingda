@@ -48,11 +48,6 @@ interface ClockInStore {
 
     suspend fun savePoint(point: ClockInPoint)
 
-    /** 按日期持久化的随机种子；同一天重排必须沿用同一个结果。 */
-    suspend fun loadRandomSeed(date: LocalDate): Long?
-
-    suspend fun saveRandomSeed(date: LocalDate, seed: Long)
-
     suspend fun loadLedger(date: LocalDate): ClockInLedgerEntry?
 
     suspend fun saveLedger(entry: ClockInLedgerEntry)
@@ -75,7 +70,8 @@ interface ClockInNotifier {
 /**
  * 晚打卡值守：与课堂的 `WindowSession` 并列，不是父子关系。
  *
- * `plan` 只查状态与时段，不提交；`run` 可重复调用，账本保证同一自然日最多提交一次。
+ * `plan` 只查状态与时段，不提交；`run` 可重复调用，账本保证：已回包成功与业务拒绝
+ * 绝不重复提交，中断与传输失败先核验确认未打卡后才可补提。
  */
 interface LateCheckInDuty {
 

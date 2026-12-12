@@ -10,14 +10,11 @@ import edu.swun.aci.clockin.ClockInUnavailable
 import edu.swun.aci.clockin.DefaultLateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInDuty
 import edu.swun.aci.signer.Clock
-import edu.swun.aci.signer.RandomUnit
 import edu.swun.aci.signer.RunLog
 import edu.swun.aci.app.probe.ProbeForegroundService
 import edu.swun.aci.app.web.RecentRunLogStore
 import java.time.LocalDateTime
 import java.time.ZoneId
-import kotlin.random.Random
-
 /**
  * 晚打卡运行时装配：存储、网关、通知、值守模块与闹钟的唯一组装点。
  *
@@ -37,7 +34,6 @@ object LateCheckInRuntime {
         store = store,
         clock = Clock.system(),
         runLog = RunLog { text -> RecentRunLogStore.append(context, text) },
-        randomUnit = RandomUnit { Random.nextDouble() },
     )
 
     /**

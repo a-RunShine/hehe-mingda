@@ -79,6 +79,71 @@ class IssueReportBuilderTest {
     }
 
     @Test
+    fun `preview folds repeated diagnosis events and drops internal rows`() {
+        val unmatched = "course_info_unmatched: queryCourseInfo 未匹配到完整时段，保留 querySchedule 时段：" +
+            "线性代数Ⅰ(06) 08:30~09:15 (jxbid=525262DE59FD139AE0630B0EF00AED66)"
+        val input = IssueReportInput(
+            appVersion = "1.0.0",
+            errorType = "RUN_FEEDBACK",
+            errorDetail = "运行反馈",
+            dailyEvents = List(8) { unmatched } + listOf(
+                "course_info_merged: querySchedule 12 条 + queryCourseInfo 并集，新增 0 条，合计 12 条",
+                "course_info_teacher: 本次并集补上教师姓名 0 条",
+                "signed: 计算机组成原理(02)",
+                "signed: 计算机组成原理(02)",
+            ),
+        )
+        val preview = IssueReportBuilder.buildPreviewText(input)
+        // 8 遍同一时段未匹配合并为 1 行附次数。
+        assertEquals(1, "course_info_unmatched:".toRegex().findAll(preview).count())
+        assertTrue(preview.contains("×8"))
+        // 内部拼数据过程行不进上报文本；结论逐条保留。
+        assertFalse(preview.contains("course_info_merged"))
+        assertFalse(preview.contains("course_info_teacher"))
+        assertEquals(2, "signed:".toRegex().findAll(preview).count())
+    }
+
+    @Test
+    fun `preview folds issue 19 run logs and keeps conclusions visible`() {
+        // issue #19 原文形态：连续空闲探测 + 内部过程行 + 结论行。
+        // 运行日志共 30 行（触顶截断口径）：28 条连续空闲探测 + 签到结论 + 收口汇总。
+        val probes = (117..144).map { round ->
+            "08:46:44 第 $round 轮探测（计算机组成原理(02)）：暂无待签活动 · 健康 ok"
+        }
+        val input = IssueReportInput(
+            appVersion = "1.0.0",
+            errorType = "RUN_FEEDBACK",
+            errorDetail = "从设置/关于页发起问题反馈",
+            runtimeSummary = "dutyEnabled=true, lastSyncDate=2026-12-11, pollingActive=true",
+            recentRunLogs = probes + listOf(
+                "08:50:50 签到了：7b872e35cdb74fe4（本窗口第 1 次）",
+                "08:51:00 本窗口值守会话共探测 29 轮，其中暂无待签活动 28 轮",
+            ),
+            dailyEvents = listOf(
+                "course_info_unmatched: queryCourseInfo 未匹配到完整时段，保留 querySchedule 时段：" +
+                    "线性代数Ⅰ(06) 08:30~09:15 (jxbid=525262DE59FD139AE0630B0EF00AED66)",
+                "course_info_merged: querySchedule 12 条 + queryCourseInfo 并集，新增 0 条，合计 12 条",
+                "course_info_teacher: 本次并集补上教师姓名 0 条，并集后带教师姓名 0 条",
+                "morning_sync: 今天 3 节课，共 3 个可签时段，首节 08:15 开始值守",
+                "signed: 计算机组成原理(02) 7b872e35cdb74fe4",
+            ),
+        )
+        val preview = IssueReportBuilder.buildPreviewText(input)
+        // 连续空闲探测合并为 1 行附次数，无需手动删重复行。
+        assertEquals(1, preview.lines().count { it.contains("轮探测") })
+        assertTrue(preview.contains("×28"))
+        // 内部过程行消失。
+        assertFalse(preview.contains("course_info_merged"))
+        assertFalse(preview.contains("course_info_teacher"))
+        assertFalse(preview.contains("并集"))
+        // 签到成功与早间同步结论保留可见。
+        assertTrue(preview.contains("签到了"))
+        assertTrue(preview.contains("morning_sync"))
+        assertTrue(preview.contains("signed:"))
+        assertTrue(preview.contains("共探测 29 轮"))
+    }
+
+    @Test
     fun `offline pending report saves and loads back`() {
         val dir = createTempDirectory("issue-report-test").toFile()
         try {

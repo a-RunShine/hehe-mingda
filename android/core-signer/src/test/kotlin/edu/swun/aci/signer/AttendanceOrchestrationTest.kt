@@ -504,8 +504,10 @@ class AttendanceOrchestrationTest {
             outcome.schedule.items().any { it.kbid == "KB-1" && it.jssj == "10:05" },
             "原有课表的时段不能被并集改写",
         )
-        assertTrue(harness.store.eventsOf("course_info_merged").isNotEmpty())
-        assertTrue(harness.store.eventsOf("course_info_teacher").isNotEmpty())
+        // #23 / Spec #21：内部拼数据过程行只留 logcat，不记日事件。
+        // 真机屏内日志、记录页事件列与上报文本均不再展示，升级前存量由展示侧过滤。
+        assertTrue(harness.store.eventsOf("course_info_merged").isEmpty())
+        assertTrue(harness.store.eventsOf("course_info_teacher").isEmpty())
     }
 
     @Test
@@ -639,7 +641,7 @@ class AttendanceOrchestrationTest {
         )
 
         val duty = harness.orchestrator.beginWindow(13, emptyList())
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
 
         assertTrue(harness.transport.callsTo(SignerEndpoints.CHECK_ALLOW_SIGN).isEmpty(), "无活动不得新增探测")
         assertNull(duty.lastServerSignStatus)
@@ -664,7 +666,7 @@ class AttendanceOrchestrationTest {
         assertEquals(ServerSignStatus.NOT_IN_TIME, duty.lastServerSignStatus)
 
         // 第 2 轮：同一活动仍在进行、本地已签 —— 不再探测，但事实必须原样保留。
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertEquals(ServerSignStatus.NOT_IN_TIME, duty.lastServerSignStatus, "已签轮次不得丢掉服务端状态")
         assertEquals(endsAt, duty.lastActivityEndsAtEpochMillis, "已签轮次不得丢掉活动到期时刻")
         assertEquals(
@@ -678,7 +680,7 @@ class AttendanceOrchestrationTest {
             SignerEndpoints.CURRENT_LESSON,
             """{"code":200,"data":{"activityList":[]}}""",
         )
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertNull(duty.lastServerSignStatus)
         assertNull(duty.lastActivityEndsAtEpochMillis)
     }
@@ -699,7 +701,7 @@ class AttendanceOrchestrationTest {
 
         // 第 2 轮：所有 queryCurrentLesson 传输失败 —— 「没问到」不等于「没有活动」。
         harness.transport.respondTransportError(SignerEndpoints.CURRENT_LESSON)
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertEquals(ServerSignStatus.NOT_IN_TIME, duty.lastServerSignStatus, "失败轮次必须保留上一轮事实")
         assertEquals(endsAt, duty.lastActivityEndsAtEpochMillis)
 
@@ -708,7 +710,7 @@ class AttendanceOrchestrationTest {
             SignerEndpoints.CURRENT_LESSON,
             activityJson(activityId = "activity_1", isEnd = false),
         )
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertEquals(ServerSignStatus.NOT_IN_TIME, duty.lastServerSignStatus)
         assertEquals(endsAt, duty.lastActivityEndsAtEpochMillis)
     }
@@ -760,7 +762,7 @@ class AttendanceOrchestrationTest {
             """{"code":200,"data":{"status":"SIGN_LIMIT_OVER"}}""",
         )
         harness.transport.respondOk(SignerEndpoints.QUERY_SIGNIN_DETAIL, """{"code":200,"data":{"signStatus":1}}""")
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertEquals(ServerSignStatus.LIMIT_OVER, duty.lastServerSignStatus)
         assertNull(duty.lastActivityEndsAtEpochMillis, "换活动后不得沿用上一个活动的到期时刻")
     }
@@ -792,7 +794,7 @@ class AttendanceOrchestrationTest {
             activityJson(activityId = "activity_local", isEnd = false),
         )
         val duty = harness.orchestrator.beginWindow(13, emptyList())
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertTrue(harness.transport.callsTo(SignerEndpoints.SIGN).isEmpty(), "本地已签不该再提交")
 
         harness.transport.respondOk(
@@ -803,7 +805,7 @@ class AttendanceOrchestrationTest {
             SignerEndpoints.QUERY_SIGNIN_DETAIL,
             """{"code":200,"data":{"signStatus":1}}""",
         )
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertTrue(harness.transport.callsTo(SignerEndpoints.SIGN).isEmpty(), "服务端已签不该再提交")
     }
 
@@ -821,7 +823,7 @@ class AttendanceOrchestrationTest {
             """{"code":200,"data":{"signStatus":1}}""",
         )
         val duty = harness.orchestrator.beginWindow(13, emptyList())
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertTrue(harness.store.signed.containsKey("activity_server"), "服务端已签必须落进本地已签")
         assertEquals("SERVER", harness.store.signed.getValue("activity_server").signType)
         assertTrue(harness.store.eventsOf("server_already_signed").isNotEmpty())
@@ -1226,7 +1228,7 @@ class AttendanceOrchestrationTest {
         assertFalse(harness.store.signed.containsKey("activity_persist"))
         assertTrue(harness.notifier.alerts(AlertKind.SIGN_SUCCESS).isEmpty(), "落盘失败不得发成功横幅")
         assertTrue(harness.notifier.alerts(AlertKind.PERSIST_FAILED).isNotEmpty(), "必须发 PERSIST_FAILED 告警")
-        assertEquals(DutyStep.Idle, duty.step(), "落盘失败后该窗口必须停止推进")
+        assertEquals(DutyStep.Idle(), duty.step(), "落盘失败后该窗口必须停止推进")
     }
 
     @Test
@@ -1285,7 +1287,7 @@ class AttendanceOrchestrationTest {
         harness.transport.respondOk(SignerEndpoints.CURRENT_LESSON, """{"code":200,"data":{"activityList":[]}}""")
 
         val duty = harness.orchestrator.beginWindow(13, emptyList())
-        assertEquals(DutyStep.Idle, duty.step())
+        assertEquals(DutyStep.Idle(), duty.step())
         assertTrue(
             harness.transport.callsTo(SignerEndpoints.CURRENT_LESSON).isEmpty(),
             "深夜没有课在窗口内，不该发 queryCurrentLesson",
@@ -1420,7 +1422,7 @@ class AttendanceOrchestrationTest {
         assertEquals(1, harness.notifier.alerts(AlertKind.RUSHI_BLOCKED).size)
         assertEquals(2, harness.notifier.publishedAttempts, "预热次数要交给通知文案")
         assertTrue(duty.isClosed, "瑞数耗尽必须终止窗口")
-        assertEquals(DutyStep.Idle, duty.step(), "终止后不得继续轮询")
+        assertEquals(DutyStep.Idle(), duty.step(), "终止后不得继续轮询")
     }
 
     @Test

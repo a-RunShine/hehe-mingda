@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.app
 
 import edu.swun.aci.signer.DailyEvent
+import edu.swun.aci.signer.DailyEventFold
 import edu.swun.aci.signer.RecentRunLog
 import edu.swun.aci.signer.RedactedSummary
 import edu.swun.aci.signer.RunLogEntry
@@ -74,7 +75,9 @@ fun buildLogTimeline(
             ),
         )
     }
-    val eventLines = events.sortedBy { it.atEpochMillis }.map { event ->
+    // 事件列走共享折叠口（#23）：同一原因的重复诊断行合并计数，结论类逐条保留，
+    // 内部拼数据过程行直接丢弃。折叠只做展示变换，落盘格式、排序与条数上限不变。
+    val eventLines = DailyEventFold.fold(events.sortedBy { it.atEpochMillis }).map { event ->
         LogTimelineLine(
             RedactedSummary.scrub(
                 clockOf(event.atEpochMillis, zone) + " [" + event.kind + "] " + event.detail,

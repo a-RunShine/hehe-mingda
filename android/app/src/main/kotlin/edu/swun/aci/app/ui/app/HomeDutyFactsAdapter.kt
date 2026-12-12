@@ -148,6 +148,7 @@ object HomeDutyFactsAdapter {
         },
         doneAt = facts.doneAt,
         detail = facts.detail,
+        pollingActive = facts.pollingActive,
     )
 
     private fun liveStatus(facts: ClockInFacts, now: LocalDateTime): ClockInStatus {

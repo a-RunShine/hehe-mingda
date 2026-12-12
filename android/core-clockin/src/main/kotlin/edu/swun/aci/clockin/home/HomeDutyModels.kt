@@ -66,6 +66,11 @@ data class ClockInFacts(
     val doneAt: LocalTime? = null,
     /** 异常时给底行的短句，例如「登录过期 · 去验证」。 */
     val detail: String? = null,
+    /**
+     * 后台晚打卡轮询是否正在运行。只改变 READY 态的底行文案
+     * （「正在轮询打卡…」），不新增状态色、不压过终态。
+     */
+    val pollingActive: Boolean = false,
 )
 
 data class HomeAlertFact(

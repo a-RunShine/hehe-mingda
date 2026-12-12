@@ -56,6 +56,7 @@ class HomeDutyBoardTest {
         remaining: Duration? = Duration.ofMinutes(20),
         doneAt: LocalTime? = null,
         detail: String? = null,
+        pollingActive: Boolean = false,
     ) = ClockInFacts(
         enabled = enabled,
         status = status,
@@ -64,6 +65,7 @@ class HomeDutyBoardTest {
         remaining = remaining,
         doneAt = doneAt,
         detail = detail,
+        pollingActive = pollingActive,
     )
 
     private fun project(
@@ -246,6 +248,73 @@ class HomeDutyBoardTest {
         ).clockIn
         assertTrue(card.bottomLine.contains("21:45"), card.bottomLine)
         assertTrue(card.bottomLine.contains("23:10"), card.bottomLine)
+    }
+
+    @Test
+    @DisplayName("21:30 之前开着开关且无时段缓存：底行写 21:30 自动开始")
+    fun 未到时段给2130自动开始() {
+        val card = HomeDutyBoard.project(
+            HomeDutyFacts(
+                classroom = classroom(),
+                clockIn = clockIn(
+                    enabled = true,
+                    status = ClockInStatus.NOT_YET,
+                    windowStart = null,
+                    windowEnd = null,
+                ),
+                now = LocalDateTime.of(2026, 12, 8, 20, 0),
+            ),
+        ).clockIn
+        assertEquals("未到时段", card.statusLabel)
+        assertEquals("21:30 自动开始", card.bottomLine)
+    }
+
+    @Test
+    @DisplayName("开关关闭时无时段缓存：仍如实写时段未取到，不写 21:30")
+    fun 关闭态无时段不写2130() {
+        val card = HomeDutyBoard.project(
+            HomeDutyFacts(
+                classroom = classroom(),
+                clockIn = clockIn(
+                    enabled = false,
+                    status = ClockInStatus.NOT_YET,
+                    windowStart = null,
+                    windowEnd = null,
+                ),
+                now = LocalDateTime.of(2026, 12, 8, 20, 0),
+            ),
+        ).clockIn
+        assertEquals("已关闭", card.statusLabel)
+        assertEquals("时段未取到", card.bottomLine)
+    }
+
+    @Test
+    @DisplayName("后台轮询进行中：复用可打卡态，底行写正在轮询打卡")
+    fun 轮询中复用可打卡态() {
+        val card = project(
+            clockIn = clockIn(status = ClockInStatus.READY, pollingActive = true),
+        ).clockIn
+        assertEquals("可以打卡", card.statusLabel)
+        assertEquals("正在轮询打卡…", card.bottomLine)
+        // 五态视觉档位不变：不新增第六种状态色。
+        assertEquals(DutyTone.NORMAL, card.tone)
+    }
+
+    @Test
+    @DisplayName("轮询标记不改变已完成与需验证等既有状态优先级")
+    fun 轮询标记不压过终态() {
+        val done = project(
+            clockIn = clockIn(status = ClockInStatus.DONE, pollingActive = true),
+        ).clockIn
+        assertEquals("已打卡", done.statusLabel)
+        val verify = project(
+            clockIn = clockIn(
+                status = ClockInStatus.VERIFY_REQUIRED,
+                detail = "登录过期 · 去验证",
+                pollingActive = true,
+            ),
+        ).clockIn
+        assertEquals("需验证", verify.statusLabel)
     }
 
     // ---------------------------------------------------------------- 告警合并

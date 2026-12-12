@@ -148,4 +148,23 @@ class HomeDutyFactsAdapterTest {
         )
         assertEquals(ClockInStatus.READY, inside.clockIn.status)
     }
+
+    @Test
+    fun `晚打卡轮询标记原样透传给看板_不被时钟翻面丢掉`() {
+        val state = state().copy(
+            clockIn = edu.swun.aci.clockin.home.ClockInFacts(
+                enabled = true,
+                status = ClockInStatus.READY,
+                windowStart = LocalTime.of(21, 30),
+                windowEnd = LocalTime.of(23, 25),
+                pollingActive = true,
+            ),
+        )
+        val inside = HomeDutyFactsAdapter.of(
+            state,
+            HomeSignFailureState(),
+            LocalDateTime.of(2026, 12, 8, 21, 40),
+        )
+        assertEquals(true, inside.clockIn.pollingActive)
+    }
 }

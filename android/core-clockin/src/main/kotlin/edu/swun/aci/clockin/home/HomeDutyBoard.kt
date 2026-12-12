@@ -31,7 +31,7 @@ object HomeDutyBoard {
 
     fun project(input: HomeDutyFacts): HomeDutyProjection {
         val classroom = classroomCard(input.classroom)
-        val clockIn = clockInCard(input.clockIn)
+        val clockIn = clockInCard(input.clockIn, input.now)
         // 排序、去重与「共 N 项」的唯一来源是 HomeWarningProjector（`:app`）。
         // 看板只按已经排好的顺序取前两条，不再另写一套排序，避免两处结论漂移。
         val (alerts, overflow) = visibleAlerts(input.alerts)
@@ -143,7 +143,7 @@ object HomeDutyBoard {
         else -> "正在轮询中"
     }
 
-    private fun clockInCard(facts: ClockInFacts): DutyHalfCard {
+    private fun clockInCard(facts: ClockInFacts, now: java.time.LocalDateTime): DutyHalfCard {
         // 需验证是异常，开关关着也必须让人看见。
         if (facts.status == ClockInStatus.VERIFY_REQUIRED) {
             return card(
@@ -169,16 +169,29 @@ object HomeDutyBoard {
             )
         }
         return when (facts.status) {
-            ClockInStatus.NOT_YET -> card(
-                "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
-                facts.windowText()?.let { it + " 可打卡" } ?: "今晚时段还没公布",
-                DutyTone.NORMAL, facts.enabled, null,
-            )
+            ClockInStatus.NOT_YET -> {
+                // 21:30 之前开着开关且尚未拉取当天时段：不误报「时段未取到」，
+                // 直接写「21:30 自动开始」（状态行已经是「未到时段」）。
+                val bottom = facts.windowText()?.let { it + " 可打卡" }
+                    ?: if (now.toLocalTime().isBefore(POLLING_START)) {
+                        "21:30 自动开始"
+                    } else {
+                        "今晚时段还没公布"
+                    }
+                card(
+                    "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
+                    bottom,
+                    DutyTone.NORMAL, facts.enabled, null,
+                )
+            }
             ClockInStatus.READY -> card(
                 "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.READY),
-                facts.remaining?.let { "还剩 " + it.toMinutes() + " 分钟" }
-                    ?: facts.windowText()?.let { "今晚 " + it }
-                    ?: "现在可以打卡",
+                // 轮询中复用「可打卡」档：只换底行，不新增状态色。
+                if (facts.pollingActive) "正在轮询打卡…" else (
+                    facts.remaining?.let { "还剩 " + it.toMinutes() + " 分钟" }
+                        ?: facts.windowText()?.let { "今晚 " + it }
+                        ?: "现在可以打卡"
+                    ),
                 DutyTone.NORMAL, facts.enabled, null,
             )
             ClockInStatus.DONE -> card(
@@ -204,6 +217,9 @@ object HomeDutyBoard {
         val end = windowEnd ?: return null
         return start.format(HHMM) + "–" + end.format(HHMM)
     }
+
+    /** 每天固定 21:30 开始轮询（与平台闹钟同一时刻，界面只做展示）。 */
+    private val POLLING_START: java.time.LocalTime = java.time.LocalTime.of(21, 30)
 
     private fun card(
         id: String,

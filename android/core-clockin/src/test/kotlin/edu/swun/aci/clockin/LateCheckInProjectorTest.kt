@@ -128,6 +128,45 @@ class LateCheckInProjectorTest {
     }
 
     @Test
+    @DisplayName("后台轮询进行中：复用可打卡态，副标题写正在轮询打卡")
+    fun 轮询中副标题() {
+        val card = LateCheckInProjector.project(
+            now = inside,
+            plan = ClockInPlan.Ready(date, window, LocalDateTime.of(date, LocalTime.of(21, 30)), point),
+            pollingActive = true,
+        )
+        assertEquals(LateCheckInUiState.READY, card.state)
+        assertEquals("正在轮询打卡…", card.subtitle)
+        // 轮询中仍可手动打卡：入口保留。
+        assertEquals("立即打卡", card.actionLabel)
+    }
+
+    @Test
+    @DisplayName("21:30 之前开着开关且无时段缓存：不再误显示时段未取到")
+    fun 未到时段给2130自动开始() {
+        val card = LateCheckInProjector.project(
+            now = LocalDateTime.of(date, LocalTime.of(20, 0)),
+            plan = null,
+            enabled = true,
+        )
+        assertEquals(LateCheckInUiState.NOT_YET, card.state)
+        assertEquals("未到时段", card.title)
+        assertEquals("21:30 自动开始", card.subtitle)
+    }
+
+    @Test
+    @DisplayName("开关关闭时无时段缓存：仍如实写时段未取到")
+    fun 关闭态无时段仍如实() {
+        val card = LateCheckInProjector.project(
+            now = LocalDateTime.of(date, LocalTime.of(20, 0)),
+            plan = null,
+            enabled = false,
+        )
+        assertEquals("时段未取到", card.title)
+        assertEquals("重试", card.actionLabel)
+    }
+
+    @Test
     @DisplayName("详情投影与首页五态对同一输入结论一致（含 OutsideWindow）")
     fun 两处投影结论一致() {
         val plan = ClockInPlan.Ready(

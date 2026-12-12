@@ -79,6 +79,31 @@ class IssueReportBuilderTest {
     }
 
     @Test
+    fun `preview folds repeated diagnosis events and drops internal rows`() {
+        val unmatched = "course_info_unmatched: queryCourseInfo 未匹配到完整时段，保留 querySchedule 时段：" +
+            "线性代数Ⅰ(06) 08:30~09:15 (jxbid=525262DE59FD139AE0630B0EF00AED66)"
+        val input = IssueReportInput(
+            appVersion = "1.0.0",
+            errorType = "RUN_FEEDBACK",
+            errorDetail = "运行反馈",
+            dailyEvents = List(8) { unmatched } + listOf(
+                "course_info_merged: querySchedule 12 条 + queryCourseInfo 并集，新增 0 条，合计 12 条",
+                "course_info_teacher: 本次并集补上教师姓名 0 条",
+                "signed: 计算机组成原理(02)",
+                "signed: 计算机组成原理(02)",
+            ),
+        )
+        val preview = IssueReportBuilder.buildPreviewText(input)
+        // 8 遍同一时段未匹配合并为 1 行附次数。
+        assertEquals(1, "course_info_unmatched:".toRegex().findAll(preview).count())
+        assertTrue(preview.contains("×8"))
+        // 内部拼数据过程行不进上报文本；结论逐条保留。
+        assertFalse(preview.contains("course_info_merged"))
+        assertFalse(preview.contains("course_info_teacher"))
+        assertEquals(2, "signed:".toRegex().findAll(preview).count())
+    }
+
+    @Test
     fun `offline pending report saves and loads back`() {
         val dir = createTempDirectory("issue-report-test").toFile()
         try {

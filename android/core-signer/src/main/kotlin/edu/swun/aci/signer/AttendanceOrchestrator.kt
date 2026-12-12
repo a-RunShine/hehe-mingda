@@ -344,25 +344,9 @@ class AttendanceOrchestrator(
                 ),
             )
         }
-        safeAppendDailyEvent(
-            stateStore,
-            DailyEvent(
-                clock.nowEpochMillis(),
-                "course_info_merged",
-                "querySchedule " + schedule.items().size + " 条 + queryCourseInfo 并集，" +
-                    "新增 " + result.added.size + " 条，合计 " + result.schedule.items().size + " 条",
-            ),
-        )
-        // 只记数量，不落任何姓名：教师字段本身不是身份信息，但日志会被导出取证，没必要带上。
-        safeAppendDailyEvent(
-            stateStore,
-            DailyEvent(
-                clock.nowEpochMillis(),
-                "course_info_teacher",
-                "本次并集补上教师姓名 " + result.teacherFilled + " 条，" +
-                    "并集后带教师姓名 " + result.schedule.items().count { it.jsxm.isNotBlank() } + " 条",
-            ),
-        )
+        // 内部拼数据过程行（并集条数、教师姓名补齐数）只留 logcat 排查，
+        // 不记日事件：真机屏内日志、记录页事件列与上报文本均不再展示（#23 / Spec #21）。
+        // 升级前已落盘的存量由展示侧的 DailyEventFold 统一过滤，不做数据迁移。
         return CourseInfoMerge(result.schedule, payload)
     }
 

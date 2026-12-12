@@ -1,5 +1,6 @@
 package edu.swun.aci.app.report
 
+import edu.swun.aci.signer.DailyEventFold
 import edu.swun.aci.signer.RedactedSummary
 import java.io.File
 import java.net.URLEncoder
@@ -92,7 +93,10 @@ object IssueReportBuilder {
         if (input.dailyEvents.isNotEmpty()) {
             sb.appendLine()
             sb.appendLine("### 当日诊断事件")
-            input.dailyEvents.forEach { sb.appendLine("- ${scrubReportText(it)}") }
+            // 与记录页共用折叠口（#23）：重复诊断行合并计数，结论类逐条保留，
+            // 内部拼数据过程行直接丢弃。脱敏在先、折叠在后，只做展示变换。
+            DailyEventFold.foldLines(input.dailyEvents.map { scrubReportText(it) })
+                .forEach { sb.appendLine("- $it") }
         }
 
         if (input.signFailures.isNotEmpty()) {

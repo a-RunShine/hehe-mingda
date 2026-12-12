@@ -141,6 +141,33 @@ class LogTimelineProjectionTest {
     }
 
     @Test
+    fun `事件列折叠_同一时段8遍未匹配合并为1行附次数_结论与内部行按口径处理`() {
+        val eightOClock = java.time.LocalDateTime.of(2026, 12, 3, 8, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        val unmatchedDetail = "queryCourseInfo 未匹配到完整时段，保留 querySchedule 时段：" +
+            "高等数学Ⅰ（上）(14) 10:25~11:10 (jxbid=524C096A51764017E0630C0EF00A76F3)"
+        val events = (0 until 8).map { index ->
+            DailyEvent(eightOClock + index * 60_000L, "course_info_unmatched", unmatchedDetail)
+        } + listOf(
+            DailyEvent(eightOClock + 1_000_000L, "course_info_merged", "querySchedule 12 条 + queryCourseInfo 并集"),
+            DailyEvent(eightOClock + 1_001_000L, "course_info_teacher", "本次并集补上教师姓名 0 条"),
+            DailyEvent(eightOClock + 1_002_000L, "signed", "计算机组成原理(02)"),
+            DailyEvent(eightOClock + 1_003_000L, "signed", "计算机组成原理(02)"),
+        )
+        val projection = buildLogTimeline(
+            entries = emptyList(), date = day, records = emptyList(), events = events, zone = zone,
+        )
+        // 8 遍同一时段未匹配 -> 1 行附次数；内部行丢弃；2 条已签结论逐条保留。
+        assertEquals(3, projection.eventLines.size)
+        val folded = projection.eventLines.first { it.text.contains("course_info_unmatched") }
+        assertTrue(folded.text, folded.text.contains("×8"))
+        assertTrue(folded.text, folded.text.contains("08:00:00"))
+        assertFalse(projection.eventLines.any { it.text.contains("course_info_merged") })
+        assertFalse(projection.eventLines.any { it.text.contains("course_info_teacher") })
+        assertEquals(2, projection.eventLines.count { it.text.contains("[signed]") })
+    }
+
+    @Test
     fun `刷新与翻页只改一次读盘请求_日期与版本必须一起变`() {
         val initial = LogPageState(day)
         val before = initial.loadRequest

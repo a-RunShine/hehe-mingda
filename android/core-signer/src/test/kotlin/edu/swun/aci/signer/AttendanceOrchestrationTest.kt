@@ -504,8 +504,10 @@ class AttendanceOrchestrationTest {
             outcome.schedule.items().any { it.kbid == "KB-1" && it.jssj == "10:05" },
             "原有课表的时段不能被并集改写",
         )
-        assertTrue(harness.store.eventsOf("course_info_merged").isNotEmpty())
-        assertTrue(harness.store.eventsOf("course_info_teacher").isNotEmpty())
+        // #23 / Spec #21：内部拼数据过程行只留 logcat，不记日事件。
+        // 真机屏内日志、记录页事件列与上报文本均不再展示，升级前存量由展示侧过滤。
+        assertTrue(harness.store.eventsOf("course_info_merged").isEmpty())
+        assertTrue(harness.store.eventsOf("course_info_teacher").isEmpty())
     }
 
     @Test

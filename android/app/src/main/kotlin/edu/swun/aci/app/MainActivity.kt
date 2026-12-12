@@ -189,6 +189,7 @@ import edu.swun.aci.signer.MorningSyncOutcome
 import edu.swun.aci.signer.SemesterSchedule
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.DailyEvent
+import edu.swun.aci.signer.DailyEventFold
 import edu.swun.aci.signer.DailyScheduleSnapshot
 import edu.swun.aci.signer.DailySummary
 import edu.swun.aci.signer.JwcUrl
@@ -2711,14 +2712,16 @@ class MainActivity : ComponentActivity() {
             }) { Text("刷新") }
         }
         val summary = dailySummaryState
+        // 今日控制旧记录区块同样走共享折叠口（#23）：只做展示变换，不动落盘。
+        val foldedRecordEvents = DailyEventFold.fold(summary?.events.orEmpty())
         if (summary == null) {
             Text("尚未读取当日记录，点「刷新」加载。", style = MaterialTheme.typography.bodySmall)
         } else {
-            Text("已签活动 " + summary.signedActivityIds.size + " 条 · 事件 " + summary.events.size + " 条", style = MaterialTheme.typography.bodySmall)
+            Text("已签活动 " + summary.signedActivityIds.size + " 条 · 事件 " + foldedRecordEvents.size + " 条", style = MaterialTheme.typography.bodySmall)
         }
         dailyRecordsState.forEach { Text(formatSignRecordLine(it), style = MaterialTheme.typography.bodySmall) }
-        summary?.events?.forEach { Text(formatDailyEventLine(it), style = MaterialTheme.typography.bodySmall) }
-        if (dailyRecordsState.isEmpty() && (summary?.events?.isEmpty() != false)) {
+        foldedRecordEvents.forEach { Text(formatDailyEventLine(it), style = MaterialTheme.typography.bodySmall) }
+        if (dailyRecordsState.isEmpty() && foldedRecordEvents.isEmpty()) {
             Text("这一天还没有已签记录或事件。", style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(16.dp))

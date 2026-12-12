@@ -233,6 +233,12 @@ class WindowSession(
 
         var lastHalted = ""
         var closedResult: WindowSessionResult? = null
+        // 空闲轮降噪（#22）：只收敛 runLog 写路径。账本心跳、轮询节拍、收口条件一律不动。
+        // round = 本窗口已执行的轮询轮数；idleRounds = 其中 Idle 轮数；
+        // lastWasIdle = 上一轮是否为 Idle，用于「连续 Idle 只保留每段第一行」。
+        var round = 0
+        var idleRounds = 0
+        var lastWasIdle = false
         try {
             var lastSigned = 0
             var lastHealthWire: String? = null
@@ -278,7 +284,7 @@ class WindowSession(
                 }
             }
             // 轮次计数：每轮都要能在「记录日志」页看见（#150 A1），Idle 轮也不例外。
-            var round = 0
+            // 空闲轮降噪（#22）：连续 Idle 只保留每段第一行，其余只计入收口汇总，账本心跳不受影响。
             while (!duty.isClosed) {
                 round += 1
                 val loopNow = clock.currentLocalDateTime()
@@ -319,13 +325,20 @@ class WindowSession(
                     activityEndsAtEpochMillis = duty.lastActivityEndsAtEpochMillis,
                 )
                 when (step) {
-                    is DutyStep.Signed -> runLog.append(
-                        "签到了：${step.activityId}（本窗口第 $lastSigned 次）",
-                    )
-                    is DutyStep.Skipped -> runLog.append(
-                        "跳过 ${step.activityId}：${step.reason}",
-                    )
+                    is DutyStep.Signed -> {
+                        lastWasIdle = false
+                        runLog.append(
+                            "签到了：${step.activityId}（本窗口第 $lastSigned 次）",
+                        )
+                    }
+                    is DutyStep.Skipped -> {
+                        lastWasIdle = false
+                        runLog.append(
+                            "跳过 ${step.activityId}：${step.reason}",
+                        )
+                    }
                     is DutyStep.SessionLost -> {
+                        lastWasIdle = false
                         lastHalted = step.detail
                         notifier.publishPhase(Notifier.PHASE_PAUSED)
                         notifier.updateForegroundStatus(
@@ -344,20 +357,29 @@ class WindowSession(
                         )
                     }
                     is DutyStep.PersistFailed -> {
+                        lastWasIdle = false
                         lastHalted = step.detail
                         runLog.append("值守中止：已签状态写不进本地 · ${step.detail}")
                     }
                     DutyStep.RushiBlocked -> {
+                        lastWasIdle = false
                         lastHalted = "瑞数拦截未通过"
                         runLog.append("值守中止：瑞数拦截未通过")
                         ledger.onRushiBlocked(clock.nowEpochMillis(), loopNow.toLocalDate())
                     }
-                    DutyStep.Idle ->
+                    DutyStep.Idle -> {
                         // 每轮发现查询也要留痕（Spec #155）：Idle 轮同样要能在记录日志页看见。
-                        runLog.append(
-                            "第 $round 轮探测（" + (liveTarget?.kcm ?: "本节") + "）：暂无待签活动 · 健康 " +
-                                (lastHealthWire ?: "ok"),
-                        )
+                        // 空闲轮降噪（#22）：连续 Idle 只保留每段第一行，后续轮次静默，
+                        // 收口时统一汇总（总轮数与暂无待签活动轮数）。
+                        idleRounds += 1
+                        if (!lastWasIdle) {
+                            runLog.append(
+                                "第 $round 轮探测（" + (liveTarget?.kcm ?: "本节") + "）：暂无待签活动 · 健康 " +
+                                    (lastHealthWire ?: "ok"),
+                            )
+                        }
+                        lastWasIdle = true
+                    }
                 }
                 // 本轮自己提交成功，或服务端已签刚写入本地，桌面都要马上重画。
                 val serverSignedGrew = duty.serverSignedIds.size > serverSignedBefore
@@ -409,6 +431,13 @@ class WindowSession(
                 notifier.resetNotifyContext()
                 val stoppedAt = clock.currentLocalDateTime()
                 notifier.postClosingSummary(closeResult.signedActivityIds.size, stoppedAt)
+                // 空闲轮降噪收口行（#22）：总轮数与暂无待签活动轮数只在这里出现一次，
+                // 写法只用已有词汇，不新增面向用户的术语；无轮询轮次时不写。
+                if (round > 0) {
+                    runLog.append(
+                        "本窗口值守会话共探测 $round 轮，其中暂无待签活动 $idleRounds 轮",
+                    )
+                }
                 closedResult = WindowSessionResult(
                     signedCount = closeResult.signedActivityIds.size,
                     haltReason = lastHalted.ifEmpty { null },

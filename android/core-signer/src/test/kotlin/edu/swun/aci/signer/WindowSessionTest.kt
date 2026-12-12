@@ -977,6 +977,66 @@ class WindowSessionTest {
         assertEquals(start, h.ledger.starts.single().startedAt)
     }
 
+    @Test
+    @DisplayName("空闲轮降噪：30 个连续 Idle 只保留第一行，收口汇总总数（#22）")
+    fun idleNoiseReductionKeepsFirstIdleAndClosingSummary() = runBlocking {
+        val script = List(30) { ScriptedStep(DutyStep.Idle) }
+        val h = Harness(
+            plan = plan(stopAt = start.plusMinutes(30)),
+            script = script,
+        )
+
+        h.run()
+
+        // 写路径降噪：30 个 Idle 只留第一行 + 收口汇总行。
+        val idleRows = h.runLog.entries.filter { it.contains("暂无待签活动 · 健康") }
+        assertEquals(1, idleRows.size, "连续 Idle 只保留第一行：" + h.runLog.entries)
+        assertTrue(idleRows.single().startsWith("第 1 轮探测"), idleRows.toString())
+        assertTrue(
+            h.runLog.contains("本窗口值守会话共探测 30 轮，其中暂无待签活动 30 轮"),
+            h.runLog.entries.toString(),
+        )
+        // 账本心跳不受影响：每轮都写。
+        assertEquals(30, h.ledger.steps.size)
+        // 进窗行仍在。
+        assertTrue(h.runLog.contains("进入可签时段值守"))
+    }
+
+    @Test
+    @DisplayName("空闲轮降噪：非空闲轮打断连续段后，下一个 Idle 重新保留（#22）")
+    fun idleStreakResetsAfterNonIdle() = runBlocking {
+        val h = Harness(
+            plan = plan(stopAt = start.plusMinutes(30)),
+            script = listOf(
+                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Signed("a1")),
+                ScriptedStep(DutyStep.Idle),
+                ScriptedStep(DutyStep.Idle),
+            ),
+        )
+        h.duty.closeResult = WindowDutyResult(
+            signedActivityIds = listOf("a1"),
+            skippedReasons = emptyList(),
+            activityDiscovered = true,
+            signedSuccess = true,
+        )
+
+        h.run()
+
+        val idleRows = h.runLog.entries.filter { it.contains("暂无待签活动 · 健康") }
+        assertEquals(2, idleRows.size, "两段连续 Idle 各保留第一行：" + h.runLog.entries)
+        assertTrue(idleRows[0].startsWith("第 1 轮探测"), idleRows.toString())
+        assertTrue(idleRows[1].startsWith("第 4 轮探测"), idleRows.toString())
+        // 底线行：签到行与收口汇总行都在。
+        assertTrue(h.runLog.contains("签到了：a1（本窗口第 1 次）"))
+        assertTrue(
+            h.runLog.contains("本窗口值守会话共探测 5 轮，其中暂无待签活动 4 轮"),
+            h.runLog.entries.toString(),
+        )
+        assertEquals(5, h.ledger.steps.size)
+    }
+
     private companion object {
         val DAY: LocalDate = LocalDate.of(2026, 11, 26)
         val START: LocalDateTime = LocalDateTime.of(2026, 11, 26, 18, 0)

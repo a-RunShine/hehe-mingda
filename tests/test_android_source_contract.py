@@ -2910,19 +2910,33 @@ def test_守门能抓到关闭总开关却没通知前台服务停止():
     assert any("stopScheduledDuty" in p for p in problems), problems
 
 
+def _patch_function(
+    source: str,
+    signature: str,
+    old: str,
+    new: str,
+    count: int = 1,
+) -> str:
+    """只在目标函数体内注入坏样本，避免全文件 replace 打偏到同名调用。"""
+    body = _body(source, signature)
+    assert body, f"找不到目标函数：{signature}"
+    patched_body = body.replace(old, new, count)
+    assert patched_body != body, f"坏样本没注入进 {signature}"
+    patched = source.replace(body, patched_body, 1)
+    assert patched != source, f"回填目标函数失败：{signature}"
+    return patched
+
+
 def test_守门能抓到立即停止不取消正在跑的定时命令():
     """红证明：把 stopScheduledDutyNow 里的 job.cancel() 删掉，守门必须报红。"""
     files = _slice2_files()
-    service = files["ProbeForegroundService.kt"]
     # 注释掉（而不是删掉）是最常见的退化写法：守门必须先剥注释才抓得到它。
-    # 注入只落在 stopScheduledDutyNow 体内：晚打卡的 stopLateClockInNow 里还有一条
-    # 同缩进的 job.cancel()，全文件 replace(..., 1) 会打偏到它身上。
-    head, sep, tail = service.partition("private fun stopScheduledDutyNow(")
-    assert sep, "坏样本没注入进去"
-    patched_tail = tail.replace(
-        "                job.cancel()\n", "                // job.cancel() removed\n", 1)
-    assert patched_tail != tail, "坏样本没注入进去"
-    files["ProbeForegroundService.kt"] = head + sep + patched_tail
+    files["ProbeForegroundService.kt"] = _patch_function(
+        files["ProbeForegroundService.kt"],
+        "private fun stopScheduledDutyNow(",
+        "                job.cancel()\n",
+        "                // job.cancel() removed\n",
+    )
     problems = relogin_and_stop_violations(files)
     assert any("定时命令" in p for p in problems), problems
 
@@ -2930,14 +2944,12 @@ def test_守门能抓到立即停止不取消正在跑的定时命令():
 def test_守门能抓到stopScheduledDutyNow误杀手动测试():
     """红证明：去掉 isScheduledMode 判据（改为无条件取消），守门必须报红。"""
     files = _slice2_files()
-    service = files["ProbeForegroundService.kt"]
-    patched = service.replace(
+    files["ProbeForegroundService.kt"] = _patch_function(
+        files["ProbeForegroundService.kt"],
+        "private fun stopScheduledDutyNow(",
         "if (command != null && !command.manual && ServiceRuntimeLogic.isScheduledMode(command.mode)) {",
         "if (command != null) {",
-        1,
     )
-    assert patched != service, "坏样本没注入进去"
-    files["ProbeForegroundService.kt"] = patched
     problems = relogin_and_stop_violations(files)
     assert any("手动测试" in p for p in problems), problems
 
@@ -2945,13 +2957,12 @@ def test_守门能抓到stopScheduledDutyNow误杀手动测试():
 def test_守门能抓到stopLateClockInNow不取消正在跑的晚打卡轮询():
     """红证明：把 stopLateClockInNow 里的 job.cancel() 删掉，守门必须报红。"""
     files = _slice2_files()
-    service = files["ProbeForegroundService.kt"]
-    head, sep, tail = service.partition("private fun stopLateClockInNow(")
-    assert sep, "坏样本没注入进去"
-    patched_tail = tail.replace(
-        "                job.cancel()\n", "                // job.cancel() removed\n", 1)
-    assert patched_tail != tail, "坏样本没注入进去"
-    files["ProbeForegroundService.kt"] = head + sep + patched_tail
+    files["ProbeForegroundService.kt"] = _patch_function(
+        files["ProbeForegroundService.kt"],
+        "private fun stopLateClockInNow(",
+        "                job.cancel()\n",
+        "                // job.cancel() removed\n",
+    )
     problems = relogin_and_stop_violations(files)
     assert any("晚打卡" in p for p in problems), problems
 
@@ -2959,15 +2970,13 @@ def test_守门能抓到stopLateClockInNow不取消正在跑的晚打卡轮询()
 def test_守门能抓到stopLateClockInNow误杀课堂值守():
     """红证明：把晚打卡限定换成课堂判据（复制粘贴式退化），守门必须报红。"""
     files = _slice2_files()
-    service = files["ProbeForegroundService.kt"]
-    head, sep, tail = service.partition("private fun stopLateClockInNow(")
-    assert sep, "坏样本没注入进去"
-    patched_tail = tail.replace(
+    files["ProbeForegroundService.kt"] = _patch_function(
+        files["ProbeForegroundService.kt"],
+        "private fun stopLateClockInNow(",
         "ServiceRuntimeLogic.isLateClockInMode",
         "ServiceRuntimeLogic.isScheduledMode",
+        count=-1,
     )
-    assert patched_tail != tail, "坏样本没注入进去"
-    files["ProbeForegroundService.kt"] = head + sep + patched_tail
     problems = relogin_and_stop_violations(files)
     assert any("晚打卡" in p for p in problems), problems
 

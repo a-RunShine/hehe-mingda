@@ -75,16 +75,15 @@ class NotificationWave3Test {
     }
 
     @Test
-    fun `漏签投递在会响会振的高优先级渠道`() {
+    fun `漏签目录不再响铃_只留失败合并通知响一次`() {
         val missed = NotificationCatalog.byId("result_missed")!!
-        assertTrue(missed.forcePush)
+        assertFalse(missed.forcePush)
         assertEquals(NotifyGroup.RESULT, missed.group)
         val channel = NotificationCatalog.postingChannel(missed)
-        assertEquals(NotifyChannel.GUARD_ACTION, channel)
-        assertEquals(4, channel.importance)
-        assertTrue(channel.audible)
-        assertTrue(channel.vibrates)
-        assertTrue(NotificationCatalog.rings(missed))
+        assertEquals(NotifyChannel.SIGN_RESULT, channel)
+        assertFalse(channel.audible)
+        assertFalse(channel.vibrates)
+        assertFalse(NotificationCatalog.rings(missed))
         assertFalse(NotifyChannel.SIGN_RESULT.audible)
         assertFalse(NotifyChannel.SIGN_RESULT.vibrates)
         assertFalse(NotificationCatalog.rings(NotificationCatalog.byId("result_confirmed")!!))

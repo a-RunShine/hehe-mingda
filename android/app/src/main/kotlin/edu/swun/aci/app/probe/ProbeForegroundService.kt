@@ -18,15 +18,12 @@ import edu.swun.aci.app.data.DataStoreStateStore
 import edu.swun.aci.app.data.DutyBlockerKind
 import edu.swun.aci.app.notify.AndroidNotifier
 import edu.swun.aci.app.notify.DigestPosts
-import edu.swun.aci.app.notify.FunBroadcasts
-import edu.swun.aci.app.notify.FunInput
 import edu.swun.aci.app.notify.PermissionGap
 import edu.swun.aci.app.notify.RoomTodoPosts
 import edu.swun.aci.app.notify.NotificationDispatcher
 import edu.swun.aci.app.notify.NotifyFacts
 import edu.swun.aci.app.notify.NotifyFactsHolder
 import edu.swun.aci.app.notify.ResidentTrack
-import edu.swun.aci.app.notify.TuitionGate
 import edu.swun.aci.app.notify.NotificationHelper
 import edu.swun.aci.app.web.AndroidPageTransport
 import edu.swun.aci.app.web.OffscreenWebViewProbe
@@ -1403,17 +1400,19 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    /** 早间同步成功后的普通信息与趣味播报。没保存过学年学费时，趣味那 9 条一条都不发。 */
+    /** 早间同步成功后的一条静音小结。趣味洞察只在应用内展示，不发通知。 */
     private fun postMorningCatalog(
         snapshot: edu.swun.aci.signer.DailyScheduleSnapshot,
         nextSync: String,
         pendingRooms: List<String>,
     ) {
-        DigestPosts.guardStarted(snapshot.todayCourses)?.let { facts ->
-            NotificationDispatcher.post(this, "info_guard_started", facts.vars())
-        }
-        DigestPosts.scheduleSynced(snapshot.week, snapshot.spans.size, nextSync)?.let { facts ->
-            NotificationDispatcher.post(this, "info_schedule_synced", facts.vars())
+        val guard = DigestPosts.guardStarted(snapshot.todayCourses)
+        if (guard != null) {
+            NotificationDispatcher.post(this, "info_guard_started", guard.vars())
+        } else {
+            DigestPosts.scheduleSynced(snapshot.week, snapshot.spans.size, nextSync)?.let { facts ->
+                NotificationDispatcher.post(this, "info_schedule_synced", facts.vars())
+            }
         }
         for ((id, facts) in RoomTodoPosts.posts(pendingRooms, snapshot.todayCourses)) {
             NotificationDispatcher.post(this, id, facts.vars())
@@ -1424,25 +1423,6 @@ class ProbeForegroundService : Service() {
             batteryWhitelist = isBatteryWhitelist(),
         )?.let { facts ->
             NotificationDispatcher.post(this, "advice_permissions", facts.vars())
-        }
-        val prefs = edu.swun.aci.app.ui.app.UiPreferences(applicationContext)
-        val schedule = try {
-            edu.swun.aci.app.data.SemesterCache(applicationContext).load()?.schedule
-        } catch (e: CorruptionException) {
-            null
-        }
-        val posts = FunBroadcasts.posts(
-            FunInput(
-                schedule = schedule,
-                week = snapshot.week,
-                todayIndex = snapshot.date.dayOfWeek.value,
-                annualFee = prefs.annualFee,
-                tuitionReady = prefs.tuitionConfigured,
-                maxWeek = prefs.maxWeek,
-            ),
-        )
-        for ((id, facts) in posts) {
-            NotificationDispatcher.post(this, id, facts.vars())
         }
     }
 
@@ -1713,7 +1693,7 @@ class ProbeForegroundService : Service() {
         )
     }
 
-    /** 常规摘要：进窗与出窗的小结，不响铃。 */
+    /** 常规摘要：进窗与出窗的小结，静音，不重复响。 */
     private fun notifyScheduleSummary(title: String, body: String) {
         NotificationHelper.notify(
             this,
@@ -1721,6 +1701,8 @@ class ProbeForegroundService : Service() {
             NotificationHelper.NOTIFICATION_ID_SUMMARY,
             title,
             body,
+            silent = true,
+            onlyAlertOnce = true,
         )
     }
 

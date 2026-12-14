@@ -70,6 +70,7 @@ import edu.swun.aci.campus.bus.BusQuery
 import edu.swun.aci.campus.bus.BusReadouts
 import edu.swun.aci.campus.bus.BusServiceState
 import java.time.LocalDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -194,74 +195,81 @@ fun CampusBusScreen(
         val target = direction.reversed
         scope.launch {
             swapping = true
-            val next = loader.load(BusQuery(target, dayType, now))
-            if (reducedMotion) {
-                applyImmediately(target, next, dayType)
+            try {
+                val next = loader.load(BusQuery(target, dayType, now))
+                if (reducedMotion) {
+                    applyImmediately(target, next, dayType)
+                    return@launch
+                }
+
+                val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
+                val nextTime = next.boardOrNull()?.next?.let { timeText(it.time) }
+
+                // 阶段一：按钮按下、车身蓄力后坐。
+                buttonScale.snapTo(0.9f)
+                busScale.animateTo(0.96f, tween(90))
+                busShift.animateTo(-0.03f, tween(110))
+                // 阶段二：加速驶出，速度线出现，站名向两侧滑出。
+                launch { speedAlpha.animateTo(1f, tween(80)) }
+                launch { stationPhase.animateTo(1f, tween(160)) }
+                launch { busAlpha.animateTo(0f, tween(200, delayMillis = 60)) }
+                launch { busScale.animateTo(1.05f, tween(260)) }
+                busShift.animateTo(1.15f, tween(260, easing = FastOutLinearInEasing))
+
+                // 阶段三：换向落地，新车从另一侧驶入。
+                direction = target
+                readout = next
+                busShift.snapTo(-1.15f)
+                busScale.snapTo(1f)
+                busNod.snapTo(0f)
+                stationPhase.snapTo(-1f)
+                busAlpha.snapTo(0f)
+
+                launch {
+                    busAlpha.animateTo(1f, tween(180))
+                    busShift.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.58f, stiffness = 230f),
+                    )
+                }
+                launch {
+                    busNod.animateTo(-3f, tween(150))
+                    busNod.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f))
+                }
+                launch { stationPhase.animateTo(0f, tween(340, delayMillis = 40)) }
+                launch {
+                    trackCharge.snapTo(0f)
+                    trackCharge.animateTo(1f, tween(300))
+                    trackCharge.animateTo(0f, tween(380))
+                }
+                launch { speedAlpha.animateTo(0f, tween(150)) }
+                launch {
+                    buttonRotation.animateTo(
+                        buttonRotation.value + 180f,
+                        spring(dampingRatio = 0.5f, stiffness = 200f),
+                    )
+                }
+                launch {
+                    buttonScale.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.5f, stiffness = 260f),
+                    )
+                }
+                launch {
+                    countdownPop.snapTo(1f)
+                    countdownPop.animateTo(1.06f, tween(110))
+                    countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
+                }
+
+                rollDigits(oldTime, nextTime)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                direction = target
+                readout = Readout.Failed(ReadoutReason.TRANSPORT)
+            } finally {
                 swapping = false
-                return@launch
             }
-
-            val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
-            val nextTime = next.boardOrNull()?.next?.let { timeText(it.time) }
-
-            // 阶段一：按钮按下、车身蓄力后坐。
-            buttonScale.snapTo(0.9f)
-            busScale.animateTo(0.96f, tween(90))
-            busShift.animateTo(-0.03f, tween(110))
-            // 阶段二：加速驶出，速度线出现，站名向两侧滑出。
-            launch { speedAlpha.animateTo(1f, tween(80)) }
-            launch { stationPhase.animateTo(1f, tween(160)) }
-            launch { busAlpha.animateTo(0f, tween(200, delayMillis = 60)) }
-            launch { busScale.animateTo(1.05f, tween(260)) }
-            busShift.animateTo(1.15f, tween(260, easing = FastOutLinearInEasing))
-
-            // 阶段三：换向落地，新车从另一侧驶入。
-            direction = target
-            readout = next
-            busShift.snapTo(-1.15f)
-            busScale.snapTo(1f)
-            busNod.snapTo(0f)
-            stationPhase.snapTo(-1f)
-            busAlpha.snapTo(0f)
-
-            launch {
-                busAlpha.animateTo(1f, tween(180))
-                busShift.animateTo(
-                    0f,
-                    spring(dampingRatio = 0.58f, stiffness = 230f),
-                )
-            }
-            launch {
-                busNod.animateTo(-3f, tween(150))
-                busNod.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f))
-            }
-            launch { stationPhase.animateTo(0f, tween(340, delayMillis = 40)) }
-            launch {
-                trackCharge.snapTo(0f)
-                trackCharge.animateTo(1f, tween(300))
-                trackCharge.animateTo(0f, tween(380))
-            }
-            launch { speedAlpha.animateTo(0f, tween(150)) }
-            launch {
-                buttonRotation.animateTo(
-                    buttonRotation.value + 180f,
-                    spring(dampingRatio = 0.5f, stiffness = 200f),
-                )
-            }
-            launch {
-                buttonScale.animateTo(
-                    1f,
-                    spring(dampingRatio = 0.5f, stiffness = 260f),
-                )
-            }
-            launch {
-                countdownPop.snapTo(1f)
-                countdownPop.animateTo(1.06f, tween(110))
-                countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
-            }
-
-            rollDigits(oldTime, nextTime)
-            swapping = false
         }
     }
 
@@ -270,31 +278,39 @@ fun CampusBusScreen(
         manualDayType = true
         scope.launch {
             swapping = true
-            val nextReadout = loader.load(BusQuery(direction, next, now))
-            val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
-            val nextTime = nextReadout.boardOrNull()?.next?.let { timeText(it.time) }
-            dayType = next
-            readout = nextReadout
-            if (!reducedMotion) {
-                launch {
-                    listAlpha.snapTo(0.4f)
-                    listAlpha.animateTo(1f, tween(240))
+            try {
+                val nextReadout = loader.load(BusQuery(direction, next, now))
+                val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
+                val nextTime = nextReadout.boardOrNull()?.next?.let { timeText(it.time) }
+                dayType = next
+                readout = nextReadout
+                if (!reducedMotion) {
+                    launch {
+                        listAlpha.snapTo(0.4f)
+                        listAlpha.animateTo(1f, tween(240))
+                    }
+                    launch {
+                        countdownPop.snapTo(1f)
+                        countdownPop.animateTo(1.05f, tween(110))
+                        countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
+                    }
+                    rollDigits(oldTime, nextTime)
+                } else {
+                    previousTime = null
+                    digitProgress.forEach { it.snapTo(1f) }
+                    launch {
+                        contentAlpha.snapTo(0.5f)
+                        contentAlpha.animateTo(1f, tween(160))
+                    }
                 }
-                launch {
-                    countdownPop.snapTo(1f)
-                    countdownPop.animateTo(1.05f, tween(110))
-                    countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
-                }
-                rollDigits(oldTime, nextTime)
-            } else {
-                previousTime = null
-                digitProgress.forEach { it.snapTo(1f) }
-                launch {
-                    contentAlpha.snapTo(0.5f)
-                    contentAlpha.animateTo(1f, tween(160))
-                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                dayType = next
+                readout = Readout.Failed(ReadoutReason.TRANSPORT)
+            } finally {
+                swapping = false
             }
-            swapping = false
         }
     }
 

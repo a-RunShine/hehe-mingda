@@ -3,7 +3,7 @@
 
 缓存模块自己决定文件位置之后，调用点只该交出 Context / 根目录。
 这条守门扫 `app/src/main` 下**全部** Kotlin 文件里的 `SemesterCache(` 调用，
-而不是维护一份手写清单 —— 新增第五个调用点也会被检查到。
+而不是维护一份手写清单 —— 新增第四个调用点也会被检查到。
 
 规则登记成 `GuardRule`（`tests/guard_cases.py`）。坏样本一律在**真实源码**上
 只注入一处漂移，并断言问题必须来自被注入的那份文件：空基线或别的文件顺手报红
@@ -25,11 +25,12 @@ MAIN = ANDROID / "app" / "src" / "main"
 
 MODULE_FILE = "app/src/main/kotlin/edu/swun/aci/app/data/SemesterCache.kt"
 
-# 已知的四个生产调用点：只用于正向断言「它们仍然经过缓存入口」。
+# 已知的三个生产调用点：只用于正向断言「它们仍然经过缓存入口」。
+# ProbeForegroundService 曾在这里读学期课表做趣味播报，通知瘦身后不再读缓存，
+# 调用点随之减为三个（#user-feedback）。
 CALLER_FILES = (
     "app/src/main/kotlin/edu/swun/aci/app/MainActivity.kt",
     "app/src/main/kotlin/edu/swun/aci/app/widget/WidgetFactsLoader.kt",
-    "app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroundService.kt",
     "app/src/main/kotlin/edu/swun/aci/app/probe/SemesterFallbackSource.kt",
 )
 
@@ -190,7 +191,7 @@ RULES = [
         check=cache_file_export_violations,
         bad_sample=lambda: with_injected(
             main_sources(),
-            CALLER_FILES[3],
+            CALLER_FILES[2],
             "fun cacheFile(context: Context): File = File(context.filesDir, DIR_NAME)",
         ),
         expected="cacheFile",
@@ -203,7 +204,7 @@ BAD_TARGETS = {
     "调用点写死缓存文件名": CALLER_FILES[1],
     "调用点用路径表达式构造缓存": CALLER_FILES[1],
     "调用点不再经过缓存入口": CALLER_FILES[2],
-    "兜底模块又暴露路径入口": CALLER_FILES[3],
+    "兜底模块又暴露路径入口": CALLER_FILES[2],
 }
 
 

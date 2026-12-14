@@ -325,6 +325,8 @@ object RoomTodoPosts {
                 it.jasmc.trim() == name && it.kcm.isNotBlank() && it.kssj.isNotBlank()
             } ?: continue
             out += "advice_room_todo" to NotifyFacts(room = name, time = course.kssj, course = course.kcm)
+            // 早间只留一条待配提醒，多间只标第一间，避免按教室堆通知。
+            if (out.size >= 1) break
         }
         return out
     }

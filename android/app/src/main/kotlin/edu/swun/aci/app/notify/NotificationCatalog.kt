@@ -101,8 +101,6 @@ data class RenderedNotification(val title: String, val body: String)
  *
  * 第 37 条是瑞数拦截。页内版本号按规格保持 1.7.2，不另起 1.7.3。
  * 常驻三条是同一条前台通知的三种文案，共用一个 ID，不各发一条。
- * `result_missed` 只走 B 组自己的静音渠道；会响的那一下只留给失败合并通知（ID 1005），
- * 避免同一节漏签响两次。
  */
 object NotificationCatalog {
 

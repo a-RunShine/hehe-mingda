@@ -1400,7 +1400,6 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    /** 早间同步成功后的一条静音小结。趣味洞察只在应用内展示，不发通知。 */
     private fun postMorningCatalog(
         snapshot: edu.swun.aci.signer.DailyScheduleSnapshot,
         nextSync: String,
@@ -1693,7 +1692,6 @@ class ProbeForegroundService : Service() {
         )
     }
 
-    /** 常规摘要：进窗与出窗的小结，静音，不重复响。 */
     private fun notifyScheduleSummary(title: String, body: String) {
         NotificationHelper.notify(
             this,

@@ -3,7 +3,7 @@
 
 缓存模块自己决定文件位置之后，调用点只该交出 Context / 根目录。
 这条守门扫 `app/src/main` 下**全部** Kotlin 文件里的 `SemesterCache(` 调用，
-而不是维护一份手写清单 —— 新增第四个调用点也会被检查到。
+而不是维护一份手写清单，新增调用点也会被检查到。
 
 规则登记成 `GuardRule`（`tests/guard_cases.py`）。坏样本一律在**真实源码**上
 只注入一处漂移，并断言问题必须来自被注入的那份文件：空基线或别的文件顺手报红
@@ -25,9 +25,7 @@ MAIN = ANDROID / "app" / "src" / "main"
 
 MODULE_FILE = "app/src/main/kotlin/edu/swun/aci/app/data/SemesterCache.kt"
 
-# 已知的三个生产调用点：只用于正向断言「它们仍然经过缓存入口」。
-# ProbeForegroundService 曾在这里读学期课表做趣味播报，通知瘦身后不再读缓存，
-# 调用点随之减为三个（#user-feedback）。
+# 生产调用点：只用于正向断言「它们仍然经过缓存入口」。
 CALLER_FILES = (
     "app/src/main/kotlin/edu/swun/aci/app/MainActivity.kt",
     "app/src/main/kotlin/edu/swun/aci/app/widget/WidgetFactsLoader.kt",

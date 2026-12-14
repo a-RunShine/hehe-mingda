@@ -317,18 +317,15 @@ private fun Int?.orZero(): Int = this ?: 0
  */
 object RoomTodoPosts {
     fun posts(pendingRooms: List<String>, today: List<CourseScheduleItem>): List<Pair<String, NotifyFacts>> {
-        val out = ArrayList<Pair<String, NotifyFacts>>()
         for (room in pendingRooms) {
             val name = room.trim()
             if (name.isEmpty()) continue
             val course = today.firstOrNull {
                 it.jasmc.trim() == name && it.kcm.isNotBlank() && it.kssj.isNotBlank()
             } ?: continue
-            out += "advice_room_todo" to NotifyFacts(room = name, time = course.kssj, course = course.kcm)
-            // 早间只留一条待配提醒，多间只标第一间，避免按教室堆通知。
-            if (out.size >= 1) break
+            return listOf("advice_room_todo" to NotifyFacts(room = name, time = course.kssj, course = course.kcm))
         }
-        return out
+        return emptyList()
     }
 }
 

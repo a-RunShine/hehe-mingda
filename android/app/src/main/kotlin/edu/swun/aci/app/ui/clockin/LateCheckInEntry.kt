@@ -39,6 +39,7 @@ import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.PopupEntry
+import edu.swun.aci.app.ui.app.popup.PopupPriority
 import edu.swun.aci.clockin.ClockInConfig
 import edu.swun.aci.clockin.ClockInLedgerEntry
 import edu.swun.aci.clockin.ClockInOutcome
@@ -129,13 +130,16 @@ fun LateCheckInHalfCard(
 }
 
 /** 详情弹层请求；首页与通知层都通过它打开同一张弹层。 */
-fun lateCheckInSheetRequest(onDismiss: () -> Unit = {}): BottomSheetRequest =
+fun lateCheckInSheetRequest(
+    onDismiss: () -> Unit = {},
+    onVerify: () -> Unit = {},
+): BottomSheetRequest =
     BottomSheetRequest(
         objectId = LATE_CHECK_IN_OBJECT_ID,
         title = "晚打卡",
         subtitle = "只在晚打卡时段内、用你选定的校园围栏内坐标提交一次",
         entry = PopupEntry.PROGRAMMATIC,
-        content = { LateCheckInSheetBody() },
+        content = { LateCheckInSheetBody(onVerify = onVerify) },
         onDismiss = onDismiss,
     )
 
@@ -146,7 +150,7 @@ fun lateCheckInSheetRequest(onDismiss: () -> Unit = {}): BottomSheetRequest =
  * `LateCheckInRuntime.run(manual = true)`，与自动流程共用同一本账本。
  */
 @Composable
-fun LateCheckInSheetBody() {
+fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
     val context = LocalContext.current
     val popups = LocalPopupController.current
     val scope = rememberCoroutineScope()
@@ -243,7 +247,7 @@ fun LateCheckInSheetBody() {
                                 }
                             },
                             onDismiss = {
-                                popups.show(lateCheckInSheetRequest())
+                                popups.show(lateCheckInSheetRequest(onVerify = onVerify))
                             },
                         ),
                     )
@@ -324,7 +328,8 @@ fun LateCheckInSheetBody() {
                     enabled = true,
                 ) {
                     if (needsLogin) {
-                        message = "请回首页完成一次校园登录，晚打卡与课堂签到会一起恢复"
+                        popups.dismiss(LATE_CHECK_IN_OBJECT_ID)
+                        onVerify()
                     } else {
                         scope.launch {
                             message = null
@@ -342,8 +347,47 @@ fun LateCheckInSheetBody() {
         }
 
         Spacer(Modifier.height(18.dp))
+        val onAutoDutyChange: (Boolean) -> Unit = { want ->
+            if (!want) {
+                scope.launch {
+                    val store = LateCheckInRuntime.store(context)
+                    store.saveConfig(config.copy(enabled = false))
+                    LateCheckInAlarmPlanner.cancel(context)
+                    config = config.copy(enabled = false)
+                    message = "已关闭自动值守，只保留手动打卡入口"
+                }
+            } else {
+                popups.show(enableExplanation { confirmed ->
+                    if (!confirmed) return@enableExplanation
+                    scope.launch {
+                        val store = LateCheckInRuntime.store(context)
+                        store.saveConfig(config.copy(enabled = true))
+                        config = config.copy(enabled = true)
+                        val report = LateCheckInRuntime.syncSchedule(
+                            context = context,
+                            now = LocalDateTime.now(),
+                            zoneId = ZoneId.systemDefault(),
+                            startNowIfDue = true,
+                        )
+                        message = when (report) {
+                            LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
+                            is LateCheckInRuntime.SyncReport.Scheduled ->
+                                "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
+                            LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
+                            is LateCheckInRuntime.SyncReport.Unavailable ->
+                                if (report.reason == edu.swun.aci.clockin.ClockInUnavailable.WINDOW_ABSENT) {
+                                    "今天没有晚打卡时段"
+                                } else {
+                                    "时段还没取到，稍后自动重试"
+                                }
+                        }
+                        reload()
+                    }
+                })
+            }
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().clickable { onAutoDutyChange(!config.enabled) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -357,45 +401,7 @@ fun LateCheckInSheetBody() {
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = config.enabled,
-                onCheckedChange = { want ->
-                    if (!want) {
-                        scope.launch {
-                            val store = LateCheckInRuntime.store(context)
-                            store.saveConfig(config.copy(enabled = false))
-                            LateCheckInAlarmPlanner.cancel(context)
-                            config = config.copy(enabled = false)
-                            message = "已关闭自动值守，只保留手动打卡入口"
-                        }
-                    } else {
-                        popups.show(enableExplanation { confirmed ->
-                            if (!confirmed) return@enableExplanation
-                            scope.launch {
-                                val store = LateCheckInRuntime.store(context)
-                                store.saveConfig(config.copy(enabled = true))
-                                config = config.copy(enabled = true)
-                                val report = LateCheckInRuntime.syncSchedule(
-                                    context = context,
-                                    now = LocalDateTime.now(),
-                                    zoneId = ZoneId.systemDefault(),
-                                    startNowIfDue = true,
-                                )
-                                message = when (report) {
-                                    LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
-                                    is LateCheckInRuntime.SyncReport.Scheduled ->
-                                        "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
-                                    LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
-                                    is LateCheckInRuntime.SyncReport.Unavailable ->
-                                        if (report.reason == edu.swun.aci.clockin.ClockInUnavailable.WINDOW_ABSENT) {
-                                            "今天没有晚打卡时段"
-                                        } else {
-                                            "时段还没取到，稍后自动重试"
-                                        }
-                                }
-                                reload()
-                            }
-                        })
-                    }
-                },
+                onCheckedChange = onAutoDutyChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = AppColors.SwitchThumb,
                     checkedTrackColor = AppColors.SwitchOn,
@@ -405,7 +411,13 @@ fun LateCheckInSheetBody() {
 
         Spacer(Modifier.height(16.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().clickable {
+                scope.launch {
+                    val next = config.copy(notifyOnSuccess = !config.notifyOnSuccess)
+                    LateCheckInRuntime.store(context).saveConfig(next)
+                    config = next
+                }
+            },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -444,6 +456,7 @@ fun enableExplanation(onResult: (Boolean) -> Unit): DialogRequest = DialogReques
         "如果需要验证或提交被拒绝，只会通知你去官方入口处理，不会自动补异常打卡。",
     confirmLabel = "打开",
     dismissLabel = "再想想",
+    priority = PopupPriority.BLOCKING,
     onConfirm = { onResult(true) },
     onCancel = { onResult(false) },
 )

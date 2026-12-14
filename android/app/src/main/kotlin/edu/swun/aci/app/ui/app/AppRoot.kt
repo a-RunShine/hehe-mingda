@@ -649,7 +649,7 @@ fun AppRoot(
     // 通知点击 / 「去验证」动作：落点必须是同一张晚打卡详情弹层，而不是只打开 App 当前页。
     LaunchedEffect(state.lateCheckInOpen) {
         if (!state.lateCheckInOpen) return@LaunchedEffect
-        popups.show(lateCheckInSheetRequest())
+        popups.show(lateCheckInSheetRequest(onVerify = actions::onOpenLogin))
         actions.onLateCheckInOpened()
     }
 

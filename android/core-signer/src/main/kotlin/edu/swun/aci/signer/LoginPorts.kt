@@ -64,7 +64,6 @@ fun interface SessionScrubber {
  * 提交序列的宿主动作：在保存整学期缓存之后、置为已提交之前执行。
  *
  * 它不是端口，而是提交序列的宿主副作用（换号时清理课程元数据与旧身份）。
- * 它抛异常时事务仍算未提交，按统一回滚出口处理——与旧实现里
  * 「清理写在线程标记 `sessionCommitted = true` 之前」一致。
  */
 fun interface LoginCommitHook {

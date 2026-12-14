@@ -53,7 +53,6 @@ class SignFailureModelTest {
         source = source,
     )
 
-    // ------------------------------------------------------------ 六类原因
 
     @Test
     @DisplayName("六类失败原因都有稳定的取值与可解析的 wire 串")
@@ -96,7 +95,6 @@ class SignFailureModelTest {
         assertEquals(SignFailureSource.MANUAL_TEST, SignFailureSource.fromWire("MANUAL_TEST"))
     }
 
-    // ------------------------------------------------------------ 有效期
 
     @Test
     @DisplayName("只有 OPEN 且 expiresAt 晚于当前时刻才算仍可处理")
@@ -108,7 +106,6 @@ class SignFailureModelTest {
         assertFalse(failure(status = SignFailureStatus.EXPIRED).isOpenAt(noon))
     }
 
-    // ------------------------------------------------------------ 幂等合并
 
     @Test
     @DisplayName("同一活动重复记录只更新描述字段，已弹过窗保持、终态不回到 OPEN")
@@ -180,7 +177,6 @@ class SignFailureModelTest {
         )
     }
 
-    // ------------------------------------------------------------ 按日期读取
 
     @Test
     @DisplayName("按本地自然日读取：当天记录全部返回，按发生时间升序")
@@ -241,7 +237,6 @@ class SignFailureModelTest {
         assertFalse(visible.any { it.source == SignFailureSource.MANUAL_TEST })
     }
 
-    // ------------------------------------------------------------ 红证明
 
     @Test
     @DisplayName("红证明：去掉来源 / 跨天 / 过期任一过滤，坏实现都会与本规则得出不同结果")

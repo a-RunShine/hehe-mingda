@@ -295,7 +295,6 @@ class BootReceiver : BroadcastReceiver() {
     /**
      * 配置损坏：**告警 + 07:30 兜底排程 + WorkManager**。
      *
-     * 旧实现直接 `return reportCorruption(...)`：于是既没有明天的早间同步、也没有
      * WorkManager 补跑，那一天之后就再也不会自愈 —— 同一种故障在 MorningSyncWorker 里
      * 有 07:30 兜底，在这里没有（CODING_STANDARDS 第 2 条）。
      */

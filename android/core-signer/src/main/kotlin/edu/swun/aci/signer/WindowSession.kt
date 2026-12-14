@@ -419,7 +419,6 @@ class WindowSession(
         } finally {
             // 取消路径（用户关掉总开关 / onTimeout）也必须把 pollingActive 复位：
             // 留着 true 会让界面永远停在「轮询中」，而且下一次判定还会误报心跳超时。
-            //
             // NonCancellable：服务被取消时，收口记录、duty.close() 与收口摘要仍然必须
             // 发出去 —— 它是这个窗口对用户的唯一交代，不能随取消一起消失。
             withContext(NonCancellable) {

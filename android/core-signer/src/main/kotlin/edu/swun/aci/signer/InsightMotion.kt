@@ -40,11 +40,11 @@ object InsightMotion {
     const val BAR_MS = 950
     const val ARC_MS = 1150
 
-    // ---- 1 学期进度 ----
+    // 1 学期进度
     val semesterLine = Beat(60, 360)
     val semesterStats = listOf(Beat(180, 420), Beat(300, 420), Beat(420, 420))
 
-    // ---- 2 学费换算 ----
+    // 2 学费换算
     val tuitionTitle = Beat(0, 360)
     val tuitionSubtitle = Beat(100, 340)
     val tuitionBurned = Beat(1160, 340)
@@ -58,13 +58,13 @@ object InsightMotion {
     fun tuitionRow(index: Int): Pair<Beat, Beat> =
         Beat(260 + index * 70, 340) to Beat(1050 + index * 70, 900)
 
-    // ---- 3 时段分布 ----
+    // 3 时段分布
     val periodDonut = Beat(0, ARC_MS)
     fun periodLegendRow(index: Int): Beat = Beat(200 + index * 70, 400)
     val periodStats = listOf(Beat(800, 420), Beat(880, 420))
     val periodPills = listOf(Beat(1450, 420), Beat(1530, 420))
 
-    // ---- 4 课程类型 ----
+    // 4 课程类型
     val typeDonuts = Beat(0, ARC_MS)
     fun typeLegendRow(index: Int): Beat = Beat(200, 400)
     val typeCompareLine = Beat(920, 400)
@@ -72,16 +72,16 @@ object InsightMotion {
     val typeGradLine = Beat(1060, 360)
     val typeGold = Beat(1580, 420)
 
-    // ---- 5 周度密度 ----
+    // 5 周度密度
     fun densityBar(index: Int): Beat = Beat(index * 55, 850)
 
-    // ---- 6 作息健康 ----
+    // 6 作息健康
     val healthRing = Beat(0, RING_MS)
 
-    // ---- 7 坐牢 ----
+    // 7 坐牢
     fun prisonCalendarCell(index: Int): Beat = Beat(index * 45, 460)
 
-    // ---- 8 空闲块 ----
+    // 8 空闲块
     fun freeTimelineRow(dayIndex: Int): Beat = Beat(dayIndex * 70, 850)
 
     /** 整卡动画总时长（取该卡所有节拍的最后一个终点）。 */

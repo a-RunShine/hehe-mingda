@@ -13,7 +13,6 @@ import java.time.LocalDateTime
 /** Slice 1 边界行为与防护回归测试（重试边界、告警去重、设备标识稳定、教室竞争与恢复预算）。 */
 class Slice1HardeningTest {
 
-    // ------------------------------------------------------------ 提交重试
 
     @Test
     @DisplayName("传输层失败按 maxSignRetries 重试，最终成功")
@@ -100,7 +99,7 @@ class Slice1HardeningTest {
     }
 
 
-    // ------------------------------------------------------------ 提交重试：非业务响应
+    // 提交重试：非业务响应
 
     @Test
     @DisplayName("HTTP 500：按 maxSignRetries 重试，最终成功（旧实现零重试）")
@@ -208,7 +207,6 @@ class Slice1HardeningTest {
         assertTrue(harness.transport.callsTo(SignerEndpoints.SIGN).isEmpty(), "拿不到 detail 时不得提交")
     }
 
-    // ------------------------------------------------------------ 坐标可信度告警
 
     @Test
     @DisplayName("!verified 教室：提交成功但必须留下「未实测」事件 + 告警")
@@ -327,7 +325,6 @@ class Slice1HardeningTest {
         assertEquals(3, harness.store.eventsOf("fallback_used").size)
     }
 
-    // ------------------------------------------------------------ 常驻条时间戳
 
     @Test
     @DisplayName("每一轮 step 都刷新常驻条时间戳：两次相隔 8 秒必须看到两个不同的 hh:mm:ss")
@@ -365,7 +362,6 @@ class Slice1HardeningTest {
         return parse(to) - parse(from)
     }
 
-    // ------------------------------------------------------------ 教室版本含坐标
 
     @Test
     @DisplayName("roomVersion 必须随坐标 / verified 变化（否则补完后告警门不放行）")
@@ -397,7 +393,6 @@ class Slice1HardeningTest {
         assertEquals(before, SignerConfig.builtIn().withRoomsConfirmed().roomVersion(), "同一份配置必须得到同一个版本")
     }
 
-    // ------------------------------------------------------------ 设备标识
 
     @Test
     @DisplayName("deviceId 跨两次提交稳定（不再每次换一个 mac）")
@@ -429,7 +424,6 @@ class Slice1HardeningTest {
         assertNotNull(harness.store.deviceId, "deviceId 必须被持久化")
     }
 
-    // ------------------------------------------------------------ 签到码来源
 
     @Test
     @DisplayName("NUMBER 既无种子也无静态码：拒绝提交，不发 code=\"\"")
@@ -471,7 +465,6 @@ class Slice1HardeningTest {
         assertFalse(numberEmpty.isCodeExpectedEmpty)
     }
 
-    // ------------------------------------------------------------ 教室竞争规则
 
     @Test
     @DisplayName("同一间教室既有待配项又有坐标时，已配置胜出（刚点完地图就该能签）")
@@ -560,7 +553,6 @@ class Slice1HardeningTest {
         assertEquals("ASLM0222", failure.roomName, "可绑定地点必须留在失败事实里")
     }
 
-    // ------------------------------------------------------------ 时钟与测试工具一致性
 
     @Test
     @DisplayName("FakeClock 两个默认值必须指向同一时刻")
@@ -580,7 +572,6 @@ class Slice1HardeningTest {
         assertEquals("08:05:09", ClockText.hhmmss(moment))
     }
 
-    // ------------------------------------------------------------ 端口契约
 
     @Test
     @DisplayName("RawProbeResponse.redirected 默认为 false，且不污染健康分类")

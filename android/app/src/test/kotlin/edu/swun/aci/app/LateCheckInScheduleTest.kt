@@ -20,9 +20,7 @@ class LateCheckInScheduleTest {
     private fun at(hour: Int, minute: Int, day: Int = 8): LocalDateTime =
         LocalDateTime.of(2026, 12, day, hour, minute)
 
-    // -------------------------------------------------------------------
     // 固定 21:30 闹钟
-    // -------------------------------------------------------------------
 
     @Test
     fun `21点30分之前排今天21点30分`() {
@@ -56,9 +54,7 @@ class LateCheckInScheduleTest {
         assertEquals(LocalTime.of(23, 50), LateCheckInAlarmPlanner.FALLBACK_END_TIME)
     }
 
-    // -------------------------------------------------------------------
     // 21:30～23:50 轮询窗口
-    // -------------------------------------------------------------------
 
     @Test
     fun `轮询窗口是21点30分到23点50分的闭区间`() {
@@ -69,9 +65,7 @@ class LateCheckInScheduleTest {
         assertFalse(LateCheckInAlarmPlanner.isInPollingWindow(LocalTime.of(23, 51)))
     }
 
-    // -------------------------------------------------------------------
     // 开关隔离：晚打卡与课堂互不干扰
-    // -------------------------------------------------------------------
 
     @Test
     fun `晚打卡mode不被算作课堂定时任务`() {

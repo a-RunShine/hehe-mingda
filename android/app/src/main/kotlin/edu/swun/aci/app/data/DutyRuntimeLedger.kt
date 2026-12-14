@@ -170,7 +170,6 @@ enum class DutyBlockerKind(val wire: String) {
  *   「在跑的这一段是不是当前这一段」只按它比对；跨进程冷启动也能重建。
  * - [windowStartedAtIso]：服务**实际**进窗的墙钟时刻，只用于排障，不参与判定。
  *
- * 旧实现只有一个实际墙钟字段，判定层却要求它逐字符等于计划的整分 `wakeAt` ——
  * 服务晚进窗几毫秒，界面就永远判不出「轮询中」（#149）。
  */
 data class WindowRuntimeState(

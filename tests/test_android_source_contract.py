@@ -1910,8 +1910,8 @@ def service_runtime_violations(files: dict) -> list[str]:
             problems.append(
                 "acquireWakeLock 没有走 ServiceRuntimeLogic.shouldExtendWakeLock："
                 "续期判据不可被 JVM 单测覆盖")
-        if "wakeLockExpiresAtMs" not in _compact(service):
-            problems.append("服务里没有 wakeLockExpiresAtMs：无法判断当前锁覆盖到什么时候")
+        if "wakeLockExpiresAtElapsedRealtimeMs" not in _compact(service):
+            problems.append("服务里没有 wakeLockExpiresAtElapsedRealtimeMs：无法判断当前锁覆盖到什么时候")
         if "SystemClock.elapsedRealtime()" not in acquire:
             problems.append(
                 "acquireWakeLock 没用单调时钟（SystemClock.elapsedRealtime）："
@@ -2612,7 +2612,7 @@ def test_守门能抓到唤醒锁isHeld早退():
     files = _slice2_files()
     service = files["ProbeForegroundService.kt"]
     broken = service.replace(
-        "if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtMs, candidateExpiresAt)) {",
+        "if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtElapsedRealtimeMs, candidateExpiresAt)) {",
         "if (wakeLock?.isHeld == true) return\n        if (false) {",
         1,
     )
@@ -2733,7 +2733,7 @@ def test_守门能抓到带花括号的isHeld早退():
     files = _slice2_files()
     service = files["ProbeForegroundService.kt"]
     broken = service.replace(
-        "if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtMs, candidateExpiresAt)) {",
+        "if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtElapsedRealtimeMs, candidateExpiresAt)) {",
         "if (wakeLock?.isHeld == true) { return }\n        if (false) {",
         1,
     )

@@ -57,7 +57,6 @@ class InsightEngineTest {
     /** 没有手动覆盖时，类型就是课名推断的结果（来源为推测）。 */
     private fun infer(name: String) = CourseKindResolver.resolve(name, null).kind
 
-    // ------------------------------------------------------------ 节次表 / 周过滤
 
     @Test
     @DisplayName("节次表与民大一致：第 1 节 08:30，第 9 节 19:00")
@@ -77,7 +76,6 @@ class InsightEngineTest {
         assertEquals(listOf("高等数学", "线性代数"), InsightEngine.weekCourses(s, 3).map { it.kcm })
     }
 
-    // ------------------------------------------------------------ 原型 JS 对拍
 
     @Test
     @DisplayName("原型对拍：v1.15.7 的 10 组周次 × 天数所有指标逐字段一致")
@@ -214,7 +212,6 @@ class InsightEngineTest {
         assertEquals(26.0, t.totalCredits, 1e-9, "原型 v1.15.7 环心写死对拍：26 学分")
     }
 
-    // ------------------------------------------------------------ 学期进度 / 学费
 
     @Test
     @DisplayName("学期进度：已上按整周累加，包含本周")
@@ -272,7 +269,6 @@ class InsightEngineTest {
         assertEquals(0, t.burned)
     }
 
-    // ------------------------------------------------------------ 时段 / 早八 / 熬夜
 
     @Test
     @DisplayName("早八固定按第 1 节：08:30 上课即计为早八")
@@ -422,7 +418,6 @@ class InsightEngineTest {
         assertEquals(70, InsightEngine.weekBreakMinutes(s, 1), "课间总时长是另一项指标，仍是 70")
     }
 
-    // ------------------------------------------------------------ 坐牢
 
     @Test
     @DisplayName("坐牢：相连的 1-8 节合成一段，chain4 按段计一次")
@@ -438,7 +433,6 @@ class InsightEngineTest {
         assertEquals(7, p.flags.size)
     }
 
-    // ------------------------------------------------------------ 空闲 / 类型
 
     @Test
     @DisplayName("空闲块：整天满课的当天没有空闲，其余 6 天各是一整块")
@@ -558,7 +552,6 @@ class InsightEngineTest {
         )
     }
 
-    // ------------------------------------------------------------ 夹具
 
     private fun loadFixture(): JsonObject {
         val file = locateFixture()

@@ -892,7 +892,7 @@ private fun HomeWarningRow(entry: HomeWarningEntry, onClick: () -> Unit) {
 }
 
 
-// ---------------------------------------------------------------- 今日课表
+// 今日课表
 
 @Composable
 private fun TodaySection(

@@ -495,7 +495,7 @@ internal class ActivitySignExecutor(
         return Result.Signed(activityId)
     }
 
-    // ------------------------------------------------------------------ 传输前置管道
+    // 传输前置管道
 
     /** 带恢复前置的请求结果（[Failed] 区分传输/服务端故障与业务拒绝）。 */
     private sealed class Fetched {
@@ -581,7 +581,7 @@ internal class ActivitySignExecutor(
         return code !is kotlinx.serialization.json.JsonNull
     }
 
-    // ------------------------------------------------------------------ 辅助
+    // 辅助
 
     /**
      * checkAllowSign 探针（只读、不门禁），结论进日事件并作为返回值交给调用点。

@@ -76,7 +76,6 @@ class SignFailureNotificationTest {
         at: Long = now,
     ) = SignFailureNotificationPolicy.route(state, facts(failures, foreground, at))
 
-    // ------------------------------------------------------------ 单条 / 多条
 
     @Test
     fun `单条用原因标题且正文带课程时间教室`() {
@@ -145,7 +144,6 @@ class SignFailureNotificationTest {
         assertEquals(0, command.count)
     }
 
-    // ------------------------------------------------------------ 前后台与重复响
 
     @Test
     fun `前台静音只进通知栏`() {
@@ -198,7 +196,6 @@ class SignFailureNotificationTest {
         assertTrue(background.next.alerted)
     }
 
-    // ------------------------------------------------------------ 取消与跨天
 
     @Test
     fun `全部解决后取消通知`() {
@@ -251,7 +248,6 @@ class SignFailureNotificationTest {
         assertEquals(0, command.count)
     }
 
-    // ------------------------------------------------------------ 深链
 
     @Test
     fun `失败列表深链有独立的 kind 与 requestCode`() {

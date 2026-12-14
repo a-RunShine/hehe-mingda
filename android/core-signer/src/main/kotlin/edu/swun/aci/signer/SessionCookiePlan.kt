@@ -103,7 +103,6 @@ object SessionCookiePlan {
      * 回读验证：回读头里仍然出现的、属于白名单的名字。
      *
      * 返回**非空**即「没清干净」，调用方必须显式失败/告警，绝不能静默当成功。
-     * 这正是旧实现的病灶：`flush()` 返回、日志无事，但 `CASTGC` 还在。
      */
     fun residualNames(headers: List<String?>, expected: Collection<String>): Set<String> {
         val wanted = expected.toSet()

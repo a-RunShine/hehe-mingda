@@ -113,7 +113,7 @@ class UiPreferences(context: Context) {
         get() = prefs.getString(KEY_COURSE_OVERRIDES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_COURSE_OVERRIDES, value).apply()
 
-    // ---- 检查更新（#361） ----
+    // 检查更新（#361）
     // 只影响「有没有新版本提示」，丢了最多多查一次，不影响签到；所以与业务状态分文件。
 
     /** 上次检查更新的时间（毫秒）；0 = 从没检查过。 */

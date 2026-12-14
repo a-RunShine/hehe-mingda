@@ -172,7 +172,7 @@ class PageProbeScriptTest {
         assertEquals("'a\\u2029b'", PageProbeScript.escapeJsString("a\u2029b"))
     }
 
-    // ---------------- 单次通用 API 探针（[PageTransport.fetch] 的注入源） ----------------
+    // 单次通用 API 探针（[PageTransport.fetch] 的注入源）
 
     private fun apiScript(
         path: String,

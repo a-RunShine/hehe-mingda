@@ -52,7 +52,6 @@ class HeroClockHelpersTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 
-    // ------------------------------------------------------------ secondsOfDay
 
     @Test
     fun `午夜是 0 秒`() {
@@ -69,7 +68,6 @@ class HeroClockHelpersTest {
         assertEquals(23 * 3600 + 59 * 60 + 59, secondsOfDay(LocalTime.of(23, 59, 59)))
     }
 
-    // ------------------------------------------------------------ weekMonday
 
     @Test
     fun `当前周的周一就是本周周一`() {
@@ -106,8 +104,7 @@ class HeroClockHelpersTest {
             weekMonday(today, todayIndex = 2, currentWeek = 14, displayWeek = 13),
         )
     }
-    // ------------------------------------------------------------ resolveHeroCourseDisplay
-    //
+    // resolveHeroCourseDisplay
     // #153：hero 的四态必须与**可签时段**同源（默认提前 10 分钟进窗、提前 5 分钟预热）。
     // 下面每个断言都对应验收里的一个时刻，数字全部手算：
     //   10:25~12:00 的课 -> 预热 10:10 / 轮询 10:15 / 关窗 12:05
@@ -211,8 +208,7 @@ class HeroClockHelpersTest {
         assertTrue(detail, detail.contains("本节已签 1 次"))
     }
 
-    // ------------------------------------------------------------ 服务端可签状态（#296）
-    //
+    // 服务端可签状态（#296）
     // 有活动时：大数字倒数**活动剩余时间**，胶囊显示服务端结论。
     // 没有活动（或探测失败）：沿用上面的本地可签时段倒计时，不显示空白或假状态。
 
@@ -495,7 +491,6 @@ class HeroClockHelpersTest {
         assertEquals("上次同步失败，下面的课表可能不是最新的。", failed.phaseMessage)
     }
 
-    // ------------------------------------------------------------ 进度条
 
     @Test
     fun `进度条在轮询起点点亮而不是等上课铃`() {

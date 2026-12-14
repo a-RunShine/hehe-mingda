@@ -96,7 +96,6 @@ class PopupControllerTest {
         assertNull(controller.current)
     }
 
-    // ---------------------------------------------------------- 退场期间的重复动作
 
     @Test
     fun 一次动作只执行一次_退场期间重复点击被丢弃() {
@@ -131,7 +130,6 @@ class PopupControllerTest {
         assertEquals("b", controller.current?.objectId)
     }
 
-    // ---------------------------------------------------------- 底部弹层的关闭
 
     private fun sheet(
         objectId: String,

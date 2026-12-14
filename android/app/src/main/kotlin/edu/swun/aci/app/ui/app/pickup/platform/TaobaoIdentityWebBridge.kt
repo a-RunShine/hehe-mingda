@@ -74,7 +74,7 @@ class TaobaoIdentityWebBridge(context: Context) : OfficialPickupWebBridge {
     /** 只用于避免同一张条码每 2 秒重复解码与重组；不落盘、不出内存。 */
     private var lastReadyBytes: ByteArray? = null
 
-    // ---------------------------------------------------------------- #14 待取页同步
+    // #14 待取页同步
 
     /**
      * 手动同步时临时加载待取页的 WebView。

@@ -35,7 +35,7 @@ class AttendanceOrchestrator(
         config = { config },
     )
 
-    // ---------------------------------------------------------------- 早间同步
+    // 早间同步
 
     /** 早间同步：拉取用户、校历与课表并落盘当日快照；任一步失败均显式返回 [MorningSyncOutcome.Failed]。 */
     suspend fun morningSync(): MorningSyncOutcome {
@@ -354,7 +354,7 @@ class AttendanceOrchestrator(
     // 请求已从关键路径移除，教师字段改由首登同步与手动全学期拉取负责；相关纯逻辑仍在
     // [TeacherEnrichment] / [SemesterSync]（它们的失败语义有单测）。
 
-    // ---------------------------------------------------------------- 窗口值守
+    // 窗口值守
 
     /** 进入可签时段并创建值守会话（刷新配置、校验 `week > 0` 并发送进窗摘要）。 */
     suspend fun beginWindow(
@@ -631,7 +631,6 @@ class AttendanceOrchestrator(
     /**
      * 带恢复链的 fetch。
      *
-     * 旧实现在恢复失败时返回 `null`，调用点一律折成 `HealthState.API_ERROR` ——
      * 于是 `RUSHI_BLOCKED` 与 `SESSION_EXPIRED + 具体原因` 全被抹平成「接口抽风」，
      * 而这三者的处置完全不同（重新解锁手机 / 手动登录 / 等下一轮）。
      */

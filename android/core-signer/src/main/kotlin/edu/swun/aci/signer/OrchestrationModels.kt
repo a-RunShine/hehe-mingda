@@ -41,7 +41,6 @@ sealed class MorningSyncOutcome {
  * 点名的那类设计错误。
  */
 enum class SessionLossReason(val wire: String) {
-    /** 自动重登未启用（或历史上被停用）：用户去设置页打开即可。 */
     AUTO_RELOGIN_OFF("auto_relogin_off"),
 
     /** 从未保存过凭据：去设置页保存，不涉及任何数据损坏。 */

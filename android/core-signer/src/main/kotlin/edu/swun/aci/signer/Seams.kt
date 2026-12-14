@@ -118,7 +118,7 @@ interface StateStore {
 
     suspend fun loadDailySummary(date: LocalDate): DailySummary
 
-    // ------------------------------------------------------------ 签到失败事实
+    // 签到失败事实
 
     /**
      * 记录一条签到失败：同一 [SignFailure.activityId] 幂等更新，不新增重复行。

@@ -56,7 +56,6 @@ class LoginTransaction(
         check(!hygiene.clearDerivedCaches && !hygiene.clearStoredCredential)
 
         // 2. 同步前清业务会话；没清干净就中止，什么都不写。
-        // 这次清理不在主 try 内：取消时直接重抛，不再走未提交回滚（旧实现里
         // 取消发生在进入同步之前，不会有第二次清会话）；其它异常按旧 helper 记成残留。
         val cleared = try {
             scrubber.clearAuthSessionPreservingRushi()
@@ -257,7 +256,6 @@ class LoginTransaction(
      *
      * 回滚失败优先决定结果类型：即使清会话也有残留，仍返回
      * [LoginTransactionResult.RolledBack]（`restoreFailed = true`），只把 reason 换成
-     * Cookie 残留文案，保证宿主既撤销已验证登录、又显示旧实现的提示。
      * 回滚在 [NonCancellable] + IO 下完成，清会话只加 [NonCancellable]，取消路径也能收干净。
      */
     private suspend fun finishUncommitted(
@@ -337,7 +335,6 @@ class LoginTransaction(
             )
         }
         if (failure != null) {
-            // 与旧实现一致：只有真正走到失败出口才写这一行；Cookie 残留会提前返回，
             // 那时宿主看到的是残留文案，不再多一条同步失败 / 首登未放行。
             if (failureLog != null) {
                 runLog.append(failureLog)

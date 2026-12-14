@@ -83,7 +83,7 @@ class HomeDutyBoardTest {
         ),
     )
 
-    // ---------------------------------------------------------------- 两半独立
+    // 两半独立
 
     @Test
     @DisplayName("课堂阻塞不改变晚打卡状态")
@@ -111,7 +111,7 @@ class HomeDutyBoardTest {
         assertEquals(DutyTone.WARN, verify.clockIn.tone)
     }
 
-    // ---------------------------------------------------------------- 课堂九态
+    // 课堂九态
 
     @Test
     @DisplayName("课堂九态各有独立状态文案")
@@ -153,7 +153,7 @@ class HomeDutyBoardTest {
         assertEquals(HomeDutyBoard.ACTION_CLASSROOM_FIX, card.actionId)
     }
 
-    // ---------------------------------------------------------------- 晚打卡五态
+    // 晚打卡五态
 
     @Test
     @DisplayName("晚打卡五态各有独立状态文案")
@@ -317,7 +317,7 @@ class HomeDutyBoardTest {
         assertEquals("需验证", verify.statusLabel)
     }
 
-    // ---------------------------------------------------------------- 告警合并
+    // 告警合并
 
     @Test
     @DisplayName("告警只取已排序结果的前两条，其余计数")
@@ -360,7 +360,7 @@ class HomeDutyBoardTest {
         assertEquals(2, projection.alertOverflow)
     }
 
-    // ---------------------------------------------------------------- 空态与布局
+    // 空态与布局
 
     @Test
     @DisplayName("今天无课时给出空态，但课表未知时不冒充没课")
@@ -417,7 +417,7 @@ class HomeDutyBoardTest {
         }
     }
 
-    // ---------------------------------------------------------------- 晚打卡状态映射
+    // 晚打卡状态映射
 
     @Test
     @DisplayName("计划与账本的五态映射完整")

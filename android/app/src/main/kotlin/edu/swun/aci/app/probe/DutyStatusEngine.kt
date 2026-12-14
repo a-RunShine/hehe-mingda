@@ -296,7 +296,6 @@ sealed class ForegroundEntryAction {
      * —— 立刻把窗口值守拉起（#151）。
      *
      * 为什么必须是一个独立动作而不是复用 [RescheduleLocalAlarmsOnly]：重排闹钟要等
-     * AlarmManager 到点（旧实现是延迟 2 秒的一条补醒），而这一刻课已经在上了，
      * 再绕一圈就是 #149 的现场。壳层拿到它就应当直接 startForegroundService。
      */
     data object StartActiveWindowNow : ForegroundEntryAction()
@@ -306,7 +305,6 @@ sealed class ForegroundEntryAction {
  * 首页 hero 需要的**运行事实**（#153 / #150 Spec C2）。
  *
  * 为什么由判定层给出而不是界面自己说：hero 只拿得到「活 / 轮询中」两个布尔，
- * 却要在「窗内 + 服务已死」时降级成红色告警。旧实现只在主阻塞项是
  * `SERVICE_INTERRUPTED` 时才交出 `live = false`，于是账本里只要另有
  * `SYNC_FAILED` / `RUSHI_BLOCKED` / `EXACT_ALARM_DENIED`，hero 就会在服务已死时
  * 照样显示绿色「正在轮询值守」。
@@ -608,7 +606,6 @@ object DutyStatusEngine {
      * 三条硬规则，各对应一个曾经的错误：
      *  1. 有今日快照时**绝不**顺手拉一次网络：重排本地闹钟就够，回到前台不该转圈；
      *  2. activeSnapshot == null 时**不管现在几点**都要能触发补同步（07:30 之后回到前台
-     *     同样是「今天还没同步」，旧实现会因为「已过早间同步时刻」而静默什么都不做）；
      *  3. 拿到不可自愈的阻塞项时**停在原地**，不在回到前台时循环重试（那是
      *     「回到前台就把密码错误计数再撞一次」的来源）。
      */
@@ -663,7 +660,7 @@ object DutyStatusEngine {
         }
     }
 
-    // ------------------------------------------------------------ 内部
+    // 内部
 
     /**
      * 心跳超时 -> 把进程在 / 不在对应的阻塞项补进账本视图（不写盘，只用于本次判定）。

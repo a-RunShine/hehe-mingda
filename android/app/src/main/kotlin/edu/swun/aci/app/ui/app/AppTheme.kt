@@ -162,7 +162,7 @@ object AppColors {
     val PreviewCtaInk: Color get() = p.previewCtaInk
     val PreviewCtaAddedBg: Color get() = p.previewCtaAddedBg
 
-    // ---- 课表 / 进度 / 地图（#317） ----
+    // 课表 / 进度 / 地图（#317）
     val Track: Color get() = p.track
     val TrackFill: Color get() = p.trackFill
     val RateGood: Color get() = p.rateGood

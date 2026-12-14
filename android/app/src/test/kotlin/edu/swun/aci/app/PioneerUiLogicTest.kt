@@ -328,9 +328,7 @@ class PioneerUiLogicTest {
         assertTrue(eventLine.contains(RedactedSummary.NAME_PLACEHOLDER))
     }
 
-    // ------------------------------------------------------------------
     // 值守状态卡片（#91 / P3）
-    // ------------------------------------------------------------------
 
     private fun blocker(kind: DutyBlockerKind, reason: String? = null) = dutyBlocker(
         kind = kind,
@@ -477,7 +475,6 @@ class PioneerUiLogicTest {
         assertNull(deepLinkTargetFromIntent("room_picker", "  ").roomName)
     }
 
-    // ------------------------------------------------------------ 教室位置确认（#98 后续）
 
     @Test
     fun `首页调试文案六态逐字不变_改为读RoomVerdict`() {
@@ -650,7 +647,6 @@ class PioneerUiLogicTest {
         assertFalse(base.roomRegistry().isConfirmed("BX-202"))
     }
 
-    // ------------------------------------------------------------ 已知楼栋默认直签（#152）
 
     @Test
     fun `已知楼栋在确认清单里直接标成可签_真正未知的才要选点`() {
@@ -722,7 +718,7 @@ class PioneerUiLogicTest {
         assertTrue(base.roomRegistry().verdict("BS-241", allowFallback = false).canSign)
     }
 
-    // ------------------------------------------------------------ 地图选点落盘（#161 手动绑定）
+    // 地图选点落盘（#161 手动绑定）
 
     @Test
     fun `地图选点给体育馆写EXACT_NAME绑定并直接放行_支持再次选点覆盖`() {
@@ -848,10 +844,8 @@ class PioneerUiLogicTest {
         assertEquals(1, next.manualBindings.size)
     }
 
-    // -----------------------------------------------------------------------
     // 权限卡（#297）：自启动行只能引导，不能出现无法验证的「已开启 / 已关闭」。
     // Android 没有读取自启动是否已授予的接口，所以这一行的徽标必须与任何输入无关。
-    // -----------------------------------------------------------------------
 
     /** 三个可判定权限的全部 8 种组合。 */
     private fun forEachPermissionInput(block: (Boolean, Boolean, Boolean) -> Unit) {

@@ -246,7 +246,7 @@ class DataStoreStateStore internal constructor(
         }
     }
 
-    // ------------------------------------------------------------ 运行时账本
+    // 运行时账本
 
     /** 读一次账本。缺文件 = 冷启动初值（正常状态）；文件在但读不出来 = CorruptionException。 */
     suspend fun loadDutyRuntime(): DutyRuntimeLedger = runtimeStore.data.first().toDomain()
@@ -332,7 +332,7 @@ class DataStoreStateStore internal constructor(
         return DailySummary(date = date, events = events, signedActivityIds = signed)
     }
 
-    // ------------------------------------------------------------ 签到失败事实
+    // 签到失败事实
 
     /**
      * 记录一条失败：按 activityId 幂等更新，合并规则见 [SignFailures.merge]。

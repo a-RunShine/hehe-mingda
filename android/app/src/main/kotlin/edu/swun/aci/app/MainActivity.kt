@@ -1056,7 +1056,6 @@ class MainActivity : ComponentActivity() {
         override fun onSaveBasics(maxWeek: Int, annualFee: Int) {
             uiPrefs.maxWeek = maxWeek
             uiPrefs.annualFee = annualFee
-            uiPrefs.tuitionConfigured = annualFee > 0
             maxWeekState = maxWeek
             annualFeeState = annualFee
             viewWeek = viewWeek.coerceIn(1, maxWeek)
@@ -3594,7 +3593,6 @@ class MainActivity : ComponentActivity() {
             ) { text -> text.toIntOrNull()?.takeIf { it in 0..100000 }?.let { v ->
                 annualFeeState = v
                 uiPrefs.annualFee = v
-                uiPrefs.tuitionConfigured = v > 0
             } }
             SubPickRow(
                 label = "统计天数",
@@ -3626,7 +3624,6 @@ class MainActivity : ComponentActivity() {
         SubButton("恢复全部默认") {
             annualFeeState = 5500
             uiPrefs.annualFee = 5500
-            uiPrefs.tuitionConfigured = false
             insightDaysState = 7
             uiPrefs.insightDays = 7
             courseOverridesState = emptyMap()

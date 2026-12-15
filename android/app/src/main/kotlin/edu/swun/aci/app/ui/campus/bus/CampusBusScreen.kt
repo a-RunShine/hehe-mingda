@@ -69,7 +69,9 @@ import edu.swun.aci.campus.bus.BusDirection
 import edu.swun.aci.campus.bus.BusQuery
 import edu.swun.aci.campus.bus.BusReadouts
 import edu.swun.aci.campus.bus.BusServiceState
+import java.io.IOException
 import java.time.LocalDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,6 +92,28 @@ object BusBoardLoaders {
     /** 把 `:core-campus` 的取数 / 缓存 / 四态接缝接到页面；真实网关适配器落地后从这里进。 */
     fun from(readouts: BusReadouts): BusBoardLoader = BusBoardLoader { query -> readouts.bus(query) }
 }
+
+private data class BusLoadKey(
+    val direction: BusDirection,
+    val dayType: BusDayType,
+    val reloadToken: Int,
+    val minuteKey: Long,
+)
+
+/**
+ * 保护校车看板取数边界：取消继续抛出，I/O 故障归为传输失败，其它异常归为数据异常，
+ * 不把动画或界面逻辑包进同一个 catch。
+ */
+internal suspend fun loadBusReadout(loader: BusBoardLoader, query: BusQuery): Readout<BusBoard> =
+    try {
+        loader.load(query)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: IOException) {
+        Readout.Failed(ReadoutReason.TRANSPORT)
+    } catch (_: Exception) {
+        Readout.Failed(ReadoutReason.CORRUPT)
+    }
 
 /**
  * 校车二级页正文。`MeSubPage` 已经提供整屏外壳与返回，这里只画内容。
@@ -116,6 +140,7 @@ fun CampusBusScreen(
     var swapping by remember { mutableStateOf(false) }
     var reloadToken by remember { mutableIntStateOf(0) }
     var loadVersion by remember { mutableIntStateOf(0) }
+    var lastLoadedKey by remember { mutableStateOf<BusLoadKey?>(null) }
     var previousTime by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -138,10 +163,14 @@ fun CampusBusScreen(
     }
 
     LaunchedEffect(direction, dayType, reloadToken, now.minuteKey) {
-        if (swapping) return@LaunchedEffect
+        val key = BusLoadKey(direction, dayType, reloadToken, now.minuteKey)
+        if (swapping || key == lastLoadedKey) return@LaunchedEffect
         val version = ++loadVersion
-        val result = loader.load(BusQuery(direction, dayType, now))
-        if (version == loadVersion && !swapping) readout = result
+        val result = loadBusReadout(loader, BusQuery(direction, dayType, now))
+        if (version == loadVersion && !swapping) {
+            lastLoadedKey = key
+            readout = result
+        }
     }
 
     suspend fun rollDigits(previous: String?, next: String?) {
@@ -189,16 +218,32 @@ fun CampusBusScreen(
         }
     }
 
-    fun swapDirection() {
+    fun runTransition(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
         if (swapping) return
-        val target = direction.reversed
         scope.launch {
             swapping = true
-            val next = loader.load(BusQuery(target, dayType, now))
+            try {
+                block()
+            } finally {
+                swapping = false
+            }
+        }
+    }
+
+    fun swapDirection() {
+        val target = direction.reversed
+        val targetKey = BusLoadKey(target, dayType, reloadToken, now.minuteKey)
+        runTransition {
+            val next = loadBusReadout(loader, BusQuery(target, dayType, now))
+            lastLoadedKey = targetKey
+            if (next is Readout.Failed) {
+                direction = target
+                readout = next
+                return@runTransition
+            }
             if (reducedMotion) {
                 applyImmediately(target, next, dayType)
-                swapping = false
-                return@launch
+                return@runTransition
             }
 
             val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
@@ -261,16 +306,21 @@ fun CampusBusScreen(
             }
 
             rollDigits(oldTime, nextTime)
-            swapping = false
         }
     }
 
     fun selectDayType(next: BusDayType) {
         if (next == dayType || swapping) return
         manualDayType = true
-        scope.launch {
-            swapping = true
-            val nextReadout = loader.load(BusQuery(direction, next, now))
+        val targetKey = BusLoadKey(direction, next, reloadToken, now.minuteKey)
+        runTransition {
+            val nextReadout = loadBusReadout(loader, BusQuery(direction, next, now))
+            lastLoadedKey = targetKey
+            if (nextReadout is Readout.Failed) {
+                dayType = next
+                readout = nextReadout
+                return@runTransition
+            }
             val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
             val nextTime = nextReadout.boardOrNull()?.next?.let { timeText(it.time) }
             dayType = next
@@ -294,7 +344,6 @@ fun CampusBusScreen(
                     contentAlpha.animateTo(1f, tween(160))
                 }
             }
-            swapping = false
         }
     }
 

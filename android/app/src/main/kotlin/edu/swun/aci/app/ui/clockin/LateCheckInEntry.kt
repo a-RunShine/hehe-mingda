@@ -19,6 +19,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -178,12 +179,9 @@ fun LateCheckInSheetBody() {
                 )
                 null
             }
-            val gateway = edu.swun.aci.app.clockin.AndroidClockInGateway(context)
-            val duty = LateCheckInRuntime.duty(context, gateway, store)
             try {
-                plan = duty.plan(LocalDate.now(), LocalDateTime.now())
+                plan = LateCheckInRuntime.planAndCache(context)
             } finally {
-                gateway.release()
                 loaded = true
             }
         } finally {
@@ -193,16 +191,14 @@ fun LateCheckInSheetBody() {
 
     LaunchedEffect(Unit) { runCatching { reload() } }
 
+    val activeServiceMode by edu.swun.aci.app.probe.ProbeForegroundService.activeServiceModeFlow.collectAsState()
     val card = LateCheckInProjector.project(
         now = LocalDateTime.now(),
         plan = plan,
         ledger = ledger,
         lastOutcome = lastOutcome,
-        // 后台轮询进行中由前台服务的 mode 暴露：详情沿用可打卡态并提示轮询中。
-        pollingActive = remember {
-            edu.swun.aci.app.probe.ProbeForegroundService.activeServiceMode ==
-                LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
-        },
+        // 后台轮询进行中由前台服务的 mode 实时流暴露：轮询启停时详情立刻刷新。
+        pollingActive = activeServiceMode == LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN,
         enabled = config.enabled,
     )
 
@@ -360,9 +356,7 @@ fun LateCheckInSheetBody() {
                 onCheckedChange = { want ->
                     if (!want) {
                         scope.launch {
-                            val store = LateCheckInRuntime.store(context)
-                            store.saveConfig(config.copy(enabled = false))
-                            LateCheckInAlarmPlanner.cancel(context)
+                            LateCheckInRuntime.setAutoDutyEnabled(context = context, enabled = false)
                             config = config.copy(enabled = false)
                             message = "已关闭自动值守，只保留手动打卡入口"
                         }
@@ -370,15 +364,13 @@ fun LateCheckInSheetBody() {
                         popups.show(enableExplanation { confirmed ->
                             if (!confirmed) return@enableExplanation
                             scope.launch {
-                                val store = LateCheckInRuntime.store(context)
-                                store.saveConfig(config.copy(enabled = true))
-                                config = config.copy(enabled = true)
-                                val report = LateCheckInRuntime.syncSchedule(
+                                val report = LateCheckInRuntime.setAutoDutyEnabled(
                                     context = context,
+                                    enabled = true,
                                     now = LocalDateTime.now(),
                                     zoneId = ZoneId.systemDefault(),
-                                    startNowIfDue = true,
                                 )
+                                config = config.copy(enabled = true)
                                 message = when (report) {
                                     LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
                                     is LateCheckInRuntime.SyncReport.Scheduled ->

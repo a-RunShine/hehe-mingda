@@ -58,6 +58,9 @@ import edu.swun.aci.signer.WindowNotifier
 import edu.swun.aci.signer.WindowSession
 import edu.swun.aci.signer.WindowSessionResult
 import edu.swun.aci.signer.WindowStartPlan
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import edu.swun.aci.signer.WindowWarmUp
 import edu.swun.aci.signer.WidgetRefresh
 import edu.swun.aci.signer.loadSignFailuresExpiringOverdue
@@ -1883,10 +1886,17 @@ class ProbeForegroundService : Service() {
         var isRunningInProcess: Boolean = false
             private set
 
+        private val activeServiceModeState = MutableStateFlow<String?>(null)
+
+        /** 正在执行的命令 mode 实时流；首页与晚打卡详情订阅后立即反映轮询启停。 */
+        val activeServiceModeFlow: StateFlow<String?> = activeServiceModeState.asStateFlow()
+
         /** 正在执行的命令 mode；null = 空闲。供界面显示「现在在跑什么」。 */
-        @Volatile
-        var activeServiceMode: String? = null
-            private set
+        var activeServiceMode: String?
+            get() = activeServiceModeState.value
+            private set(value) {
+                activeServiceModeState.value = value
+            }
 
         /**
          * 队列里是否还有**定时**命令在等（早间同步 / 课表窗口）。

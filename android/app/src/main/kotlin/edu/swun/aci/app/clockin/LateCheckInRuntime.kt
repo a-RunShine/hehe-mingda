@@ -3,19 +3,29 @@ package edu.swun.aci.app.clockin
 import android.content.Context
 import android.util.Log
 import edu.swun.aci.clockin.ClockInConfig
+import edu.swun.aci.clockin.ClockInLedgerCorrupt
+import edu.swun.aci.clockin.ClockInLedgerEntry
 import edu.swun.aci.clockin.ClockInOutcome
+import edu.swun.aci.clockin.ClockInPhase
 import edu.swun.aci.clockin.ClockInPlan
+import edu.swun.aci.clockin.ClockInPoint
 import edu.swun.aci.clockin.ClockInStore
 import edu.swun.aci.clockin.ClockInUnavailable
+import edu.swun.aci.clockin.ClockInWindow
 import edu.swun.aci.clockin.DefaultLateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInPollingSession
+import edu.swun.aci.clockin.home.ClockInFacts
+import edu.swun.aci.clockin.home.ClockInStatus
+import edu.swun.aci.clockin.home.ClockInStatusMapper
 import edu.swun.aci.signer.Clock
 import edu.swun.aci.signer.RunLog
 import edu.swun.aci.signer.Sleeper
 import edu.swun.aci.app.probe.ProbeForegroundService
 import edu.swun.aci.app.probe.ServiceRuntimeLogic
 import edu.swun.aci.app.web.RecentRunLogStore
+import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -43,6 +53,158 @@ object LateCheckInRuntime {
         clock = Clock.system(),
         runLog = RunLog { text -> RecentRunLogStore.append(context, text) },
     )
+
+    /**
+     * 统一切换晚打卡自动值守开关（首页半卡与详情弹层共用）。
+     *
+     * 关闭时先撤闹钟、停正在运行的晚打卡前台服务（绝不动课堂值守），再落配置；
+     * 开启时落配置并按当前时刻排定下一次 21:30（已在 21:30–23:50 内则立刻拉起轮询）。
+     */
+    suspend fun setAutoDutyEnabled(
+        context: Context,
+        enabled: Boolean,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): SyncReport {
+        val appContext = context.applicationContext
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        if (!enabled) {
+            runCatching { LateCheckInAlarmPlanner.cancel(appContext) }
+            runCatching { ProbeForegroundService.stopLateClockIn(appContext) }
+            store.saveConfig(config.copy(enabled = false))
+            return SyncReport.Disabled
+        }
+        store.saveConfig(config.copy(enabled = true))
+        return syncSchedule(
+            context = appContext,
+            now = now,
+            zoneId = zoneId,
+            startNowIfDue = true,
+        )
+    }
+
+    /**
+     * 查当天晚打卡计划，并在拿到有效时段时自动写进本地缓存。
+     *
+     * 所有需要调 `duty.plan()` 的入口（手动打卡、后台轮询、详情刷新）都走这里，
+     * 保证首页永远能读到最新的今日时段，不会因为某个入口漏调 `cacheWindow` 而失步。
+     */
+    suspend fun planAndCache(
+        context: Context,
+        today: LocalDate = LocalDate.now(),
+        now: LocalDateTime = LocalDateTime.now(),
+    ): ClockInPlan {
+        val appContext = context.applicationContext
+        val store = store(appContext)
+        val gateway = AndroidClockInGateway(appContext)
+        val duty = duty(appContext, gateway, store)
+        return try {
+            planAndCache(duty, store, today, now)
+        } finally {
+            gateway.release()
+        }
+    }
+
+    private suspend fun planAndCache(
+        duty: LateCheckInDuty,
+        store: ClockInPreferencesStore,
+        today: LocalDate,
+        now: LocalDateTime,
+    ): ClockInPlan {
+        val plan = duty.plan(today, now)
+        if (plan is ClockInPlan.Ready) {
+            store.cacheWindow(plan.date, plan.window)
+        }
+        return plan
+    }
+
+    /**
+     * 读取首页晚打卡半卡所需的全部本地事实（不发网络请求）。
+     *
+     * 把账本损坏、缓存时段、五态映射和前台轮询态收在这一层，Activity 不再直接操作存储细节。
+     */
+    suspend fun loadHomeFacts(
+        context: Context,
+        today: LocalDate = LocalDate.now(),
+        now: LocalDateTime = LocalDateTime.now(),
+    ): ClockInFacts {
+        val store = store(context.applicationContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        var ledgerCorrupt = false
+        val ledger = try {
+            store.loadLedger(today)
+        } catch (_: ClockInLedgerCorrupt) {
+            ledgerCorrupt = true
+            null
+        }
+        val window = runCatching { store.cachedWindow(today) }.getOrNull()
+        val point = runCatching { store.loadPoint() }.getOrNull() ?: ClockInPoint.DEFAULT
+        val pollingActive = ProbeForegroundService.activeServiceMode ==
+            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
+        return buildHomeFacts(
+            config = config,
+            ledger = ledger,
+            ledgerCorrupt = ledgerCorrupt,
+            window = window,
+            point = point,
+            pollingActive = pollingActive,
+            today = today,
+            now = now,
+        )
+    }
+
+    /** 纯投影拼装：供 [loadHomeFacts] 与 JVM 单测共用，不依赖 Android Context。 */
+    internal fun buildHomeFacts(
+        config: ClockInConfig,
+        ledger: ClockInLedgerEntry?,
+        ledgerCorrupt: Boolean,
+        window: ClockInWindow?,
+        point: ClockInPoint,
+        pollingActive: Boolean,
+        today: LocalDate,
+        now: LocalDateTime,
+    ): ClockInFacts {
+        val plan = window?.let {
+            ClockInPlan.Ready(
+                date = today,
+                window = it,
+                targetAt = LocalDateTime.of(today, it.start),
+                point = point,
+            )
+        }
+        val status = if (ledgerCorrupt) {
+            ClockInStatus.VERIFY_REQUIRED
+        } else {
+            ClockInStatusMapper.of(
+                ledger = ledger,
+                plan = plan,
+                now = now,
+            )
+        }
+        return ClockInFacts(
+            enabled = config.enabled,
+            status = status,
+            windowStart = window?.start,
+            windowEnd = window?.end,
+            remaining = window?.let {
+                Duration.between(now, LocalDateTime.of(today, it.end))
+                    .takeIf { left -> !left.isNegative && !left.isZero }
+            },
+            doneAt = ledger?.verifiedAt?.toLocalTime() ?: ledger?.attemptAt?.toLocalTime(),
+            pollingActive = pollingActive,
+            detail = when {
+                ledgerCorrupt -> "本地账本损坏 · 去核对"
+                else -> when (ledger?.phase) {
+                    ClockInPhase.SUBMITTED,
+                    ClockInPhase.ATTEMPTING,
+                    -> "已提交，待核对 · 查看详情"
+                    ClockInPhase.FAILED -> "没有完成 · 查看详情"
+                    else -> null
+                }
+            },
+        )
+    }
 
     /**
      * 每天 / 开关切换 / 手动刷新时对齐闹钟：排下一次 21:30；窗口内且允许立刻启动时拉起服务。
@@ -95,10 +257,9 @@ object LateCheckInRuntime {
         val duty = duty(appContext, gateway, store)
         val notifier = AndroidClockInNotifier(appContext, store)
         return try {
-            val plan = duty.plan(now.toLocalDate(), now)
+            val plan = planAndCache(duty, store, now.toLocalDate(), now)
             var outcome: ClockInOutcome? = null
             if (plan is ClockInPlan.Ready) {
-                store.cacheWindow(plan.date, plan.window)
                 // 手动「立即打卡」不等 21:30，但仍要过时段 / 状态 / 账本闸门；
                 // 自动首轮只在窗内提交，窗外等轮询会话的下一轮。
                 if (plan.window.contains(now)) {
@@ -147,9 +308,9 @@ object LateCheckInRuntime {
         val notifier = AndroidClockInNotifier(appContext, store)
         return try {
             val today = now.toLocalDate()
-            val window = runCatching { duty.plan(today, now) }
-                .getOrNull()
-                .let { it as? ClockInPlan.Ready }?.window
+            val planned = runCatching { planAndCache(duty, store, today, now) }
+                .getOrNull() as? ClockInPlan.Ready
+            val window = planned?.window
                 ?: runCatching { store.cachedWindow(today) }.getOrNull()
             val deadline = LateCheckInPollingSession.resolveDeadline(window, today)
             onProgress("晚打卡轮询中…")

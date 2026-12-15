@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
  */
 class LoginTransactionTest {
 
-    // ------------------------------------------------------------ 1. 首登成功
+    // 1. 首登成功
 
     @Test
     @DisplayName("首登成功：先清会话，再写凭据、提交暂存、保存整学期缓存，返回 Committed")
@@ -49,7 +49,7 @@ class LoginTransactionTest {
         assertTrue(f.runLog.lines.isEmpty(), "成功路径不写失败日志：" + f.runLog.lines)
     }
 
-    // ------------------------------------------------------------ 2. 首登整学期不完整
+    // 2. 首登整学期不完整
 
     @Test
     @DisplayName("首登但整学期没拉全：不写凭据、不提交，返回 Failed")
@@ -73,7 +73,7 @@ class LoginTransactionTest {
         assertTrue(f.runLog.lines.any { it.startsWith("首登未放行：") }, f.runLog.lines.toString())
     }
 
-    // ------------------------------------------------------------ 3. CAS 拒绝 / 页面契约破裂
+    // 3. CAS 拒绝 / 页面契约破裂
 
     @Test
     @DisplayName("CAS 拒绝或页面契约破裂：映射成既有失败分类，旧凭据与缓存原样")
@@ -103,7 +103,7 @@ class LoginTransactionTest {
         }
     }
 
-    // ------------------------------------------------------------ 4. 同步前 Cookie 残留
+    // 4. 同步前 Cookie 残留
 
     @Test
     @DisplayName("同步前业务会话残留：不写任何东西，返回 Failed(COOKIE_RESIDUAL)")
@@ -129,7 +129,7 @@ class LoginTransactionTest {
         )
     }
 
-    // ------------------------------------------------------------ 5. 换号成功
+    // 5. 换号成功
 
     @Test
     @DisplayName("换号成功：旧凭据只在提交前被替换，旧缓存不清、已验证状态不归事务管")
@@ -151,7 +151,7 @@ class LoginTransactionTest {
         assertBefore(f.journal, "vault.save:new-user", "store.saveConfig")
     }
 
-    // ------------------------------------------------------------ 6. 换号失败
+    // 6. 换号失败
 
     @Test
     @DisplayName("换号失败（提交暂存后保存缓存抛错）：旧凭据写回，旧课表缓存不动")
@@ -174,7 +174,7 @@ class LoginTransactionTest {
         assertEquals(2, f.scrubber.calls, "未提交退出必须再清一次会话")
     }
 
-    // ------------------------------------------------------------ 7 / 14. 凭据保存失败
+    // 7 / 14. 凭据保存失败
 
     @Test
     @DisplayName("换号时新凭据保存失败、旧凭据属于别人：不提交，避免自动重登回旧账号")
@@ -258,7 +258,7 @@ class LoginTransactionTest {
         assertEquals(0, f.vault.clearCalls)
     }
 
-    // ------------------------------------------------------------ 8. 提交前异常回滚
+    // 8. 提交前异常回滚
 
     @Test
     @DisplayName("替换凭据后、提交暂存时抛异常：写回旧凭据并返回 RolledBack")
@@ -278,7 +278,7 @@ class LoginTransactionTest {
         assertEquals(2, f.scrubber.calls)
     }
 
-    // ------------------------------------------------------------ 9. 回滚写回失败
+    // 9. 回滚写回失败
 
     @Test
     @DisplayName("回滚时旧凭据写不回去：清空凭据库，返回 RolledBack(restoreFailed)")
@@ -333,7 +333,7 @@ class LoginTransactionTest {
         )
     }
 
-    // ------------------------------------------------------------ 10. 同账号再验的路由
+    // 10. 同账号再验的路由
 
     @Test
     @DisplayName("同账号再验：密码类失败回登录页，非密码失败留在首页卡片")
@@ -362,7 +362,7 @@ class LoginTransactionTest {
         assertEquals(SyncFailureRoute.STAY_ON_HOME_WITH_CARD, blocked.route)
     }
 
-    // ------------------------------------------------------------ 11. 自动重登预算
+    // 11. 自动重登预算
 
     @Test
     @DisplayName("会话失效触发的自动重登：整段登录仍最多提交 1 次 CAS 表单")
@@ -383,7 +383,7 @@ class LoginTransactionTest {
         assertEquals(1, f.scrubber.calls, "事务自己的清会话与传输层自动重登清票据分开")
     }
 
-    // ------------------------------------------------------------ 12. 取消
+    // 12. 取消
 
     @Test
     @DisplayName("整学期拉取期间取消：清会话后继续抛 CancellationException，不写凭据")
@@ -464,7 +464,7 @@ class LoginTransactionTest {
         assertTrue(f.runLog.lines.isEmpty(), "取消路径不执行 finally 之后的残留日志：" + f.runLog.lines)
     }
 
-    // ------------------------------------------------------------ 12b. 失败日志与残留互斥
+    // 12b. 失败日志与残留互斥
 
     @Test
     @DisplayName("早间同步失败且退出清理有残留：只写残留日志，不写同步失败日志")
@@ -510,7 +510,7 @@ class LoginTransactionTest {
         )
     }
 
-    // ------------------------------------------------------------ 12c. 换号清理提交钩子
+    // 12c. 换号清理提交钩子
 
     @Test
     @DisplayName("换号提交钩子：在保存整学期缓存之后、返回 Committed 之前只调一次")
@@ -548,7 +548,7 @@ class LoginTransactionTest {
         assertEquals(2, f.scrubber.calls)
     }
 
-    // ------------------------------------------------------------ 13. 非预期异常与提交分界
+    // 13. 非预期异常与提交分界
 
     @Test
     @DisplayName("提交前本地状态抛异常：返回 Unexpected，并完成回滚与清会话")
@@ -578,7 +578,6 @@ class LoginTransactionTest {
         assertEquals(0, f.vault.clearCalls)
     }
 
-    // ------------------------------------------------------------ 夹具
 
     private class Fixture(
         val harness: AttendanceOrchestrationTest.Harness = AttendanceOrchestrationTest.Harness.classDay(),

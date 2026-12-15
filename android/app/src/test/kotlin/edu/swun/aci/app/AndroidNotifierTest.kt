@@ -25,9 +25,7 @@ import org.junit.Test
  */
 class AndroidNotifierTest {
 
-    // -------------------------------------------------------------------
     // 深链：目标 -> (kind, arg, requestCode, dataUri)
-    // -------------------------------------------------------------------
 
     @Test
     fun `今日页深链的种类与 requestCode`() {
@@ -102,9 +100,7 @@ class AndroidNotifierTest {
         assertEquals("edu.swun.aci.app.extra.TARGET_ARG", NotificationDeepLinks.EXTRA_TARGET_ARG)
     }
 
-    // -------------------------------------------------------------------
     // 通知 ID：摘要与告警必须各自独立
-    // -------------------------------------------------------------------
 
     @Test
     fun `无课日静默摘要用独立通知 ID`() {
@@ -135,9 +131,6 @@ class AndroidNotifierTest {
         for (id in ids) assertFalse("告警 ID $id 与固定 ID 冲突", fixed.contains(id))
     }
 
-    // -------------------------------------------------------------------
-    // 常驻条文本
-    // -------------------------------------------------------------------
 
     @Test
     fun `常驻条文本是课程_教室_最近轮询三段式`() {

@@ -65,7 +65,7 @@ object InsightEngine {
     fun weekCourses(schedule: SemesterSchedule, week: Int): List<CourseScheduleItem> =
         schedule.items().filter { WeekResolver.resolve(it).weeks.contains(week) }
 
-    // ------------------------------------------------------------ 学期进度 / 学费
+    // 学期进度 / 学费
 
     data class SemesterProgress(
         val totalLessons: Int,
@@ -165,7 +165,7 @@ object InsightEngine {
         )
     }
 
-    // ------------------------------------------------------------ 时段画像
+    // 时段画像
 
     data class PeriodPortrait(
         val morning: Int,
@@ -260,7 +260,6 @@ object InsightEngine {
         }
 
         // 尴尬空档：两课之间恰好隔 1 节（原型 L512–524）。
-        //
         // gapMinutes 累计的是**那一节空档自身的长度**（pE(pe+1) - pS(pe+1)），
         // 不是两课之间的墙钟空档：正常课间休息（10/15/20 分钟）不计入。
         var gapCount = 0
@@ -311,7 +310,7 @@ object InsightEngine {
         )
     }
 
-    // ------------------------------------------------------------ 作息健康
+    // 作息健康
 
     data class Health(
         val score: Int,
@@ -424,7 +423,7 @@ object InsightEngine {
         )
     }
 
-    // ------------------------------------------------------------ 坐牢指数
+    // 坐牢指数
 
     data class Prison(
         val score: Int,
@@ -558,7 +557,7 @@ object InsightEngine {
         )
     }
 
-    // ------------------------------------------------------------ 空闲块
+    // 空闲块
 
     data class FreeBlock(val day: Int, val start: Int, val end: Int, val cat: Int, val tag: String?, val minutes: Int)
 
@@ -692,7 +691,7 @@ object InsightEngine {
         return starts.min() to ends.max()
     }
 
-    // ------------------------------------------------------------ 课程类型
+    // 课程类型
 
     enum class CourseKind(val label: String) { MAJOR("专业课"), PUB("公共课"), ELE("选修课"), EXP("实验课") }
 

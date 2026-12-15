@@ -237,7 +237,6 @@ class SignFailureRecordTest {
         assertEquals(2, store.recordFailureCalls)
     }
 
-    // ------------------------------------------------------------ 收口与来源（#225）
 
     @Test
     @DisplayName("后来补签成功：同一活动的失败事实标成 RESOLVED")
@@ -326,7 +325,6 @@ class SignFailureRecordTest {
         )
     }
 
-    // ------------------------------------------------------------ 旧告警抑制（#224）
 
     @Test
     @DisplayName("六类失败写成事实后不再单独发旧高优告警")

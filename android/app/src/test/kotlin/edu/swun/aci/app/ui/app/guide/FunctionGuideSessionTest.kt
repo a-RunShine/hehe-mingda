@@ -480,7 +480,6 @@ class FunctionGuideSessionTest {
         assertEquals(GuideResidual.SingleStep(GuideStep.DUTY), plan.residual)
     }
 
-    // ------------------------------------------------------------ 重播（#306）
 
     @Test
     fun 重播从第一步开始且四步都不因完成或事实满足而跳过() {

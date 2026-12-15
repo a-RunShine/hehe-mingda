@@ -25,7 +25,6 @@ import java.time.LocalDateTime
  */
 class WindowSessionTest {
 
-    // ------------------------------------------------------------------ 夹具
 
     private val start: LocalDateTime = START
 
@@ -335,7 +334,6 @@ class WindowSessionTest {
             session.run(plan, duty, config, manual)
     }
 
-    // ------------------------------------------------------------------ 预热
 
     @Test
     @DisplayName("预热心跳按 min(预热剩余, 30s) 写账本，轮询在 wakeAt + lead 才开始探测")
@@ -398,7 +396,6 @@ class WindowSessionTest {
         assertTrue(h.sleeper.sleeps.all { it <= 60_000L })
     }
 
-    // ------------------------------------------------------------------ 服务端可签状态（#296）
 
     @Test
     @DisplayName("每轮账本带上服务端事实；上一轮有事实、这一轮没活动时两个字段都被 null 覆盖")
@@ -445,7 +442,6 @@ class WindowSessionTest {
         assertEquals(allowed.ledger.stops.size, notInTime.ledger.stops.size, "收口时点必须一致")
     }
 
-    // ------------------------------------------------------------------ 整窗模拟
 
     @Test
     @DisplayName("整窗模拟：18:00 进窗预热 → 18:05 轮询签到 → 18:06 收口")
@@ -508,7 +504,6 @@ class WindowSessionTest {
         assertEquals(spanKey, result.plannedSpanKey)
     }
 
-    // ------------------------------------------------------------------ 自动值守开关
 
     @Test
     @DisplayName("自动值守关闭：预热期退出，收口仍执行")
@@ -559,7 +554,6 @@ class WindowSessionTest {
         assertEquals(1, h.duty.closeCalls)
     }
 
-    // ------------------------------------------------------------------ 每轮结局
 
     @Test
     @DisplayName("签到 / 跳过 / 空闲：日志与账本计数正确，Signed 先自增")
@@ -606,7 +600,6 @@ class WindowSessionTest {
         assertEquals(listOf(WindowWidgetReason.SERVER_SIGNED_GREW), h.widgets.requests)
     }
 
-    // ------------------------------------------------------------------ 中止
 
     @Test
     @DisplayName("会话失效：中止、写带原因的账本、收口摘要正确")
@@ -683,7 +676,6 @@ class WindowSessionTest {
         assertEquals(1, h.duty.closeCalls)
     }
 
-    // ------------------------------------------------------------------ 计时边界
 
     @Test
     @DisplayName("剩余不足轮询下限：不进循环、不睡过收口时刻")
@@ -758,7 +750,6 @@ class WindowSessionTest {
         assertEquals(21 * 60_000L, long.wakeLock.acquires[1])
     }
 
-    // ------------------------------------------------------------------ 取消
 
     @Test
     @DisplayName("取消：窗口停止账本与 duty.close 仍然发生，且不吞 CancellationException")
@@ -844,7 +835,6 @@ class WindowSessionTest {
         assertEquals(1, notifier.closingSummaries.size)
     }
 
-    // ------------------------------------------------------------------ 漏签策略
 
     @Test
     @DisplayName("发现活动但未签且无中止：收口告警")
@@ -906,7 +896,6 @@ class WindowSessionTest {
         assertEquals(0, h.notifier.missedAlertCount)
     }
 
-    // ------------------------------------------------------------------ 计划时段标识
 
     @Test
     @DisplayName("plannedSpanKey 优先取 plan.spanKey")

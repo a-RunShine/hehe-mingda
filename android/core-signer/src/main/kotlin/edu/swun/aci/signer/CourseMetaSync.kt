@@ -5,7 +5,6 @@ package edu.swun.aci.signer
  *
  * ## 为什么单独成一层
  *
- * 旧实现写在 `MainActivity.refreshCourseMeta` 里：按 1..maxWeek 逐周请求
  * `schedule/queryCourseInfo`，最后一句 `if (merged.isEmpty()) return` ——
  * 全部周失败（断网 / 业务会话失效）时不写运行日志、不置失败标记，界面继续用
  * 「按节数近似」的学分。用户唯一能察觉的方式是洞察卡数字悄悄变了

@@ -232,7 +232,6 @@ class ScheduleApplyTest {
         )
     }
 
-    // ------------------------------------------------------------ 假 adapter
 
     private fun outcome(
         allScheduled: Boolean = true,

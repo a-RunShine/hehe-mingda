@@ -52,7 +52,6 @@ class MapViewportTest {
         //   底图：dstOffset = (origin + pan)，dstSize = draw * scale
         //   圆点：sx = (origin + f * draw) * scale + pan
         //   反算：base = (tap - pan) / scale; p = (base - origin) / draw * 100
-        //
         // 参照物是**底图**：用户眼睛看到并对准的是那张位图，所以「这一点在图上是几成」
         // 只能由 dst 矩形算（见 [bitmapPercentAt]）。旧反算跟的是圆点那一套，于是
         // 只有 originY * (scale - 1) 这一项把它们分开 —— 纵向漂、横向不漂（竖屏下 originX = 0）。

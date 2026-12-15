@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
  */
 class RoomVerdictMatrixTest {
 
-    // ---- 夹具（唯一来源见 [VerdictFixture]） ---------------------------------
+    // 夹具（唯一来源见 [VerdictFixture]）
 
     private fun sampleFor(building: Building): String = VerdictFixture.sampleFor(building)
 
@@ -36,7 +36,6 @@ class RoomVerdictMatrixTest {
         accuracy = 25,
     )
 
-    // ---- 15 处内置 ------------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：15 处内置教学楼/场馆全部为内置来源、可签、取楼栋提交坐标")
@@ -88,7 +87,6 @@ class RoomVerdictMatrixTest {
         }
     }
 
-    // ---- 7 处手动绑定 ---------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：7 处手动绑定全部为手动来源、可签、取绑定坐标")
@@ -115,7 +113,6 @@ class RoomVerdictMatrixTest {
         }
     }
 
-    // ---- 未匹配 / 兜底 --------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：未匹配且兜底关闭 -> 拒签、无坐标、建议前缀绑定")
@@ -166,7 +163,6 @@ class RoomVerdictMatrixTest {
         assertEquals("TY", verdict.suggestion!!.key)
     }
 
-    // ---- 待配 ----------------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：待配教室 -> 拒签、无坐标、原因为待配、建议前缀绑定")
@@ -200,7 +196,6 @@ class RoomVerdictMatrixTest {
         assertNull(verdict.coords)
     }
 
-    // ---- 旧未确认教室 --------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：旧教室表未确认 -> 保留坐标展示、拒签、原因为旧单间未确认")
@@ -247,7 +242,6 @@ class RoomVerdictMatrixTest {
         assertEquals(30.5684, verdict.coords!!.latitude, 0.0)
     }
 
-    // ---- 空地点 --------------------------------------------------------------
 
     @Test
     @DisplayName("黄金矩阵：空地点 -> 未匹配来源、拒签、无建议（兜底关闭）")
@@ -276,7 +270,6 @@ class RoomVerdictMatrixTest {
         assertEquals(30.1, verdict.coords!!.latitude, 0.0)
     }
 
-    // ---- 界面只读投影（#206） ---------------------------------------------------
 
     @Test
     @DisplayName("扫课表：scanRoomVerdicts 按输入名去重、按展示名排序，并保持判定字段")

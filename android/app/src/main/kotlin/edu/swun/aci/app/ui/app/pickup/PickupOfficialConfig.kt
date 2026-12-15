@@ -18,8 +18,7 @@ import kotlinx.serialization.json.Json
  */
 object PickupOfficialConfig {
 
-    // ---------------------------------------------------------------- 上游唯一来源
-    //
+    // 上游唯一来源
     // 官方地址、白名单域名、Cookie 探测入口与驿收发包名只在这里写一遍；
     // [PickupCodePolicy] 只做薄别名转发（纯判断逻辑仍在 Policy），调用方与
     // 单测继续引用 Policy 常量即可编译，改版时只改这一处。
@@ -205,7 +204,7 @@ object PickupOfficialConfig {
         append("})()")
     }
 
-    // ------------------------------------------------------------------ #14 待取页
+    // #14 待取页
 
     /**
      * 淘宝校园待取页（来自同系列 last-mile-fe）。

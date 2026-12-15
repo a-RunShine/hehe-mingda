@@ -127,7 +127,6 @@ class ProbeAlarmReceiver : BroadcastReceiver() {
     /**
      * 按 mode 选告警标题。
      *
-     * 旧实现一律写「锁屏探活没能启动」：早间同步与课表窗口失败时，用户会以为是自己
      * 点过的那个探活按钮出了问题，而真正坏掉的是「今天整天的值守」。
      * 判据与文案的唯一真源是 [ServiceRuntimeLogic.ServiceMode]，不在这里重写一份字符串表。
      */

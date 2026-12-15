@@ -16,21 +16,21 @@ import android.graphics.Typeface
  */
 object Kit {
 
-    // ── 文字（youwu m3 色板，逐值对齐，不另起一套） ──────────────────────────
+    // 文字（youwu m3 色板，逐值对齐，不另起一套）
     const val TEXT = 0xFF1C1B1F.toInt()
     const val TEXT2 = 0xFF49454F.toInt()
     const val TEXT3 = 0xFF8A8F99.toInt()
     const val TEXT4 = 0xFFA3ABBA.toInt()
     const val WHITE = Color.WHITE
 
-    // ── 面 ────────────────────────────────────────────────────────────────
+    // 面
     const val CARD = 0xFFFDFDFE.toInt()
     const val CARD_STROKE = 0xFFE9EDF3.toInt()
     const val DIVIDER = 0xFFF0F1F4.toInt()
     const val WEATHER = 0xFF55B1F3.toInt()
     const val CHECK_GRAY = 0xFF9AA0A6.toInt()
 
-    // ── 语义色：strong = 主色（数字/标记/进度），soft = 浅底，badge = 徽章底 ──
+    // 语义色：strong = 主色（数字/标记/进度），soft = 浅底，badge = 徽章底
     const val GREEN = 0xFF2EA049.toInt()
     const val GREEN_BADGE = 0xFFE4F4E7.toInt()
     const val GREEN_SOFT = 0xFFF2FAF3.toInt()
@@ -52,7 +52,7 @@ object Kit {
     const val GRAY_BADGE = 0xFFEFF0F3.toInt()
     const val GRAY_SOFT = 0xFFF6F7F9.toInt()
 
-    // ── 签到版色组（preview :root，逐值对齐） ────────────────────────────────
+    // 签到版色组（preview :root，逐值对齐）
     const val INK = 0xFF11161D.toInt()
     const val INK2 = 0xFF3D4552.toInt()
     const val INK3 = 0xFF69737F.toInt()
@@ -140,7 +140,7 @@ object Kit {
         c.drawRoundRect(RectF(l, t, r, b), radius, radius, p)
     }
 
-    // ── 几何标记：12×12 网格，线宽统一 1.5dp 细线（不加粗） ──────────────────
+    // 几何标记：12×12 网格，线宽统一 1.5dp 细线（不加粗）
 
     /** 勾：与预览页同一条 path。 */
     fun check(c: Canvas, cx: Float, cy: Float, size: Float, color: Int, widthDp: Float = 1.5f) {

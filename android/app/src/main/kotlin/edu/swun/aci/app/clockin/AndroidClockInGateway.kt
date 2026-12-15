@@ -252,7 +252,7 @@ class AndroidClockInGateway internal constructor(
 
     suspend fun release() = session.release()
 
-    // ------------------------------------------------------------ 解析
+    // 解析
 
     private fun payloadOf(reply: ProbeReply): JSONObject? = when (reply) {
         is ProbeReply.Payload -> runCatching { JSONObject(reply.json) }.getOrNull()

@@ -55,7 +55,6 @@ class SemesterUnionTest {
     private fun merged(schedule: SemesterSchedule, courseInfo: Any?): UnionScheduleResult =
         CourseSchedulePlanner.unionWithCourseInfo(schedule, courseInfo)
 
-    // ------------------------------------------------------------------ 边界保护
 
     @Test
     @DisplayName("四键命中：已有 kssj/jssj 原样保留，绝不被 info 改写")
@@ -129,7 +128,6 @@ class SemesterUnionTest {
         assertEquals("10:05", only.jssj)
     }
 
-    // ------------------------------------------------------------------ 去重
 
     @Test
     @DisplayName("kbid 缺失的退化键：两条同键旧课不塌缩、不复制、不吞课")
@@ -185,7 +183,6 @@ class SemesterUnionTest {
         assertEquals(1, result.schedule.theorySchedule.size, "同键同内容只该追加一条")
     }
 
-    // ------------------------------------------------------------------ 字段口径
 
     @Test
     @DisplayName("组级 kch/kxh 回退：明细缺课号时从 group 取，落进并集条目的 kch/kxh")

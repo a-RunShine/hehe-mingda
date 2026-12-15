@@ -318,7 +318,6 @@ class PickupCoordinatorTest {
         assertEquals(1, harness.cleaner.calls)
     }
 
-    // ---------------------------------------------------------- #13 分享 / 剪贴板
 
     @Test
     fun `剪贴板空白与不可识别文本分别说明原因且不写记录`() = runBlocking {

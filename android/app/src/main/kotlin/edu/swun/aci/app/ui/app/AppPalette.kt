@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.Color
  * `tests/test_android_color_module.py` 守门。
  */
 data class AppPalette(
-    // ---- 面与线 ----
+    // 面与线
     /** 页面底色。 */
     val page: Color,
     /** 卡片面。 */
@@ -37,14 +37,14 @@ data class AppPalette(
     /** 中性选中底（头像底、分组底）。 */
     val sel: Color,
 
-    // ---- 五档墨色 ----
+    // 五档墨色
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
     val ink4: Color,
     val ink5: Color,
 
-    // ---- 主色族：交互、选中、链接、进度 ----
+    // 主色族：交互、选中、链接、进度
     /** 主色填充：按钮底 / 大色块 / 选中态。 */
     val primary: Color,
     /** 主色按下态。 */
@@ -64,11 +64,11 @@ data class AppPalette(
     /** 首页大卡日常态。 */
     val hero: Color,
 
-    // ---- 导航 ----
+    // 导航
     val navIdle: Color,
     val navActive: Color,
 
-    // ---- 状态四组：语义固定，不随品牌色变 ----
+    // 状态四组：语义固定，不随品牌色变
     /** 已签 / 正常。 */
     val ok: Color,
     val okInk: Color,
@@ -87,11 +87,11 @@ data class AppPalette(
     val badInk: Color,
     val badBg: Color,
 
-    // ---- hero 三档底色：只有失败 / 要处理用状态底色，其余用中性 [hero] ----
+    // hero 三档底色：只有失败 / 要处理用状态底色，其余用中性 [hero]
     val heroWarn: Color,
     val heroBad: Color,
 
-    // ---- 其它中性 ----
+    // 其它中性
     val cell: Color,
     val chevron: Color,
     val iconChip: Color,
@@ -115,14 +115,14 @@ data class AppPalette(
     /** 深色下给没有描边的卡片补一圈轮廓；浅色为透明，不改变原观感。 */
     val cardBorder: Color,
 
-    // ---- 主色底上的字 ----
+    // 主色底上的字
     /** 主色填充上的文字（主按钮、hero 补救按钮）。两套都是白字。 */
     val onPrimary: Color,
     /** 失败按钮的填充色与它上面的文字：深色下换成提亮红 + 深字，白字在浅红上读不清。 */
     val badFill: Color,
     val onBadFill: Color,
 
-    // ---- 首页控件与时间轴（#316） ----
+    // 首页控件与时间轴（#316）
     /** 轮播页码点：未选中。 */
     val pageDotIdle: Color,
     /** hero 今日进度条的未开始段。 */
@@ -136,7 +136,7 @@ data class AppPalette(
     val todayRail: Color,
     val todayNodeRing: Color,
 
-    // ---- 洞察卡与图表分类色 ----
+    // 洞察卡与图表分类色
     val chart: ChartPalette,
 
     /**
@@ -148,13 +148,13 @@ data class AppPalette(
      */
     val glass: GlassPalette,
 
-    // ---- 控件与弹层 ----
+    // 控件与弹层
     /** 开关未选中轨道。 */
     val switchTrackOff: Color,
     /** 弹层遮罩：自带 alpha，禁止再 `.copy(alpha = …)`。 */
     val scrim: Color,
 
-    // ---- 桌面小组件设置弹层：全屏预览是「模拟手机桌面」 ----
+    // 桌面小组件设置弹层：全屏预览是「模拟手机桌面」
     // 预览层画的是用户桌面，不是 App 自己的页面，所以深浅两套取同一组值：
     // 深色模式下组件预览也仍是一张白卡，与 spec「桌面小组件保持白卡」一致。
     val previewBackdropTop: Color,
@@ -175,7 +175,7 @@ data class AppPalette(
     /** 预览层「已添加」按钮底，自带 alpha。 */
     val previewCtaAddedBg: Color,
 
-    // ---- 课表 / 进度 / 地图（#317） ----
+    // 课表 / 进度 / 地图（#317）
     /** 进度轨底（出勤率条、时间轴底这类中性轨道）。 */
     val track: Color,
     /** 进度轨未填充段。 */
@@ -216,7 +216,7 @@ data class AppPalette(
     /** 地图确认按钮不可用底。 */
     val mapConfirmDisabled: Color,
 
-    // ---- 登录页自己的暖红族（与主界面主色分开） ----
+    // 登录页自己的暖红族（与主界面主色分开）
     val loginBg: Color,
     val loginSurface: Color,
     val loginInk: Color,
@@ -235,7 +235,7 @@ data class AppPalette(
     val loginCardMuted: Color,
     val loginNoticeBg: Color,
 
-    // ---- 登录页表单自己的语义（#315） ----
+    // 登录页表单自己的语义（#315）
     /** 登录页整页底（独立登录页，不含首登引导）。 */
     val loginPage: Color,
     /** 登录按钮 / 选中控件上的前景：登录暖红底上只有白字。 */
@@ -253,7 +253,7 @@ data class AppPalette(
     /** 密码可见性按钮按下时的底色。 */
     val loginEyePressedBg: Color,
 
-    // ---- 冷启动层自己的语义（登录暖红族，不是主界面主色） ----
+    // 冷启动层自己的语义（登录暖红族，不是主界面主色）
     /** 冷启动渐变三档：系统窗口底色取 [page]，这里只画渐变。 */
     val splashTop: Color,
     val splashMid: Color,
@@ -267,8 +267,7 @@ data class AppPalette(
     /** 图标卡描边：自带 alpha，禁止再 `.copy(alpha = …)`。 */
     val splashIconRim: Color,
 ) {
-    // ---- 当前时段强调（#311 颜色修订二） ----
-    //
+    // 当前时段强调（#311 颜色修订二）
     // 这两个是派生别名，不是新的构造参数：`Color` 在 JVM 上占 2 个参数槽，
     // 构造器已到 255 槽上限（再多两个字段类都加载不了），所以语义名只做转发。
     // 值仍只有一处定义：品牌红仍由 navActive / primaryInk 承载。
@@ -344,7 +343,7 @@ data class ChartPalette(
     val redSoft: Color,
     val redDeep: Color,
 
-    // ---- 图表内的中性档（与页面五档墨色分开，保持图表的旧观感） ----
+    // 图表内的中性档（与页面五档墨色分开，保持图表的旧观感）
     val ink: Color,
     val sub: Color,
     val weak: Color,

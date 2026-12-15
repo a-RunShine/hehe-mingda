@@ -34,7 +34,6 @@ class CheckAllowSignProbeTest {
         zcmc = "1-16周",
     )
 
-    // ------------------------------------------------------------ 解析
 
     @Test
     @DisplayName("拿到 data.status 原文；位置不在范围时 isOutOfScope 为真")
@@ -95,7 +94,7 @@ class CheckAllowSignProbeTest {
         assertFalse(probe.isOutOfScope)
     }
 
-    // ------------------------------------------------------------ 服务端可签状态归一（#296）
+    // 服务端可签状态归一（#296）
 
     @Test
     @DisplayName("服务端状态归一：IS_ALLOW / IS_SIGNING 都算可签，其余各归各的，未知为 null")
@@ -140,7 +139,6 @@ class CheckAllowSignProbeTest {
         )
     }
 
-    // ------------------------------------------------------------ 执行器里的探针
 
     @Test
     @DisplayName("执行器把探针状态与活动剩余秒写进本轮事实；剩余秒来自已取的 signin/detail，不新增请求")

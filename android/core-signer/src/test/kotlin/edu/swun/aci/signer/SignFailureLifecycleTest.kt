@@ -45,7 +45,6 @@ class SignFailureLifecycleTest {
         source = source,
     )
 
-    // ------------------------------------------------------------ 到期收口
 
     @Test
     @DisplayName("到点仍是 OPEN 的失败才算到期；now == expiresAt 也算过期")
@@ -75,7 +74,6 @@ class SignFailureLifecycleTest {
         assertEquals(listOf("dup"), SignFailureLifecycle.expiredActivityIds(failures, now))
     }
 
-    // ------------------------------------------------------------ 自动弹窗
 
     @Test
     @DisplayName("只弹 AUTO、OPEN、未过期且没弹过的失败")
@@ -114,7 +112,6 @@ class SignFailureLifecycleTest {
         )
     }
 
-    // ------------------------------------------------------------ 存储接缝
 
     @Test
     @DisplayName("读取时把到点的 OPEN 落成 EXPIRED，跨重启仍是终态")

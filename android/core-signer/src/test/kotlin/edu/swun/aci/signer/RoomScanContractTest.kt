@@ -110,9 +110,7 @@ class RoomScanContractTest {
         assertEquals(RoomRejectReason.UNMATCHED, gym.rejectReason)
     }
 
-    // ------------------------------------------------------------------
     // #152：已知楼栋开箱即用、未知地点与教室代码照旧拦截、单间覆盖优先
-    // ------------------------------------------------------------------
 
     @Test
     @DisplayName("#152 冷启动空配置：15 个已知楼栋/场馆全部可直接签，提交各楼栋的实测提交点")
@@ -310,9 +308,7 @@ class RoomScanContractTest {
         return RoomRegistry.of(rooms, fallback, confirmedRooms = rooms.map { it.jasmc }.toSet())
     }
 
-    // ------------------------------------------------------------------
     // 字母前缀 -> 楼栋（用户 2026-12-01 给的 11 条对照）与「确认后才签」
-    // ------------------------------------------------------------------
 
     @Test
     @DisplayName("楼栋表与契约逐字段一致（前缀 / 中文名 / 别名 / buildings.js 坐标）")

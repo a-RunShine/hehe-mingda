@@ -419,7 +419,7 @@ private fun Readout<BusBoard>.boardOrNull(): BusBoard? = when (this) {
 private fun serviceStateOf(readout: Readout<BusBoard>): BusServiceState =
     readout.boardOrNull()?.serviceState ?: BusServiceState.ENDED
 
-// ---------------------------------------------------------------- 顶部控件
+// 顶部控件
 
 @Composable
 private fun DayTypeTabs(selected: BusDayType, onSelect: (BusDayType) -> Unit) {
@@ -612,7 +612,7 @@ private fun SwapGlyph() {
     }
 }
 
-// ---------------------------------------------------------------- 发车台
+// 发车台
 
 @Composable
 private fun HeroCard(
@@ -889,7 +889,7 @@ private fun DigitText(character: Char) {
     )
 }
 
-// ---------------------------------------------------------------- 时刻表与状态卡
+// 时刻表与状态卡
 
 @Composable
 private fun Timetable(
@@ -1248,7 +1248,7 @@ private fun Note(text: String) {
     )
 }
 
-// ---------------------------------------------------------------- 时间与系统设置
+// 时间与系统设置
 
 /** 15 秒一跳的页面时钟；board 自己不读墙钟，`now` 由这里传入。 */
 @Composable

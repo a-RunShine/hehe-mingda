@@ -249,7 +249,12 @@ class DefaultLateCheckInDuty(
         )
     }
 
-    /** 服务端 `isClock = true` 时收口未完成的账本，避免界面一直显示「待核对」。 */
+    /**
+     * 服务端 `isClock = true` 时收口本地账本，确保首页只读本地也能立刻反映「已打卡」。
+     *
+     * 覆盖三种场景：本地无账本（校方官方入口/其他设备已打卡）、待核对（Attempting / Submitted）、
+     * 或此前失败（Failed）。已经 VERIFIED 时幂等跳过。
+     */
     private suspend fun closeLedgerByStatus(today: LocalDate, now: LocalDateTime) {
         // 状态查询已经确认打过卡：账本损坏也不影响这个结论，忽略即可。
         val existing = try {
@@ -257,20 +262,27 @@ class DefaultLateCheckInDuty(
         } catch (corrupt: ClockInLedgerCorrupt) {
             runLog.append("晚打卡：账本损坏（" + corrupt.javaClass.simpleName + "），但服务端已确认打卡")
             return
-        } ?: return
-        if (existing.phase != ClockInPhase.ATTEMPTING &&
-            existing.phase != ClockInPhase.SUBMITTED
-        ) {
-            return
         }
-        store.saveLedger(
+        if (existing?.phase == ClockInPhase.VERIFIED) return
+        val entry = if (existing != null) {
             existing.copy(
                 phase = ClockInPhase.VERIFIED,
                 result = ClockInResult.SUCCESS,
                 verifiedAt = now,
                 detail = "状态查询确认今天已打卡",
-            ),
-        )
+            )
+        } else {
+            ClockInLedgerEntry(
+                date = today,
+                attemptAt = now,
+                point = resolvePoint(),
+                phase = ClockInPhase.VERIFIED,
+                result = ClockInResult.SUCCESS,
+                verifiedAt = now,
+                detail = "状态查询确认今天已打卡",
+            )
+        }
+        store.saveLedger(entry)
     }
 
     /**

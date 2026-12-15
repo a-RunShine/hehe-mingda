@@ -237,6 +237,21 @@ class HomeDutyBoardTest {
     }
 
     @Test
+    @DisplayName("关闭自动值守但今天已完成手动打卡：首页必须显示已打卡而非已关闭")
+    fun 关闭态已完成手动打卡显示已打卡() {
+        val card = project(
+            clockIn = clockIn(
+                enabled = false,
+                status = ClockInStatus.DONE,
+                doneAt = LocalTime.of(21, 35),
+            ),
+        ).clockIn
+        assertEquals("已打卡", card.statusLabel)
+        assertEquals("21:35 · 已核对", card.bottomLine)
+        assertEquals(false, card.enabled)
+    }
+
+    @Test
     @DisplayName("未到时段给出动态时段，不写死时间")
     fun 未到时段给动态时段() {
         val card = project(

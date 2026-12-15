@@ -545,4 +545,39 @@ class LateCheckInDutyTest {
         assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE), plan)
         assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]?.phase)
     }
+
+    @Test
+    @DisplayName("plan 时服务端已显示 isClock=true 且本地无账本：落盘 VERIFIED，首页立即可见已打卡")
+    fun 规划态看到外部已打卡写入本地账本() = runBlocking {
+        val store = InMemoryClockInStore()
+        val gateway = ScriptedClockInGateway().apply {
+            status = ClockInStatusFacts(isNeedClock = true, isClock = true)
+        }
+        val plan = duty(gateway, store).plan(date, inWindow)
+        assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE), plan)
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]?.phase)
+        assertEquals(ClockInResult.SUCCESS, store.ledgers[date]?.result)
+    }
+
+    @Test
+    @DisplayName("plan 时服务端已显示 isClock=true 且本地曾记录 FAILED：覆盖收口为 VERIFIED")
+    fun 规划态看到已打卡收口失败账本() = runBlocking {
+        val store = InMemoryClockInStore().apply {
+            ledgers[date] = ClockInLedgerEntry(
+                date = date,
+                attemptAt = inWindow.minusMinutes(5),
+                point = ClockInPoint.DEFAULT,
+                phase = ClockInPhase.FAILED,
+                result = ClockInResult.TRANSPORT_FAILED,
+                detail = "timeout",
+            )
+        }
+        val gateway = ScriptedClockInGateway().apply {
+            status = ClockInStatusFacts(isNeedClock = true, isClock = true)
+        }
+        val plan = duty(gateway, store).plan(date, inWindow)
+        assertEquals(ClockInPlan.Unavailable(ClockInUnavailable.ALREADY_DONE), plan)
+        assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]?.phase)
+        assertEquals(ClockInResult.SUCCESS, store.ledgers[date]?.result)
+    }
 }

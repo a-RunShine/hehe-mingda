@@ -2369,4 +2369,17 @@ class DataStoreStateStoreTest {
         }
     }
 
+    @Test
+    fun `markActivitySigned落盘后立刻递增signedRevisionLive通知首页刷新`() = runBlocking {
+        val dir = temp.newFolder("signed-revision-live")
+        val day = LocalDate.of(2026, 12, 3)
+        using(dir) { store ->
+            val before = store.signedRevisionLive.value
+            store.markActivitySigned(recordOf("act-live-1", day))
+            assertEquals(before + 1L, store.signedRevisionLive.value)
+            store.markActivitySigned(recordOf("act-live-2", day))
+            assertEquals(before + 2L, store.signedRevisionLive.value)
+        }
+    }
+
 }

@@ -908,32 +908,16 @@ class MainActivity : ComponentActivity() {
             saveDutyEnabled(enabled)
         }
 
-        /** 首页晚打卡半卡开关：写晚打卡配置、重排当晚闹钟，不碰课堂值守。 */
+        /** 首页晚打卡半卡开关：统一交给 [LateCheckInRuntime.setAutoDutyEnabled]，不碰课堂值守。 */
         override fun onToggleClockIn(enabled: Boolean) {
             scope.launch {
-                val store = LateCheckInRuntime.store(this@MainActivity)
-                val config = runCatching { store.loadConfig() }
-                    .getOrElse { edu.swun.aci.clockin.ClockInConfig() }
-                // 先撤掉闹钟再落配置：反过来的话，配置已经关了、闹钟还在，会多一次
-                // 无意义的前台服务唤醒（#355 关闭开关的验收）。
-                if (!enabled) {
-                    runCatching { LateCheckInAlarmPlanner.cancel(this@MainActivity) }
-                    // 前台服务若正跑着晚打卡轮询，也一并收口；课堂值守在跑时不动它。
-                    runCatching { ProbeForegroundService.stopLateClockIn(this@MainActivity) }
+                runCatching {
+                    LateCheckInRuntime.setAutoDutyEnabled(
+                        context = this@MainActivity,
+                        enabled = enabled,
+                    )
                 }
-                runCatching { store.saveConfig(config.copy(enabled = enabled)) }
                 refreshClockInHome()
-                if (enabled) {
-                    runCatching {
-                        LateCheckInRuntime.syncSchedule(
-                            context = this@MainActivity,
-                            now = LocalDateTime.now(),
-                            zoneId = ZoneId.systemDefault(),
-                            // 21:30～23:50 之间开开关立刻开始轮询，不等明天。
-                            startNowIfDue = true,
-                        )
-                    }
-                }
             }
         }
 
@@ -1710,7 +1694,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(logRefreshTick) { loadPioneerState() }
-        LaunchedEffect(logRefreshTick) { reloadSignOccurrences() }
+        val signedRevision by (stateStore as DataStoreStateStore).signedRevisionLive.collectAsState()
+        LaunchedEffect(logRefreshTick, signedRevision) { reloadSignOccurrences() }
+        // 晚打卡账本 / 开关 / 时段缓存或后台轮询态任何一处变动，首页右半卡立刻重读本地真相，
+        // 无需等切后台再回来（关闭弹层或后台打完卡立即更新）。
+        val clockInRevision by edu.swun.aci.app.clockin.ClockInStateNotifier.shared.revision.collectAsState()
+        val activeServiceMode by ProbeForegroundService.activeServiceModeFlow.collectAsState()
+        LaunchedEffect(clockInRevision, activeServiceMode) { refreshClockInHome() }
         // 失败事实可能由前台值守（另一个协程 / 服务）写入；前台每 5 秒重读一次，
         // 首页红卡才会在后台签成功后自己出现 / 消失，不用等用户手动刷新。
         LaunchedEffect(loggedIn, lifecycleStarted) {
@@ -3785,70 +3775,9 @@ class MainActivity : ComponentActivity() {
         batteryOptimizationIgnored = power?.isIgnoringBatteryOptimizations(packageName) == true
     }
 
-    /**
-     * 首页晚打卡半卡（#355 / #356）：只读本地事实，不发网络请求。
-     *
-     * 时段来自上一次对齐缓存，账本决定「已核验 / 待核对 / 未完成」。没有缓存时段时
-     * 状态是「时段未取到」，不猜时间。真正的取时段与提交仍在晚打卡运行时里。
-     */
+    /** 首页晚打卡半卡（#355 / #356）：由 [LateCheckInRuntime.loadHomeFacts] 读取本地事实。 */
     private suspend fun refreshClockInHome() {
-        val store = LateCheckInRuntime.store(this)
-        val today = LocalDate.now()
-        val now = LocalDateTime.now()
-        val config = runCatching { store.loadConfig() }
-            .getOrElse { edu.swun.aci.clockin.ClockInConfig() }
-        // 账本损坏不是「没写过」：首页必须显示需人工核对，不能装作可以重新打卡。
-        var ledgerCorrupt = false
-        val ledger = try {
-            store.loadLedger(today)
-        } catch (corrupt: edu.swun.aci.clockin.ClockInLedgerCorrupt) {
-            ledgerCorrupt = true
-            null
-        }
-        val window = runCatching { store.cachedWindow(today) }.getOrNull()
-        val point = runCatching { store.loadPoint() }.getOrNull()
-            ?: edu.swun.aci.clockin.ClockInPoint.DEFAULT
-        val plan = window?.let {
-            edu.swun.aci.clockin.ClockInPlan.Ready(
-                date = today,
-                window = it,
-                targetAt = LocalDateTime.of(today, it.start),
-                point = point,
-            )
-        }
-        val status = if (ledgerCorrupt) {
-            edu.swun.aci.clockin.home.ClockInStatus.VERIFY_REQUIRED
-        } else {
-            edu.swun.aci.clockin.home.ClockInStatusMapper.of(
-                ledger = ledger,
-                plan = plan,
-                now = now,
-            )
-        }
-        clockInHomeFacts = edu.swun.aci.clockin.home.ClockInFacts(
-            enabled = config.enabled,
-            status = status,
-            windowStart = window?.start,
-            windowEnd = window?.end,
-            remaining = window?.let {
-                java.time.Duration.between(now, LocalDateTime.of(today, it.end))
-                    .takeIf { left -> !left.isNegative && !left.isZero }
-            },
-            doneAt = ledger?.verifiedAt?.toLocalTime() ?: ledger?.attemptAt?.toLocalTime(),
-            // 后台轮询进行中由前台服务的 mode 暴露：首页半卡据此投影「正在轮询打卡…」。
-            pollingActive = ProbeForegroundService.activeServiceMode ==
-                LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN,
-            detail = when {
-                ledgerCorrupt -> "本地账本损坏 · 去核对"
-                else -> when (ledger?.phase) {
-                    edu.swun.aci.clockin.ClockInPhase.SUBMITTED,
-                    edu.swun.aci.clockin.ClockInPhase.ATTEMPTING,
-                    -> "已提交，待核对 · 查看详情"
-                    edu.swun.aci.clockin.ClockInPhase.FAILED -> "没有完成 · 查看详情"
-                    else -> null
-                }
-            },
-        )
+        clockInHomeFacts = LateCheckInRuntime.loadHomeFacts(this)
     }
 
     /** 「我的 · 权限检查」那一行的 n/3：与权限卡同源，只统计真的会挡住值守的三项。 */

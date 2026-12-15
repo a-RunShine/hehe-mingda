@@ -156,6 +156,18 @@ object HomeDutyBoard {
                 actionId = ACTION_CLOCK_IN_VERIFY,
             )
         }
+        // 今天已核验完成（含关闭自动值守时的手动打卡 / 官方入口打卡）：直接显示「已打卡」，开关态原样保留。
+        if (facts.status == ClockInStatus.DONE) {
+            return card(
+                id = "clockIn",
+                title = "晚打卡",
+                status = ClockInStatusMapper.label(ClockInStatus.DONE),
+                bottom = facts.doneAt?.let { it.format(HHMM) + " · 已核对" } ?: "记录已核对",
+                tone = DutyTone.NORMAL,
+                enabled = facts.enabled,
+                actionId = null,
+            )
+        }
         if (!facts.enabled) {
             // 关闭不等于「时段不存在」：右侧仍要告诉用户今天几点到几点可以手动打。
             return card(

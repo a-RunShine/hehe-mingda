@@ -12,7 +12,32 @@ import edu.swun.aci.clockin.ClockInStore
 import edu.swun.aci.clockin.ClockInWindow
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+
+/**
+ * 晚打卡进程内变更通知器：与 [edu.swun.aci.app.data.DutyRuntimeNotifier] 同款模式。
+ *
+ * 任何写入（账本、开关配置、提交点、今日时段缓存）在落盘的同时递增版本号，
+ * 首页与详情弹层订阅后立刻重读本地真相，无需等 `onResume` 或手动刷新。
+ */
+class ClockInStateNotifier {
+
+    private val state = MutableStateFlow(0L)
+
+    val revision: StateFlow<Long> = state.asStateFlow()
+
+    fun notifyChanged() {
+        state.update { it + 1L }
+    }
+
+    companion object {
+        val shared: ClockInStateNotifier = ClockInStateNotifier()
+    }
+}
 
 /**
  * 晚打卡的独立存储：**两个文件**，配置 / 提交点 / 种子一份，账本一份。
@@ -23,7 +48,10 @@ import org.json.JSONObject
  * 账本只写结构化字段（`date` / `attemptAt` / `point` / `phase` / `result` / `verifiedAt`），
  * 不写 Cookie、Authorization、token、密码或完整学号；`detail` 已由模块层脱敏。
  */
-class ClockInPreferencesStore(context: Context) : ClockInStore {
+class ClockInPreferencesStore(
+    context: Context,
+    private val notifier: ClockInStateNotifier = ClockInStateNotifier.shared,
+) : ClockInStore {
 
     private val appContext = context.applicationContext
     private val configPrefs: SharedPreferences =
@@ -47,6 +75,7 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
             .putInt(KEY_MAX_DELAY, normalized.maxDelayMinutes)
             .putBoolean(KEY_NOTIFY_SUCCESS, normalized.notifyOnSuccess)
             .apply()
+        notifier.notifyChanged()
     }
 
     override suspend fun loadPoint(): ClockInPoint? {
@@ -68,6 +97,7 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
             .putString(KEY_POINT_NAME, point.name)
             .putLong(KEY_POINT_UPDATED_AT, System.currentTimeMillis())
             .apply()
+        notifier.notifyChanged()
     }
 
     /**
@@ -116,6 +146,7 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
         ledgerPrefs.edit()
             .putString("entry_" + entry.date.toEpochDay(), json.toString())
             .apply()
+        notifier.notifyChanged()
     }
 
     override suspend fun loadNotified(date: LocalDate): Set<String> =
@@ -165,6 +196,7 @@ class ClockInPreferencesStore(context: Context) : ClockInStore {
             .put("start", window.start.toString())
             .put("end", window.end.toString())
         ledgerPrefs.edit().putString("window_" + date.toEpochDay(), json.toString()).apply()
+        notifier.notifyChanged()
     }
 
     companion object {

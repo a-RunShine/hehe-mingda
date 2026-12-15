@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -82,11 +83,19 @@ private class VaultCredentialSource(private val vault: CredentialVault) : Creden
 class DutyRuntimeNotifier {
 
     private val state = MutableStateFlow(DutyRuntimeLedger.coldStart())
+    private val signedRevisionState = MutableStateFlow(0L)
 
     val ledger: StateFlow<DutyRuntimeLedger> = state.asStateFlow()
 
+    /** 已签去重表版本号：后台或前台签上一节课后立刻递增，首页无需等 onResume。 */
+    val signedRevision: StateFlow<Long> = signedRevisionState.asStateFlow()
+
     fun publish(value: DutyRuntimeLedger) {
         state.value = value
+    }
+
+    fun notifySigned() {
+        signedRevisionState.update { it + 1L }
     }
 
     companion object {
@@ -244,6 +253,7 @@ class DataStoreStateStore internal constructor(
         dailyStore.updateData {
             it.copy(signed = it.signed + (record.activityId to SignRecordDto.from(record)))
         }
+        runtimeNotifier.notifySigned()
     }
 
     // 运行时账本
@@ -268,6 +278,9 @@ class DataStoreStateStore internal constructor(
 
     /** 进程内实时账本（冷启动时为初值，读一次 [loadDutyRuntime] 之后就是真相）。 */
     val dutyRuntimeLive: StateFlow<DutyRuntimeLedger> get() = runtimeNotifier.ledger
+
+    /** 进程内已签记录版本号：签上课程立刻推送，供首页及时更新已签计数与「已完成」态。 */
+    val signedRevisionLive: StateFlow<Long> get() = runtimeNotifier.signedRevision
 
     /** 把进程内推送对齐到落盘值。冷启动的第一件事。 */
     suspend fun syncDutyRuntimeNotifier(): DutyRuntimeLedger {

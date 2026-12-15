@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""复盘沉淀的源码守门：死配置键与弹层被替换后的已取消协程作用域。
+
+每条规则都按 `tests/guard_cases.py` 登记 `GuardRule`，并在真实源码上注入单一违规
+自证会红。
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from guard_cases import GuardRule, assert_all_rules_red, run_rules
+
+REPO = Path(__file__).resolve().parent.parent
+MAIN_KT = REPO / "android" / "app" / "src" / "main" / "kotlin"
+UI_PREFS_REL = "edu/swun/aci/app/ui/app/UiPreferences.kt"
+MAIN_ACTIVITY_REL = "edu/swun/aci/app/MainActivity.kt"
+LATE_ENTRY_REL = "edu/swun/aci/app/ui/clockin/LateCheckInEntry.kt"
+
+_VAR_DECL_RE = re.compile(r"^\s*var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
+_LOCAL_SCOPE_RE = re.compile(r"\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*rememberCoroutineScope\s*\(")
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*[\s\S]*?\*/", "", text)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _load_main_sources() -> dict[str, str]:
+    return {
+        path.relative_to(MAIN_KT).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(MAIN_KT.rglob("*.kt"))
+    }
+
+
+def _with_replacement(sources: dict[str, str], rel: str, old: str, new: str) -> dict[str, str]:
+    assert old in sources[rel], f"坏样本注入锚点不存在：{rel} -> {old!r}"
+    updated = dict(sources)
+    updated[rel] = sources[rel].replace(old, new, 1)
+    return updated
+
+
+def ui_preferences_dead_key_violations(sources: dict[str, str]) -> list[str]:
+    prefs_src = _strip_comments(sources[UI_PREFS_REL])
+    other_body = "\n".join(
+        _strip_comments(content)
+        for rel, content in sources.items()
+        if rel != UI_PREFS_REL
+    )
+    problems: list[str] = []
+    for name in _VAR_DECL_RE.findall(prefs_src):
+        read_re = re.compile(rf"\.{re.escape(name)}\b(?![ \t]*=(?!=))")
+        if not read_re.search(other_body):
+            problems.append(
+                f"{UI_PREFS_REL}: 配置属性 {name} 在生产代码中没有任何读取点（死配置键）"
+            )
+    return problems
+
+
+def _extract_balanced_call(text: str, start_idx: int) -> str:
+    depth = 0
+    started = False
+    for idx in range(start_idx, len(text)):
+        ch = text[idx]
+        if ch in "({":
+            depth += 1
+            started = True
+        elif ch in ")}":
+            depth -= 1
+            if started and depth == 0:
+                return text[start_idx : idx + 1]
+    return text[start_idx:]
+
+
+def popup_replaced_sheet_scope_violations(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, raw in sources.items():
+        if "BottomSheetRequest" not in raw:
+            continue
+        code = _strip_comments(raw)
+        local_scopes = _LOCAL_SCOPE_RE.findall(code)
+        if not local_scopes:
+            continue
+        for match in re.finditer(r"popups\.show\s*\(", code):
+            call_body = _extract_balanced_call(code, match.start())
+            if "lateCheckInSheetRequest(" in call_body and "enableExplanation" not in call_body and "lateCheckInMapSheetRequest" not in call_body:
+                continue
+            for scope_name in local_scopes:
+                if re.search(rf"\b{re.escape(scope_name)}\.launch\b", call_body):
+                    problems.append(
+                        f"{rel}: popups.show(...) 回调里使用了会随抽屉卸载而取消的局部 {scope_name}.launch，"
+                        "应改用长存活作用域"
+                    )
+    return problems
+
+
+def _bad_dead_pref_sample() -> dict[str, str]:
+    sources = _load_main_sources()
+    sources = _with_replacement(
+        sources,
+        UI_PREFS_REL,
+        "var annualFee: Int",
+        "var ghostFlag: Boolean\n        get() = false\n        set(_) {}\n\n    var annualFee: Int",
+    )
+    return _with_replacement(
+        sources,
+        MAIN_ACTIVITY_REL,
+        "uiPrefs.annualFee = annualFee",
+        "uiPrefs.annualFee = annualFee\n            uiPrefs.ghostFlag = true",
+    )
+
+
+def _bad_cancelled_sheet_scope_sample() -> dict[str, str]:
+    sources = _load_main_sources()
+    return _with_replacement(
+        sources,
+        LATE_ENTRY_REL,
+        "scope.launch {\n                            val result = actions.setAutoDuty(config, enabled = true)",
+        "sheetScope.launch {\n                            val result = actions.setAutoDuty(config, enabled = true)",
+    )
+
+
+RULES = [
+    GuardRule(
+        name="UiPreferences 不允许存在无读取点的死配置键",
+        check=ui_preferences_dead_key_violations,
+        bad_sample=_bad_dead_pref_sample,
+        expected="ghostFlag",
+    ),
+    GuardRule(
+        name="抽屉内切换弹窗的回调不得捕获局部 rememberCoroutineScope",
+        check=popup_replaced_sheet_scope_violations,
+        bad_sample=_bad_cancelled_sheet_scope_sample,
+        expected="sheetScope.launch",
+    ),
+]
+
+
+def test_real_sources_pass_retro_guardrails():
+    problems = run_rules(RULES, _load_main_sources())
+    assert not problems, "\n".join(problems)
+
+
+def test_every_retro_guardrail_is_red():
+    assert_all_rules_red(RULES)

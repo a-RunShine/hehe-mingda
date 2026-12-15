@@ -15,30 +15,14 @@
 ## 检查命令
 
 ```bash
+python scripts/check_all.py --gradle # 全部守门 + 自动探测 JDK 17/SDK 跑四模块 Gradle 单测
 python scripts/check_all.py          # 凭据守门 + 尾换行 + pytest 结构守门
 python scripts/check_all.py --fast   # 仅静态守门（提交前使用）
-gradle -p android :core-signer:test :core-campus:test :core-clockin:test :app:testDebugUnitTest
 python scripts/install_hooks.py      # 一次性安装本地 pre-commit / pre-push 钩子
 ```
 
 ## 安全与提交规范
 
-- **严禁提交任何凭据或真实身份**：不得入库真实姓名、学号、密码、`Authorization` / `Bearer` 令牌、`JSESSIONID`、`CASTGC`、`totpSecret` 原文、原始未脱敏抓包响应或正式签名密钥（`.jks` / `.keystore`）。
-- 契约样本与测试数据必须脱敏后方可提交，由 `scripts/check_public_secrets.py` 与 `CODING_STANDARDS.md` 守门。
-- 所有改动通过分支与 Pull Request 合入 `main`，合并前须通过 `android-ci` 全部检查。
-- 界面颜色与状态语义以 `DESIGN_STANDARDS.md` 为准；守门与代码审查标准以 `CODING_STANDARDS.md` 为准。
-- 领域术语以 `GLOSSARY.md` 为准；架构决策见 `docs/adr/`；代码导航见 `docs/agents/android-code-map.md`；PR 正文格式见 `docs/agents/pr-template.md`；楼栋坐标与图标母版见 `docs/shared-assets/`。
-
-## Agent skills
-
-### Issue tracker
-
-Issues and specs for this repo live in GitHub Issues (`a-RunShine/hehe-mingda`). See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context (`GLOSSARY.md` + `docs/adr/` at repo root). See `docs/agents/domain.md`.
+- 严禁提交真实身份、凭据、未脱敏抓包或正式签名密钥；测试与契约样本须脱敏，由 `scripts/check_public_secrets.py` 守门。
+- 所有改动通过分支与 Pull Request 合入 `main`，合并前须通过 `android-ci`（含 PR 正文模板校验）。
+- 参考指针：界面语义 `DESIGN_STANDARDS.md`｜审查标准 `CODING_STANDARDS.md`｜领域术语 `GLOSSARY.md`｜架构决策 `docs/adr/`｜代码导航 `docs/agents/android-code-map.md`｜PR 模板 `docs/agents/pr-template.md`｜Issue 与标签 `docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`｜领域说明 `docs/agents/domain.md`｜共享素材 `docs/shared-assets/`。

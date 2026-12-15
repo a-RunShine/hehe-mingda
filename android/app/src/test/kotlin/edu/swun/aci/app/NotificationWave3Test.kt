@@ -517,14 +517,25 @@ class NotificationWave3Test {
         val routed = AlertKind.entries.mapNotNull { AlertRouting.catalogIdFor(it) }.toSet()
         assertTrue(routed.all { it in CatalogCoverage.LIVE })
         assertTrue(routed.none { it in CatalogCoverage.DORMANT })
-        val sources = listOf(
+        val producersSrc = File(
+            locateRepo(),
             "android/app/src/main/kotlin/edu/swun/aci/app/notify/NotifyProducers.kt",
+        ).readText().replace(Regex("object CatalogCoverage \\{[\\s\\S]*?\\n}"), "")
+        val runtimeSources = listOf(
             "android/app/src/main/kotlin/edu/swun/aci/app/notify/AlertRouting.kt",
+            "android/app/src/main/kotlin/edu/swun/aci/app/notify/AndroidNotifier.kt",
             "android/app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroundService.kt",
         ).joinToString("\n") { File(locateRepo(), it).readText() }
-            .replace(Regex("object CatalogCoverage \\{[\\s\\S]*?\\n}"), "")
+        val producerObjects = Regex("""object\s+(\w+)\s*\{([\s\S]*?)\n\}""")
+            .findAll(producersSrc)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
         for (id in CatalogCoverage.LIVE) {
-            assertTrue("$id 没有出现在生产代码里", sources.contains("\"" + id + "\""))
+            val direct = runtimeSources.contains("\"" + id + "\"")
+            val viaLiveProducer = producerObjects.any { (name, body) ->
+                body.contains("\"" + id + "\"") && runtimeSources.contains("$name.")
+            }
+            assertTrue("$id 没有在任何运行时入口或可达生产者里被发送", direct || viaLiveProducer)
         }
         assertEquals("guard_paused", ResidentTrack.pick(Notifier.PHASE_PAUSED))
         assertEquals("guard_signing", ResidentTrack.pick(Notifier.PHASE_SIGNING))

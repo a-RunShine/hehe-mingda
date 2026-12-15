@@ -30,14 +30,6 @@ object CatalogCoverage {
         "info_guard_started",
         "info_schedule_synced",
         "info_relogin_ok",
-        "fun_peak_today",
-        "fun_daily_bar",
-        "fun_early_class_tax",
-        "fun_term_progress",
-        "fun_top_course",
-        "fun_same_building",
-        "fun_multi_building",
-        "fun_weekend_free",
     )
 
     val DORMANT: Map<String, String> = mapOf(
@@ -57,6 +49,14 @@ object CatalogCoverage {
         "advice_schedule_makeup" to "没有补课新增时段的前后差分",
         "info_daily_digest" to "标题写的是全天全部签上，一节课的收口不能冒充全天",
         "fun_streak" to "没有跨天的连续到课次数，早间同步不编这个数",
+        "fun_peak_today" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_daily_bar" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_early_class_tax" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_term_progress" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_top_course" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_same_building" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_multi_building" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
+        "fun_weekend_free" to "趣味统计只在 App 内卡片展示，不再推入系统通知栏",
     )
 }
 

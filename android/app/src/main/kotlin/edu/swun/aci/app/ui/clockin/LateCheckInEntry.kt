@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** 晚打卡详情弹层的对象标识；同一对象原地刷新，不叠窗。 */
@@ -131,15 +133,23 @@ fun LateCheckInHalfCard(
 
 /** 详情弹层请求；首页与通知层都通过它打开同一张弹层。 */
 fun lateCheckInSheetRequest(
+    scope: CoroutineScope = LateCheckInUiScope.scope,
     onDismiss: () -> Unit = {},
     onVerify: () -> Unit = {},
+    initialMessage: String? = null,
 ): BottomSheetRequest =
     BottomSheetRequest(
         objectId = LATE_CHECK_IN_OBJECT_ID,
         title = "晚打卡",
         subtitle = "只在晚打卡时段内、用你选定的校园围栏内坐标提交一次",
         entry = PopupEntry.PROGRAMMATIC,
-        content = { LateCheckInSheetBody(onVerify = onVerify) },
+        content = {
+            LateCheckInSheetBody(
+                scope = scope,
+                onVerify = onVerify,
+                initialMessage = initialMessage,
+            )
+        },
         onDismiss = onDismiss,
     )
 
@@ -150,17 +160,31 @@ fun lateCheckInSheetRequest(
  * `LateCheckInRuntime.run(manual = true)`，与自动流程共用同一本账本。
  */
 @Composable
-fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
+fun LateCheckInSheetBody(
+    scope: CoroutineScope = LateCheckInUiScope.scope,
+    onVerify: () -> Unit = {},
+    initialMessage: String? = null,
+) {
     val context = LocalContext.current
     val popups = LocalPopupController.current
-    val scope = rememberCoroutineScope()
+    val sheetScope = rememberCoroutineScope()
+    val actions = remember(context) {
+        LateCheckInSheetActions(
+            store = { LateCheckInRuntime.store(context) },
+            syncSchedule = { now, zoneId, startNowIfDue ->
+                LateCheckInRuntime.syncSchedule(context, now, zoneId, startNowIfDue)
+            },
+            cancelAlarm = { LateCheckInAlarmPlanner.cancel(context) },
+        )
+    }
+    val mapPointError = remember { mutableStateOf<String?>(null) }
 
     var config by remember { mutableStateOf(ClockInConfig()) }
     var plan by remember { mutableStateOf<ClockInPlan?>(null) }
     var ledger by remember { mutableStateOf<ClockInLedgerEntry?>(null) }
     var lastOutcome by remember { mutableStateOf<ClockInOutcome?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf(initialMessage) }
     var loaded by remember { mutableStateOf(false) }
     var point by remember { mutableStateOf(ClockInPoint.DEFAULT) }
     var pointUpdatedAt by remember { mutableStateOf<Long?>(null) }
@@ -232,7 +256,7 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SmallAction("地图换点") {
-                scope.launch {
+                sheetScope.launch {
                     val store = LateCheckInRuntime.store(context)
                     val current = runCatching { store.loadPoint() }.getOrNull()
                         ?: ClockInPoint.DEFAULT
@@ -243,11 +267,22 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
                             current = current,
                             onPick = { picked ->
                                 scope.launch {
-                                    LateCheckInRuntime.store(context).savePoint(picked)
+                                    mapPointError.value = when (val result = actions.savePoint(picked)) {
+                                        LateCheckInPointResult.Saved -> null
+                                        is LateCheckInPointResult.Failed -> result.message
+                                    }
                                 }
                             },
                             onDismiss = {
-                                popups.show(lateCheckInSheetRequest(onVerify = onVerify))
+                                val error = mapPointError.value
+                                mapPointError.value = null
+                                popups.show(
+                                    lateCheckInSheetRequest(
+                                        scope = scope,
+                                        onVerify = onVerify,
+                                        initialMessage = error,
+                                    ),
+                                )
                             },
                         ),
                     )
@@ -255,9 +290,11 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
             }
             if (!isDefaultPoint) {
                 SmallAction("换回默认点") {
-                    scope.launch {
-                        LateCheckInRuntime.store(context).savePoint(ClockInPoint.DEFAULT)
-                        message = "已换回默认安全中心点"
+                    sheetScope.launch {
+                        message = when (actions.savePoint(ClockInPoint.DEFAULT)) {
+                            LateCheckInPointResult.Saved -> "已换回默认安全中心点"
+                            is LateCheckInPointResult.Failed -> "换回默认点失败，原提交点未改"
+                        }
                         reload()
                     }
                 }
@@ -350,44 +387,38 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
         val onAutoDutyChange: (Boolean) -> Unit = { want ->
             if (!want) {
                 scope.launch {
-                    val store = LateCheckInRuntime.store(context)
-                    store.saveConfig(config.copy(enabled = false))
-                    LateCheckInAlarmPlanner.cancel(context)
-                    config = config.copy(enabled = false)
-                    message = "已关闭自动值守，只保留手动打卡入口"
+                    val result = actions.setAutoDuty(config, enabled = false)
+                    config = result.config
+                    message = result.message
                 }
             } else {
-                popups.show(enableExplanation { confirmed ->
-                    if (!confirmed) return@enableExplanation
-                    scope.launch {
-                        val store = LateCheckInRuntime.store(context)
-                        store.saveConfig(config.copy(enabled = true))
-                        config = config.copy(enabled = true)
-                        val report = LateCheckInRuntime.syncSchedule(
-                            context = context,
-                            now = LocalDateTime.now(),
-                            zoneId = ZoneId.systemDefault(),
-                            startNowIfDue = true,
-                        )
-                        message = when (report) {
-                            LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
-                            is LateCheckInRuntime.SyncReport.Scheduled ->
-                                "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
-                            LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
-                            is LateCheckInRuntime.SyncReport.Unavailable ->
-                                if (report.reason == edu.swun.aci.clockin.ClockInUnavailable.WINDOW_ABSENT) {
-                                    "今天没有晚打卡时段"
-                                } else {
-                                    "时段还没取到，稍后自动重试"
-                                }
+                popups.show(
+                    enableExplanation { confirmed ->
+                        if (!confirmed) {
+                            // BLOCKING 对话框会把原弹层替换掉（ADR-0009）；取消也要把详情放回来。
+                            popups.show(lateCheckInSheetRequest(scope = scope, onVerify = onVerify))
+                            return@enableExplanation
                         }
-                        reload()
-                    }
-                })
+                        scope.launch {
+                            val result = actions.setAutoDuty(config, enabled = true)
+                            config = result.config
+                            message = result.message
+                            popups.show(
+                                lateCheckInSheetRequest(
+                                    scope = scope,
+                                    onVerify = onVerify,
+                                    initialMessage = result.message,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onAutoDutyChange(!config.enabled) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Switch) { onAutoDutyChange(!config.enabled) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -401,7 +432,7 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = config.enabled,
-                onCheckedChange = onAutoDutyChange,
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = AppColors.SwitchThumb,
                     checkedTrackColor = AppColors.SwitchOn,
@@ -410,14 +441,19 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
         }
 
         Spacer(Modifier.height(16.dp))
+        val onNotifyOnSuccessChange: (Boolean) -> Unit = { want ->
+            scope.launch {
+                val result = actions.setNotifyOnSuccess(config, enabled = want)
+                config = result.config
+                if (result.failure != null) message = result.message
+            }
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().clickable {
-                scope.launch {
-                    val next = config.copy(notifyOnSuccess = !config.notifyOnSuccess)
-                    LateCheckInRuntime.store(context).saveConfig(next)
-                    config = next
-                }
-            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Switch) {
+                    onNotifyOnSuccessChange(!config.notifyOnSuccess)
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -427,13 +463,7 @@ fun LateCheckInSheetBody(onVerify: () -> Unit = {}) {
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = config.notifyOnSuccess,
-                onCheckedChange = { want ->
-                    scope.launch {
-                        val next = config.copy(notifyOnSuccess = want)
-                        LateCheckInRuntime.store(context).saveConfig(next)
-                        config = next
-                    }
-                },
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = AppColors.SwitchThumb,
                     checkedTrackColor = AppColors.SwitchOn,

@@ -414,6 +414,8 @@ class NotificationWave3Test {
         assertFalse(CatalogCoverage.LIVE.contains("result_confirmed"))
         assertFalse(CatalogCoverage.LIVE.contains("block_session_stolen"))
         assertFalse(CatalogCoverage.LIVE.contains("block_credential_rejected"))
+        assertFalse(CatalogCoverage.LIVE.contains("fun_peak_today"))
+        assertTrue(CatalogCoverage.DORMANT["fun_peak_today"]!!.isNotBlank())
     }
 
     @Test
@@ -459,6 +461,15 @@ class NotificationWave3Test {
         assertEquals("BS-355", todos.single().second.room)
         assertEquals("19:00", todos.single().second.time)
         assertEquals("接口", todos.single().second.course)
+        val cappedTodos = RoomTodoPosts.posts(
+            pendingRooms = listOf("BS-355", "BX-1"),
+            today = listOf(
+                course("接口", 1, 9, 11, "BS-355", "19:00"),
+                course("高数", 1, 1, 2, "BX-1", "08:30"),
+            ),
+        )
+        assertEquals(1, cappedTodos.size)
+        assertEquals("BS-355", cappedTodos.single().second.room)
         val gap = PermissionGap.missing(
             notificationsGranted = false,
             exactAlarmGranted = true,

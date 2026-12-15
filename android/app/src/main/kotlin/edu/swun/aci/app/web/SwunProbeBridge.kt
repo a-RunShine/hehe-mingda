@@ -77,7 +77,6 @@ sealed class ProbeReply {
  *  3. 超时用协程 `withTimeoutOrNull`，**不用** CountDownLatch 阻塞主线程；
  *  4. [abortForRedirect] 把「页面正在刷新」从「超时」里分出来 —— 这是 2026-11-27 真机
  *     `预热 api_error · 探针回传超时（25 秒）` 的根因：瑞数 412 挑战完成后的二次刷新
- *     会把刚注入的脚本一起冲掉，而旧实现在这里只有「等满 25 秒」一个出口。
  */
 class ProbeChannel(private val timeoutMs: Long = DEFAULT_TIMEOUT_MS) {
 
@@ -226,7 +225,7 @@ class ProbeChannel(private val timeoutMs: Long = DEFAULT_TIMEOUT_MS) {
         return pending.deferred.complete(ProbeReply.Payload(payloadJson))
     }
 
-    // ---------------- 内部工具 ----------------
+    // 内部工具
 
     /**
      * 两段 GET 都通过后追加一次只读 POST 课表探针。

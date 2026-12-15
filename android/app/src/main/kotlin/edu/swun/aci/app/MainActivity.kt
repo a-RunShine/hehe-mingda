@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
     /** 打开地图的触发控件焦点句柄：关闭后焦点回到它（从另一个弹窗链式打开时为空）。 */
     private var mapPickerFocus by mutableStateOf<androidx.compose.ui.focus.FocusRequester?>(null)
 
-    // ------------------------------------------------------------ Slice 1 三页壳
+    // Slice 1 三页壳
     /** true = 显示原型三页（首页 / 课表 / 我的）；false = Slice 0 先锋验收面板。 */
     private var pioneerVisible by mutableStateOf(false)
     private var mainTab by mutableStateOf(edu.swun.aci.app.ui.app.MainTab.HOME)
@@ -824,7 +824,7 @@ class MainActivity : ComponentActivity() {
         syncedWeekState = null
     }
 
-    // ------------------------------------------------------------ Slice 1 动作
+    // Slice 1 动作
 
     private val appActions = object : edu.swun.aci.app.ui.app.AppActions {
         override fun onOpenOnboard() {
@@ -1040,7 +1040,6 @@ class MainActivity : ComponentActivity() {
         override fun onSaveBasics(maxWeek: Int, annualFee: Int) {
             uiPrefs.maxWeek = maxWeek
             uiPrefs.annualFee = annualFee
-            uiPrefs.tuitionConfigured = annualFee > 0
             maxWeekState = maxWeek
             annualFeeState = annualFee
             viewWeek = viewWeek.coerceIn(1, maxWeek)
@@ -1328,7 +1327,6 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Committed：事务已经写完凭据、暂存和整学期缓存，之后不再回滚。
-     * 这里只做提交后的宿主动作，顺序与旧实现一致。
      */
     private suspend fun applyLoginCommitted(
         username: String,
@@ -1451,7 +1449,6 @@ class MainActivity : ComponentActivity() {
 
     /**
      * RolledBack：替换过凭据但没提交。回滚失败时撤销已验证登录并停在登录页；
-     * 其余按旧实现的本地损坏 / 中断两条出口映射。
      */
     private fun applyLoginRolledBack(
         mode: edu.swun.aci.signer.SubmitMode,
@@ -2826,7 +2823,7 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    // ---------------------------------------------------------------- 我的 · 二级页内容
+    // 我的 · 二级页内容
 
     /**
      * 「我的」五个二级页的正文，版式照原型 `SUB`（index.html L2267 起），
@@ -3586,7 +3583,6 @@ class MainActivity : ComponentActivity() {
             ) { text -> text.toIntOrNull()?.takeIf { it in 0..100000 }?.let { v ->
                 annualFeeState = v
                 uiPrefs.annualFee = v
-                uiPrefs.tuitionConfigured = v > 0
             } }
             SubPickRow(
                 label = "统计天数",
@@ -3618,7 +3614,6 @@ class MainActivity : ComponentActivity() {
         SubButton("恢复全部默认") {
             annualFeeState = 5500
             uiPrefs.annualFee = 5500
-            uiPrefs.tuitionConfigured = false
             insightDaysState = 7
             uiPrefs.insightDays = 7
             courseOverridesState = emptyMap()
@@ -3695,7 +3690,7 @@ class MainActivity : ComponentActivity() {
         pendingCourseType = name
     }
 
-    // ---------------------------------------------------------------- 状态读取
+    // 状态读取
     /**
      * 读取一次权威状态（配置 / 快照 / 凭据 / 权限 / 当日记录）。
      *
@@ -3833,7 +3828,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- 前台对账
+    // 前台对账
 
     /**
      * **统一的前台自愈对账**。
@@ -4136,7 +4131,7 @@ class MainActivity : ComponentActivity() {
         .firstOrNull { it is RoomRule.Pending }
         ?.jasmc
 
-    // ---------------------------------------------------------------- 开关 / 配置
+    // 开关 / 配置
 
     /**
      * 总开关：**唯一**的持久化入口。

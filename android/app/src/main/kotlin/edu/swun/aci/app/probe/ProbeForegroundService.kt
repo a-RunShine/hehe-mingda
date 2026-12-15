@@ -18,15 +18,12 @@ import edu.swun.aci.app.data.DataStoreStateStore
 import edu.swun.aci.app.data.DutyBlockerKind
 import edu.swun.aci.app.notify.AndroidNotifier
 import edu.swun.aci.app.notify.DigestPosts
-import edu.swun.aci.app.notify.FunBroadcasts
-import edu.swun.aci.app.notify.FunInput
 import edu.swun.aci.app.notify.PermissionGap
 import edu.swun.aci.app.notify.RoomTodoPosts
 import edu.swun.aci.app.notify.NotificationDispatcher
 import edu.swun.aci.app.notify.NotifyFacts
 import edu.swun.aci.app.notify.NotifyFactsHolder
 import edu.swun.aci.app.notify.ResidentTrack
-import edu.swun.aci.app.notify.TuitionGate
 import edu.swun.aci.app.notify.NotificationHelper
 import edu.swun.aci.app.web.AndroidPageTransport
 import edu.swun.aci.app.web.OffscreenWebViewProbe
@@ -311,7 +308,6 @@ class ProbeForegroundService : Service() {
                     this@ProbeForegroundService.refreshSignFailureNotification()
                 }
             },
-            // 旧实现「本轮签到 / 服务端已签变多」都只发一次 SIGN_COMPLETED。
             widgets = WidgetRefresh {
                 WidgetUpdater.requestImmediate(
                     this@ProbeForegroundService,
@@ -342,23 +338,12 @@ class ProbeForegroundService : Service() {
         )
     }
 
-    /**
-     * 单个**非引用计数**的唤醒锁。整个服务只持有一个。
-     *
-     * 为什么不是每次 acquire 一个：引用计数的锁要靠配对的 release 释放，而「配对了没有」
-     * 在协程被取消 / onTimeout / onDestroy 三条路径上无法保证。非引用计数的锁重复
-     * `acquire(timeout)` 语义是「重新计时并延长」，正好是长窗口需要的。
-     */
+    /** 单个非引用计数唤醒锁，重复 acquire 即续期，服务只持有一个。 */
     private var wakeLock: PowerManager.WakeLock? = null
 
-    /**
-     * 当前锁的到期时刻（**单调时钟**，`SystemClock.elapsedRealtime()` 口径）。
-     *
-     * 必须用单调时钟：墙钟会被 NTP / 用户改时间前后跳，用它算出的「还差多久」可能为负，
-     * 于是长窗口的续期判断会误判成「已经覆盖了」并跳过 acquire —— 症状与旧 bug 一样。
-     */
+    /** 到期时刻，单调时钟 elapsedRealtime 口径。 */
     @Volatile
-    private var wakeLockExpiresAtMs: Long = 0L
+    private var wakeLockExpiresAtElapsedRealtimeMs: Long = 0L
 
     /** 队列的**唯一**消费者协程；它退出即代表服务该收口。 */
     private var runningJob: Job? = null
@@ -460,7 +445,6 @@ class ProbeForegroundService : Service() {
     /**
      * 队列消费：串行执行每条命令，**每条命令各自兜异常**，队列空了才收口。
      *
-     * 为什么 try/catch 必须在 `while` **里面**：旧实现把整段 `while` 包在一个
      * try 里，于是某一条命令抛异常时会直接跳出循环 —— 队列里后面那条
      * `MODE_COURSE_WINDOW` 就永远没人消费，而它正是这节课唯一的守值者。
      * 表现是「早间同步挂了，于是今天一节都没人值守」，日志里只有一句异常类名。
@@ -618,7 +602,6 @@ class ProbeForegroundService : Service() {
     /**
      * 按**共享的 mode 描述表**分派，未知 mode 显式拒绝。
      *
-     * 旧实现的 `else -> runProbeRounds()` 是这里最危险的一行：一个拼错的 mode（或未来
      * 版本写入的新值）会静默跑一遍探活，用户以为在下课表值守，实际在 15 秒一轮地打接口。
      */
     private suspend fun execute(command: ServiceCommand) {
@@ -645,7 +628,7 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ Slice 0 探活
+    // Slice 0 探活
 
     /** 每 15 秒 1 轮、共 4 轮。第一轮之前先做一次同上下文预热。 */
     private suspend fun runProbeRounds() {
@@ -737,7 +720,6 @@ class ProbeForegroundService : Service() {
      * 再来一次只会多烧一次密码错误计数。
      */
     private suspend fun recoverOnceIfPossible(budget: RecoveryBudget): HealthResult {
-        // 只看**用户自己的开关**。历史上这里还读一个持久化熔断标志，
         // 2026-11-30 / #91 起取消：一次弱网超时或一次验证码就把自动重登永久停用，
         // 代价是用户接下来整天没有值守，而他根本看不出「其实密码是对的」。
         // 不熔断不等于放开重试 —— RecoveryBudget 仍然把每轮提交压到 1 次。
@@ -814,7 +796,7 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ 晚打卡
+    // 晚打卡
 
     /**
      * 晚打卡值守：前台服务内完整轮询（ADR-0018），每 1 分钟一轮直到收工或截止。
@@ -835,7 +817,7 @@ class ProbeForegroundService : Service() {
         startInForeground("晚打卡：" + report.message)
     }
 
-    // ------------------------------------------------------------ 早间同步
+    // 早间同步
 
     /**
      * 早间同步：拉校历与当日课表 -> 落盘快照 -> 按快照重注册窗口闹钟。
@@ -936,7 +918,6 @@ class ProbeForegroundService : Service() {
                 postMorningCatalog(snapshot, config.morningSyncLocalTime, outcome.pendingRooms)
                 // #151：同步完成时如果人已经在窗内，直接入队窗口值守，不再等一条 2 秒闹钟。
                 // 这正是 #149 的现场：10:10:49 同步完成后落到 [10:10, 12:05) 内，
-                // 旧实现只排一条延迟 2 秒的补醒，一旦被 OEM 省掉就整节课没人值守。
                 val activeSpans = ScheduleAlarmPlanner.activeWindowSpans(
                     snapshot.spans,
                     clock.currentLocalDateTime(),
@@ -1020,7 +1001,7 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ 课表窗口值守
+    // 课表窗口值守
 
     /**
      * 进入一个可签时段值守到收口。
@@ -1392,13 +1373,10 @@ class ProbeForegroundService : Service() {
             if (normalWindowExit || !clock.currentLocalDateTime().isBefore(plan.stopAt)) {
                 ScheduleAlarmPlanner.cancelWindowWatchdog(this)
             }
-            // 出窗立刻释放 WebView：它是本进程最贵的一坨内存。旧实现只在队列全空时销毁，
             // 于是「早间同步 + 三个连续课时」排队时 WebView 会跨窗口常驻 3~4 小时，
             // 低端机上直接被系统连渲染器一起回收。
-            //
             // 现在销毁是安全的：AndroidPageTransport.ensureCreated() 会在下一条命令
             // 真正需要时按需重建并重新预热（瑞数握手随之重来，那是必要代价）。
-            //
             // NonCancellable：服务被取消时也必须在会话收口之后销毁。
             withContext(NonCancellable) {
                 withContext(Dispatchers.Main) { probe.destroy() }
@@ -1406,17 +1384,18 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    /** 早间同步成功后的普通信息与趣味播报。没保存过学年学费时，趣味那 9 条一条都不发。 */
     private fun postMorningCatalog(
         snapshot: edu.swun.aci.signer.DailyScheduleSnapshot,
         nextSync: String,
         pendingRooms: List<String>,
     ) {
-        DigestPosts.guardStarted(snapshot.todayCourses)?.let { facts ->
-            NotificationDispatcher.post(this, "info_guard_started", facts.vars())
-        }
-        DigestPosts.scheduleSynced(snapshot.week, snapshot.spans.size, nextSync)?.let { facts ->
-            NotificationDispatcher.post(this, "info_schedule_synced", facts.vars())
+        val guard = DigestPosts.guardStarted(snapshot.todayCourses)
+        if (guard != null) {
+            NotificationDispatcher.post(this, "info_guard_started", guard.vars())
+        } else {
+            DigestPosts.scheduleSynced(snapshot.week, snapshot.spans.size, nextSync)?.let { facts ->
+                NotificationDispatcher.post(this, "info_schedule_synced", facts.vars())
+            }
         }
         for ((id, facts) in RoomTodoPosts.posts(pendingRooms, snapshot.todayCourses)) {
             NotificationDispatcher.post(this, id, facts.vars())
@@ -1427,25 +1406,6 @@ class ProbeForegroundService : Service() {
             batteryWhitelist = isBatteryWhitelist(),
         )?.let { facts ->
             NotificationDispatcher.post(this, "advice_permissions", facts.vars())
-        }
-        val prefs = edu.swun.aci.app.ui.app.UiPreferences(applicationContext)
-        val schedule = try {
-            edu.swun.aci.app.data.SemesterCache(applicationContext).load()?.schedule
-        } catch (e: CorruptionException) {
-            null
-        }
-        val posts = FunBroadcasts.posts(
-            FunInput(
-                schedule = schedule,
-                week = snapshot.week,
-                todayIndex = snapshot.date.dayOfWeek.value,
-                annualFee = prefs.annualFee,
-                tuitionReady = prefs.tuitionConfigured,
-                maxWeek = prefs.maxWeek,
-            ),
-        )
-        for ((id, facts) in posts) {
-            NotificationDispatcher.post(this, id, facts.vars())
         }
     }
 
@@ -1541,7 +1501,6 @@ class ProbeForegroundService : Service() {
             HealthResult(HealthState.SESSION_EXPIRED, result.detail)
         }
         result.outcome == ReloginOutcome.COOKIE_RESIDUAL -> {
-            // 清不干净就绝不冒充成功：这正是旧实现静默通过的地方。
             recordReloginBlocker(result.detail, result.outcome.toSessionLossReason().wire)
             alert("选择性清 Cookie 未清干净", result.detail)
             HealthResult(HealthState.API_ERROR, result.detail)
@@ -1657,7 +1616,7 @@ class ProbeForegroundService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ 通知 / 锁
+    // 通知 / 锁
 
     /**
      * 常驻条的唯一写入口：首次走 `startForeground`，之后一律 `notify` 同 ID 覆盖。
@@ -1716,7 +1675,6 @@ class ProbeForegroundService : Service() {
         )
     }
 
-    /** 常规摘要：进窗与出窗的小结，不响铃。 */
     private fun notifyScheduleSummary(title: String, body: String) {
         NotificationHelper.notify(
             this,
@@ -1724,6 +1682,8 @@ class ProbeForegroundService : Service() {
             NotificationHelper.NOTIFICATION_ID_SUMMARY,
             title,
             body,
+            silent = true,
+            onlyAlertOnce = true,
         )
     }
 
@@ -1748,7 +1708,7 @@ class ProbeForegroundService : Service() {
         val candidateExpiresAt = nowElapsed + timeoutMillis.coerceAtLeast(1L)
         val existing = wakeLock
         val held = existing?.isHeld == true
-        if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtMs, candidateExpiresAt)) {
+        if (!ServiceRuntimeLogic.shouldExtendWakeLock(held, wakeLockExpiresAtElapsedRealtimeMs, candidateExpiresAt)) {
             // 已经是同一个（或更晚的）到期时刻：再 acquire 只是重复动作。
             return
         }
@@ -1762,7 +1722,7 @@ class ProbeForegroundService : Service() {
         try {
             // 非引用计数的 acquire(timeout) 以**新的超时**重新计时：这就是长窗口续期。
             lock.acquire(timeoutMillis.coerceAtLeast(1L))
-            wakeLockExpiresAtMs = candidateExpiresAt
+            wakeLockExpiresAtElapsedRealtimeMs = candidateExpiresAt
         } catch (e: Exception) {
             // SecurityException（WAKE_LOCK 权限被撤）/ 系统拒绝：锁没拿到必须喊一声，
             // 否则后面「窗口内 delay 不醒」会被归因成网络或 ROM 省电。
@@ -1821,7 +1781,7 @@ class ProbeForegroundService : Service() {
         }
         wakeLock = null
         // 到期时刻必须一起清零：留着旧值会让下一次 acquire 误判成「已经覆盖了」。
-        wakeLockExpiresAtMs = 0L
+        wakeLockExpiresAtElapsedRealtimeMs = 0L
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

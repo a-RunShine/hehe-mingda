@@ -39,7 +39,7 @@ object SignPainter {
         )
     }
 
-    // ── 2×2 ──────────────────────────────────────────────────────────────
+    // 2×2
     private fun drawSmall(c: Canvas, d: Float, wDp: Float, hDp: Float, snap: WidgetSnapshot) {
         val padL = 12f * d
         val padR = 12f * d
@@ -72,7 +72,7 @@ object SignPainter {
         }
     }
 
-    // ── 4×2 ──────────────────────────────────────────────────────────────
+    // 4×2
     private fun drawMedium(c: Canvas, d: Float, wDp: Float, hDp: Float, snap: WidgetSnapshot) {
         val padL = 13f * d
         val padT = 11f * d
@@ -183,7 +183,7 @@ object SignPainter {
         }
     }
 
-    // ── 共用块 ───────────────────────────────────────────────────────────
+    // 共用块
     private fun head(
         c: Canvas,
         d: Float,
@@ -326,7 +326,7 @@ object SignPainter {
         }
     }
 
-    // ── 小工具 ───────────────────────────────────────────────────────────
+    // 小工具
     private enum class Scheme { NOW, DONE, MISS, TODO }
 
     private fun rowScheme(row: WidgetCourse): Scheme = when {

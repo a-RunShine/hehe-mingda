@@ -209,7 +209,6 @@ class OffscreenWebViewProbe(private val appContext: Context) {
 
             loadAndAwait(view, entryUrl, expectedHostOnly = interceptCookieClearOrigin)
             // 首次探针前留一段短缓冲（[WARMUP_SETTLE_MS]）。
-            //
             // 为什么不能紧贴着 onPageFinished 就注入：瑞数 412 挑战在首个 finished
             // 之后还会自己再刷新一次。紧贴注入的脚本会撞上那次重载、连上下文一起被冲掉，
             // 表现为「预热超时 25 秒，而紧接着的第一轮只要 271ms」的灵异现象。
@@ -341,7 +340,6 @@ class OffscreenWebViewProbe(private val appContext: Context) {
      *  1. `rushi_blocked`：瑞数挑战真的瞬时失败了；
      *  2. `redirected`：探针发出后页面又刷新了一次（瑞数 412 的二次导航）。
      *     这**不是**失败，只是「这一轮问的是一张正在被换掉的页面」——
-     *     旧实现在这里干等满 25 秒超时，而 1 毫秒后同一份会话用 271ms 就 ok 了。
      */
     suspend fun warmUpThenProbe(): HealthResult = warmUpThenProbeDetailed().result
 
@@ -476,7 +474,6 @@ class OffscreenWebViewProbe(private val appContext: Context) {
         }
 
         // 提交后**先给浏览器启动导航的时间**，再开始判「被拒」。
-        //
         // 2026-11-27 真机：18:24:47 提交，18:25:14 就报 cred_rejected —— 而凭据是
         // 完全正确的。第 0ms 扫的是**提交前那张旧页**的 DOM：CAS 表单还挂在上面，
         // 里面静态躺着 display:none 的验证码占位节点，于是当场误熔断并清空了正确凭据。
@@ -484,7 +481,6 @@ class OffscreenWebViewProbe(private val appContext: Context) {
         val deadline = System.currentTimeMillis() + CasLoginContract.SUBMIT_WAIT_MS
         while (System.currentTimeMillis() < deadline) {
             // 顺序是硬的：**先看成功出口**，再看失败判据。
-            //
             // 反过来的代价是「跳转已经发生、DOM 还是旧页」的那一小段时间里被判成
             // 凭据被拒，而失败处置是清凭据 + 停用自动重登。宁可多等一轮，
             // 也不能把一次成功的自动重登写成熔断。
@@ -725,7 +721,7 @@ class OffscreenWebViewProbe(private val appContext: Context) {
         }
     }
 
-    // ---------------- 内部工具 ----------------
+    // 内部工具
 
     /**
      * 加载一个 URL 并等它真正完成。

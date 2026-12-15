@@ -101,8 +101,6 @@ data class RenderedNotification(val title: String, val body: String)
  *
  * 第 37 条是瑞数拦截。页内版本号按规格保持 1.7.2，不另起 1.7.3。
  * 常驻三条是同一条前台通知的三种文案，共用一个 ID，不各发一条。
- * `result_missed` 在目录里仍归 B 组（和设计稿同一条），投递时改走可响铃的高优先级渠道，
- * 因为 B 组自己的渠道是静音的，强制推送位改变不了渠道的声音。
  */
 object NotificationCatalog {
 
@@ -216,7 +214,6 @@ object NotificationCatalog {
             group = NotifyGroup.RESULT,
             title = "漏签 · {course}",
             body = "{time} 那节的可签时段已结束，没能签上。已记入记录日志",
-            forcePush = true,
             link = NotifyLink.TODAY,
         ),
     )
@@ -452,9 +449,8 @@ object NotificationCatalog {
     fun notificationId(spec: NotifySpec): Int =
         STABLE_IDS[spec.id] ?: error("未登记的 notificationId：" + spec.id)
 
-    /** 漏签虽然归在 B 组，投递必须走会响的高优先级渠道。 */
-    fun postingChannel(spec: NotifySpec): NotifyChannel =
-        if (spec.id == "result_missed") NotifyChannel.GUARD_ACTION else spec.group.channel
+    /** 漏签只走 B 组自己的静音渠道；会响的那一下只留给失败合并通知（ID 1005）。 */
+    fun postingChannel(spec: NotifySpec): NotifyChannel = spec.group.channel
 
     fun rings(spec: NotifySpec): Boolean {
         val channel = postingChannel(spec)

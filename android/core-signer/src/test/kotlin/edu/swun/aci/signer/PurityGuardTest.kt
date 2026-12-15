@@ -83,7 +83,6 @@ class PurityGuardTest {
         )
     }
 
-    // ------------------------------------------------------------------ 自证会红
 
     @Test
     @DisplayName("红证明：import android.* 会被抓到")
@@ -217,7 +216,6 @@ class PurityGuardTest {
         assertTrue(problems[0].startsWith("Seams.kt:"), problems[0])
     }
 
-    // ------------------------------------------------------------------ 实现
 
     /** 主源码目录（测试目录不参与：测试里读文件是正常的）。 */
     private fun mainSources(): List<File> {

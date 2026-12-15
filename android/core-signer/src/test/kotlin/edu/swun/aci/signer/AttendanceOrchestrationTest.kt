@@ -14,7 +14,6 @@ import java.time.LocalDateTime
 /** 基于内存接缝的端到端行为测试（按外部可观察状态与通知断言）。 */
 class AttendanceOrchestrationTest {
 
-    // ------------------------------------------------------------ 早间同步
 
     @Test
     @DisplayName("07:30 早间同步：解析课表、周次与待配教室，发非静默摘要")
@@ -580,7 +579,6 @@ class AttendanceOrchestrationTest {
         assertTrue(error is IllegalArgumentException, error.toString())
     }
 
-    // ------------------------------------------------------------ 窗口值守
 
     @Test
     @DisplayName("完整一轮：发现 -> 去重 -> 提交 -> 落盘 -> 高优成功告警")
@@ -1321,7 +1319,6 @@ class AttendanceOrchestrationTest {
         assertEquals("大学物理", harness.notifier.foregroundStatus?.first)
     }
 
-    // ------------------------------------------------------------ 弱网
 
     @Test
     @DisplayName("弱网 3 分钟只告警一次；恢复后再次断连要能再告警")
@@ -1380,7 +1377,6 @@ class AttendanceOrchestrationTest {
         assertEquals(0, harness.notifier.alerts(AlertKind.WEAK_NETWORK).size, "有健康轮就不该判弱网")
     }
 
-    // ------------------------------------------------------------ 瑞数自愈
 
     @Test
     @DisplayName("瑞数拦截：重载预热后恢复，不告警")
@@ -1471,7 +1467,6 @@ class AttendanceOrchestrationTest {
         assertTrue(harness.notifier.alerts(AlertKind.RUSHI_BLOCKED).isEmpty())
     }
 
-    // ------------------------------------------------------------ 会话与自动重登
 
     @Test
     @DisplayName("手动模式：业务会话失效直接告警，不动清除与自动重登")
@@ -1765,7 +1760,6 @@ class AttendanceOrchestrationTest {
         assertEquals(1, harness.transport.reloginCount)
     }
 
-    // ------------------------------------------------------------ 收口
 
     @Test
     @DisplayName("窗口关闭：发收口小结 + 撤掉常驻条；重复 close 幂等")
@@ -1792,7 +1786,6 @@ class AttendanceOrchestrationTest {
         assertEquals(1, harness.notifier.foregroundClears, "重复 close 不得再清一次常驻条")
     }
 
-    // ------------------------------------------------------------ 身份脱敏
 
     @Test
     @DisplayName("全链路身份不泄漏：通知 / 日事件里没有学号、姓名、密码与原始 JSON")
@@ -1899,7 +1892,6 @@ class AttendanceOrchestrationTest {
         jasmc = "BX-109", skxq = 4, ksjc = "1", jsjc = "2", kch = "C1", kxh = "01",
     )
 
-    // ------------------------------------------------------------ 测试脚手架
 
     /** 一套内存接缝 + 两份预置响应的装配。 */
     class Harness(

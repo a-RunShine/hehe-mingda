@@ -409,7 +409,6 @@ class SignFailureProjectorTest {
         assertNull(SignFailureProjector.courseStartMinutes("25:00-26:00"))
     }
 
-    // ------------------------------------------------------------ 生命周期（#225）
 
     @Test
     fun newFailureIsPromptableButAlreadyPromptedIsNot() {

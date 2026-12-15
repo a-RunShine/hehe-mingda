@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test
  */
 class RoomVerdictConsumerChainTest {
 
-    // ------------------------------------------------------------ 拒签分支
 
     @Test
     @DisplayName("待配教室：跳过事件与失败事实保持，旧告警不再单独发（#224）")
@@ -127,7 +126,7 @@ class RoomVerdictConsumerChainTest {
         assertTrue(failure.detail.contains("room=UNMATCHED"), failure.detail)
     }
 
-    // ------------------------------------------------------------ checkAllowSign 探针
+    // checkAllowSign 探针
 
     @Test
     @DisplayName("可签地点：探针坐标与真实提交坐标来自同一份判定")
@@ -165,7 +164,6 @@ class RoomVerdictConsumerChainTest {
         assertFalse(probe.path.contains("longitude="), probe.path)
     }
 
-    // ------------------------------------------------------------ 早间同步待配名单
 
     @Test
     @DisplayName("待配名单：待配 / 旧未确认取展示名，未匹配取课表原名，空白不产生空条目")

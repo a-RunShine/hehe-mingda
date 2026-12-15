@@ -49,7 +49,7 @@ object LateCheckInProjector {
         }
     }
 
-    // ------------------------------------------------------------------ DONE
+    // DONE
 
     private fun doneCard(
         ledger: ClockInLedgerEntry?,
@@ -70,7 +70,7 @@ object LateCheckInProjector {
         )
     }
 
-    // ------------------------------------------------------- VERIFY_REQUIRED
+    // VERIFY_REQUIRED
 
     private fun verifyRequiredCard(
         plan: ClockInPlan?,
@@ -117,7 +117,7 @@ object LateCheckInProjector {
         )
     }
 
-    // ----------------------------------------------------------------- CLOSED
+    // CLOSED
 
     private fun closedCard(
         now: LocalDateTime,
@@ -151,7 +151,7 @@ object LateCheckInProjector {
         }
     }
 
-    // ------------------------------------------------------------------ READY
+    // READY
 
     private fun readyCard(now: LocalDateTime, plan: ClockInPlan?, pollingActive: Boolean = false): LateCheckInCard {
         val ready = plan as? ClockInPlan.Ready
@@ -199,7 +199,7 @@ object LateCheckInProjector {
         }
     }
 
-    // ----------------------------------------------------------------- NOT_YET
+    // NOT_YET
 
     private fun notYetCard(
         now: LocalDateTime,

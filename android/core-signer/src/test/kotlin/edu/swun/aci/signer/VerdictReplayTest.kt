@@ -25,7 +25,6 @@ class VerdictReplayTest {
     private val fixture = ContractFixtures.loadAndroid("fix11_union.json")
     private val baseline = ContractFixtures.loadAndroid("verdict_replay_baseline.json")
 
-    // ---- 与基线生成器完全一致的输入 ------------------------------------------
 
     /** 真实课表：fix11 的 theory 与 courseInfo 并集后，所有去空白地点名。 */
     private fun realLocations(): List<String> {
@@ -72,7 +71,6 @@ class VerdictReplayTest {
     private fun trim(location: String?): String =
         location?.trim { it.isWhitespace() || it == '\u00a0' || it == '\u3000' }.orEmpty()
 
-    // ---- 规范 schema ----------------------------------------------------------
 
     private data class Canon(
         val location: String,
@@ -107,7 +105,6 @@ class VerdictReplayTest {
         )
     }
 
-    // ---- 重放 ----------------------------------------------------------------
 
     @Test
     @DisplayName("真实课表重放：每个地点 × 兜底开/关的判定与重构前逐字段一致")

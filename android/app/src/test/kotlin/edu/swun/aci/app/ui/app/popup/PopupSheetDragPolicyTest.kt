@@ -11,7 +11,6 @@ import org.junit.Test
  */
 class PopupSheetDragPolicyTest {
 
-    // ------------------------------------------------------------ 什么时候响应
 
     @Test
     fun 内容在顶部时向下拖交给弹层() {
@@ -38,7 +37,6 @@ class PopupSheetDragPolicyTest {
         assertFalse(PopupSheetDragPolicy.respondsToDrag(atTop = true, pullPx = 30f, dy = 0f))
     }
 
-    // ------------------------------------------------------------ 松手关不关
 
     private fun dismiss(
         pullPx: Float,

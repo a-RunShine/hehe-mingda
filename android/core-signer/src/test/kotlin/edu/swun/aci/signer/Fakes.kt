@@ -357,7 +357,6 @@ fun SignerConfig.withRoomsConfirmed(rooms: List<RoomRule> = SampleRooms.rooms): 
         ),
     )
 
-// ---------------------------------------------------------------- 登录落地测试替身
 
 /** 凭据库替身：可注入三态、指定第几次 save 失败，并把写入顺序记进共享 journal。 */
 class FakeCredentialVault(

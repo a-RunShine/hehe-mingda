@@ -649,7 +649,7 @@ fun AppRoot(
     // 通知点击 / 「去验证」动作：落点必须是同一张晚打卡详情弹层，而不是只打开 App 当前页。
     LaunchedEffect(state.lateCheckInOpen) {
         if (!state.lateCheckInOpen) return@LaunchedEffect
-        popups.show(lateCheckInSheetRequest())
+        popups.show(lateCheckInSheetRequest(onVerify = actions::onOpenLogin))
         actions.onLateCheckInOpened()
     }
 
@@ -1186,7 +1186,7 @@ internal fun BottomBar(
                         scaleY = k
                     },
             ) {
-                // ---- .gbar 玻璃底板 ----
+                // .gbar 玻璃底板
                 if (liquid) {
                     // API 33+：实时 blur + vibrancy + SDF 折射。白遮罩只提亮，不盖死底下的结构。
                     Box(
@@ -1269,7 +1269,7 @@ internal fun BottomBar(
                     }
                 }
 
-                // ---- .ghl 跟随药丸的按压高光 ----
+                // .ghl 跟随药丸的按压高光
                 Canvas(Modifier.fillMaxSize()) {
                     if (press > 0.01f) {
                         val cx = 4.dp.toPx() + v * tabPx + tabPx / 2f
@@ -1296,7 +1296,7 @@ internal fun BottomBar(
                     }
                 }
 
-                // ---- 底层：三格全灰 ----
+                // 底层：三格全灰
                 NavRow(
                     modifier = Modifier.fillMaxSize().padding(4.dp),
                     tint = false,
@@ -1307,7 +1307,7 @@ internal fun BottomBar(
                     onSelect = onSelect,
                 )
 
-                // ---- 药丸本体 ----
+                // 药丸本体
                 Box(
                     Modifier
                         // 水平位置放进布局偏移，drawBackdrop 才能按药丸真实坐标取样。
@@ -1409,7 +1409,7 @@ internal fun BottomBar(
                         },
                 )
 
-                // ---- 上层 tint：同一份内容，被药丸的圆角矩形裁出来再叠药丸的形变 ----
+                // 上层 tint：同一份内容，被药丸的圆角矩形裁出来再叠药丸的形变
                 Box(
                     Modifier
                         .fillMaxSize()

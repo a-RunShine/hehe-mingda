@@ -45,7 +45,6 @@ data class CourseWindow(val start: LocalDateTime, val stop: LocalDateTime) {
  * 排期用的一段时间：唤醒时刻与收口时刻。
  *
  * [spanKey] 是**确定性时段标识**：由计划起止（含日期）拼成，与「服务实际几点几分进窗」
- * 无关。账本用它回答「这一段和我正在跑的是不是同一段」——旧实现比对实际墙钟与整分
  * `wakeAt` 的字符串，服务晚进窗几毫秒就永远判不出「轮询中」(#149)。
  *
  * 为什么把日期也拼进去：23:50~次日 00:30 这类跨零点时段，只拼时间会让「昨天那段」
@@ -382,7 +381,7 @@ object CourseSchedulePlanner {
      */
     internal fun plainValue(value: Any?): Any? = if (value is JsonElement) JsonPlain.toPlain(value) else value
 
-    // ------------------------------------------------------------------ 全学期并集
+    // 全学期并集
 
     /**
      * 把 queryCourseInfo 的全学期教学班并入课表（并集，不覆盖 querySchedule）。
@@ -498,7 +497,6 @@ object CourseSchedulePlanner {
     /**
      * 星期字段的宽松整型：接受 `4`、`"4"`、`4.0`、`"4.0"`、`" 4 "`。
      *
-     * 教务返回的 `skxq` 在个别接口上是浮点串。旧实现只做 `toIntOrNull()`，
      * `"4.0"` 得到 0，于是这一条**静默地不属于任何一天**——既不上网格也不进今日列表，
      * 而且没有任何告警。非法值仍返回 0（不猜），但不再把合法的浮点串也一起丢掉。
      */

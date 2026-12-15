@@ -139,7 +139,6 @@ object ServiceRuntimeLogic {
     /**
      * 一次 [ScheduleSyncResult] 失败时的**完整**告警正文。
      *
-     * 为什么必须是纯函数：旧实现把这句话直接拼在 [RuntimeNotifications.reportScheduleSync]
      * 里，写成 `a + if (ok) "x" else "y" + "尾句"` —— Kotlin 里 `+` 的优先级高于
      * if-else，`+ "尾句"` 只挂在 **else 分支**上。于是「早间同步排上了、窗口闹钟被拒」
      * 这条最常见的失败路径，正文里恰好丢掉了唯一可操作的指引。
@@ -257,7 +256,6 @@ object ServiceRuntimeLogic {
      * 跨零点时该用哪一份本地快照。
      *
      * 场景：一节课 23:50~次日 00:30。00:05 进程被杀后重启，[java.time.LocalDateTime.now]
-     * 已是新的一天，于是 `loadDailySchedule(今天)` 返回 null，旧实现直接判「无今日快照」
      * 跳过 —— 这节课的后半段整段失守，而日志只会说「没有今日课表」。
      *
      * 判据只有两条：
@@ -301,7 +299,6 @@ object ServiceRuntimeLogic {
     /**
      * 关闭自动值守时，要不要给前台服务发那条「立刻停止定时值守」的 Intent。
      *
-     * 判据只有一条：**确实有东西在跑或有定时命令在排队**。旧实现无条件发 ——
      * 新装默认关闭的首次启动会因此把服务拉起来、闪一条常驻通知，再在 onStartCommand
      * 里自停，与「关了就是什么都不跑」的对外口径相反（#91 / D1）。
      *
@@ -334,7 +331,6 @@ object ServiceRuntimeLogic {
     /**
      * 唤醒锁还该不该再 `acquire` 一次。
      *
-     * 旧实现是 `if (wakeLock?.isHeld == true) return`：`onStartCommand` 先按 10 分钟默认值
      * 拿了锁，随后窗口命令按「窗口长度 + 余量」（40~180 分钟）再申请，却被这句**吞掉**。
      * 一节课 ≥ 40 分钟，10 分钟后锁过期，锁屏下协程 `delay` 不再保证唤醒 —— 漏签，
      * 而日志里一个字都没有（CODING_STANDARDS 第 3 条：降级必须响亮）。
@@ -392,7 +388,6 @@ object ServiceRuntimeLogic {
     /**
      * 这条命令该不该跑探活轮次。
      *
-     * 只有 `MODE_PROBE` 该跑。旧实现的 `else -> runProbeRounds()` 让一个拼错的 mode
      * 静默跑一遍探活：用户以为在下课表值守，实际在 15 秒一轮地打接口。
      */
     fun runsProbeRounds(mode: ServiceMode?): Boolean = mode == ServiceMode.PROBE
@@ -675,7 +670,6 @@ object ServiceRuntimeLogic {
      * 早间同步兜底在「要不要拉接口」之前的分派（#342 H1/M3）。
      *
      * 判断顺序本身就是契约：**先看有没有今日快照，再看窗口是否在跑，最后才谈补跑**。
-     * 旧实现先写「正在补跑」再写「跳过打断」，同一个「记录」页里两句互相打脸；
      * 把分派收成这个纯函数后，跳过分支在结构上不可能再落一条「补跑」事件。
      */
     sealed class MorningSyncRouting {

@@ -7,11 +7,15 @@ import edu.swun.aci.campus.bus.BusBoardProjector
 import edu.swun.aci.campus.bus.BusDaySchedule
 import edu.swun.aci.campus.bus.BusDayType
 import edu.swun.aci.campus.bus.BusDirection
+import edu.swun.aci.campus.bus.BusQuery
 import edu.swun.aci.campus.bus.BusSchedule
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Duration
 import java.time.LocalTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -156,6 +160,38 @@ class BusPageModelTest {
         assertEquals("约 28 分钟车程", model.hero?.travelText)
         assertEquals("末班 22:00", model.hero?.lastText)
         assertTrue("实际 ${model.note}", model.note?.contains("双休日 / 节假日") == true)
+    }
+
+    @Test
+    fun loadBusReadoutMapsIoExceptionToTransport() = runBlocking {
+        val result = loadBusReadout(
+            loader = BusBoardLoader { throw IOException("network down") },
+            query = BusQuery(BusDirection.AIRPORT_TO_WUHOU, BusDayType.WEEKDAY, LocalDateTime.of(2026, 12, 7, 8, 0)),
+        )
+        assertEquals(ReadoutReason.TRANSPORT, (result as Readout.Failed).reason)
+    }
+
+    @Test
+    fun loadBusReadoutMapsNonIoExceptionToCorrupt() = runBlocking {
+        val result = loadBusReadout(
+            loader = BusBoardLoader { throw IllegalStateException("bad payload") },
+            query = BusQuery(BusDirection.AIRPORT_TO_WUHOU, BusDayType.WEEKDAY, LocalDateTime.of(2026, 12, 7, 8, 0)),
+        )
+        assertEquals(ReadoutReason.CORRUPT, (result as Readout.Failed).reason)
+    }
+
+    @Test
+    fun loadBusReadoutRethrowsCancellation() = runBlocking {
+        var rethrown = false
+        try {
+            loadBusReadout(
+                loader = BusBoardLoader { throw CancellationException("cancelled") },
+                query = BusQuery(BusDirection.AIRPORT_TO_WUHOU, BusDayType.WEEKDAY, LocalDateTime.of(2026, 12, 7, 8, 0)),
+            )
+        } catch (_: CancellationException) {
+            rethrown = true
+        }
+        assertTrue("CancellationException 必须继续抛出", rethrown)
     }
 
     private fun board(now: LocalTime): BusBoard = BusBoardProjector.project(

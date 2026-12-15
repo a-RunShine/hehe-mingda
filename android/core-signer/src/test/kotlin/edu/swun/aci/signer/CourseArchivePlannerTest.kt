@@ -35,7 +35,6 @@ class CourseArchivePlannerTest {
         skzc = bitmap,
     )
 
-    // ------------------------------------------------------------------ 周次文案
 
     @Test
     @DisplayName("周次文案：zcmc 优先、奇偶保留，解析不出退回 skzc 位图，都没有写「周次待定」")
@@ -57,7 +56,6 @@ class CourseArchivePlannerTest {
         assertEquals("周次待定", CourseArchivePlanner.weekText(course(weeks = "说不好", bitmap = "0")))
     }
 
-    // ------------------------------------------------------------------ 出勤统计
 
     @Test
     @DisplayName("出勤统计：只数本周之前真正排过的周，单双周与调课跟着课表走")
@@ -113,7 +111,6 @@ class CourseArchivePlannerTest {
         assertEquals(1, stat.total)
     }
 
-    // ------------------------------------------------------------------ 今日进度
 
     @Test
     @DisplayName("进度状态优先级：已签 > 教室没坐标 > 已过点 > 守候中 > 待签")
@@ -190,7 +187,6 @@ class CourseArchivePlannerTest {
         assertEquals("签不了", CourseArchivePlanner.stateLabel(CourseArchivePlanner.TodayProgressState.BLOCKED))
     }
 
-    // ------------------------------------------------------------------ 周网格
 
     @Test
     @DisplayName("周网格：整学期的课都上格子，只有落在查看周次的才是实的")
@@ -264,7 +260,6 @@ class CourseArchivePlannerTest {
         assertTrue(ScheduleGridPlanner.blocks(SemesterSchedule(), 1).isEmpty())
     }
 
-    // ------------------------------------------------------------------ 日期换算
 
     @Test
     @DisplayName("课程日期：按当前周倒推，星期越界返回 null")

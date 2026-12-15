@@ -61,7 +61,6 @@ class FallbackSchedulePlannerTest {
 
     private val config = SignerConfig.builtIn().copy(rooms = emptyList())
 
-    // ---------------------------------------------------------------- 有效派生
 
     @Test
     @DisplayName("14 天内且未超周：按日历周次过滤今日课，连堂按节次 table 延展下课时刻")
@@ -117,7 +116,6 @@ class FallbackSchedulePlannerTest {
         assertEquals(14L, (outcome as FallbackScheduleOutcome.Valid).ageDays)
     }
 
-    // ---------------------------------------------------------------- 护栏
 
     @Test
     @DisplayName("满 15 天必须 Expired（AGE_EXCEEDED），不是 Missing 也不是 Valid")

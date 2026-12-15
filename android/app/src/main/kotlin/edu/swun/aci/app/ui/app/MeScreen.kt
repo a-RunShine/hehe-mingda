@@ -111,7 +111,7 @@ fun MeScreen(
 
     Column(Modifier.fillMaxSize().background(AppColors.Page).statusBarsPadding()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            // ---- .mehead ----
+            // .mehead
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -146,7 +146,7 @@ fun MeScreen(
                 ConnPill(projection.connection)
             }
 
-            // ---- 值守 ----
+            // 值守
             MeLabel("值守")
             MeGroup {
                 MeRow(
@@ -174,7 +174,7 @@ fun MeScreen(
                 )
             }
 
-            // ---- 数据 ----
+            // 数据
             MeLabel("数据")
             MeGroup {
                 MeRow(
@@ -189,7 +189,7 @@ fun MeScreen(
                 MeRow(row(MeRowId.WIDGETS), divider = true, onClick = onOpenWidgets)
             }
 
-            // ---- 其他 ----
+            // 其他
             MeLabel("其他")
             MeGroup {
                 if (pickupCodeEntryVisible) {
@@ -209,7 +209,7 @@ fun MeScreen(
                 MeRow(row(MeRowId.ABOUT), divider = true, onClick = onOpenAbout)
             }
 
-            // ---- .ver ----
+            // .ver
             Text(
                 "${AppIdentity.DISPLAY_NAME} v$versionName · $buildDate",
                 color = AppColors.Ink5,

@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test
 /** 弱网状态机与 [LeakScanner] 的守门单元校验。 */
 class GuardrailSelfProofTest {
 
-    // ------------------------------------------------------------ 弱网计时
 
     @Test
     @DisplayName("弱网：满 3 分钟才告警，只告警一次，恢复后清零")
@@ -41,7 +40,6 @@ class GuardrailSelfProofTest {
         assertEquals(180_000L, WeakNetworkWatchdog.WEAK_NETWORK_THRESHOLD_MILLIS)
     }
 
-    // ------------------------------------------------------------ 单轮提交限流
 
     @Test
     @DisplayName("RecoveryBudget(1)：第 1 次放行、第 2 次拒绝，remaining 可见")
@@ -69,7 +67,6 @@ class GuardrailSelfProofTest {
         assertEquals(1, CasLoginContract.MAX_FORM_SUBMITS)
     }
 
-    // ------------------------------------------------------------ 身份泄漏扫描
 
     @Test
     @DisplayName("身份泄漏扫描：学号 / 姓名 / 密码 / 原始字段都算泄漏")

@@ -177,7 +177,7 @@ private val CardShape = RoundedCornerShape(22.dp)
 /** 原型全部动画都用这条曲线（cubic-bezier(.2,.8,.25,1)）。 */
 private val SoftEase = CubicBezierEasing(0.2f, 0.8f, 0.25f, 1f)
 
-// ------------------------------------------------------------------ 出场时序
+// 出场时序
 
 /**
  * 按 [InsightMotion] 的节拍把元素从「透明 + 下移」推到「实心 + 归位」。
@@ -203,7 +203,7 @@ private fun Modifier.revealLayer(p: Float, rise: Dp = 5.dp): Modifier =
         translationY = (1f - p) * rise.toPx()
     }
 
-// ------------------------------------------------------------------ 卡片骨架
+// 卡片骨架
 
 @Composable
 internal fun InsightFrame(
@@ -246,7 +246,7 @@ internal fun InsightEmpty(text: String) {
     }
 }
 
-// ------------------------------------------------------------------ 基础零件
+// 基础零件
 
 /** 原型 `.pill`：4/10 内边距、999 圆角、10.5sp/600。 */
 @Composable
@@ -587,7 +587,7 @@ internal fun SemesterInsightPage(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 1 学期进度
+// 1 学期进度
 
 @Composable
 internal fun SemesterInsight(state: HomeState) {
@@ -634,7 +634,7 @@ internal fun SemesterInsight(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 2 学费换算
+// 2 学费换算
 
 @Composable
 internal fun TuitionInsight(state: HomeState) {
@@ -766,7 +766,7 @@ internal fun TuitionInsight(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 3 时段分布
+// 3 时段分布
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -846,7 +846,7 @@ private fun legendRow(
     }
 }
 
-// ------------------------------------------------------------------ 4 课程类型
+// 4 课程类型
 
 @Composable
 internal fun TypeInsight(state: HomeState) {
@@ -960,7 +960,7 @@ internal fun TypeInsight(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 5 周度密度
+// 5 周度密度
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1074,7 +1074,7 @@ internal fun DensityInsight(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 6 作息健康
+// 6 作息健康
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1139,7 +1139,7 @@ internal fun HealthInsight(state: HomeState) {
     }
 }
 
-// ------------------------------------------------------------------ 7 坐牢指数
+// 7 坐牢指数
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1243,7 +1243,7 @@ private fun legendDot(color: Color, text: String) {
     }
 }
 
-// ------------------------------------------------------------------ 8 空闲时间块
+// 8 空闲时间块
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1390,7 +1390,7 @@ private fun hmLegend(minutes: Int): String {
     val rest = minutes % 60
     return if (rest == 0) "${hours}h" else "${hours}h ${rest}m"
 }
-// ------------------------------------------------------------------ 图标
+// 图标
 
 internal fun DrawScope.drawInsightGlyph(kind: InsightGlyph, color: Color) {
     val u = size.width / 24f

@@ -61,12 +61,12 @@ object PlainPainter {
         c.restore()
     }
 
-    // ── 2×2（自适应填格） ─────────────────────────────────────────────────
+    // 2×2（自适应填格）
     private fun drawSmall(c: Canvas, d: Float, wDp: Float, hDp: Float, snap: WidgetSnapshot, st: State, wx: WidgetWeather.Info?) {
         drawLeft(c, d, 14f * d, 11f * d, wDp * d - 28f * d, hDp * d - 22f * d, st, wx, medium = false)
     }
 
-    // ── 4×2（双栏） ───────────────────────────────────────────────────────
+    // 4×2（双栏）
     private fun drawMedium(c: Canvas, d: Float, wDp: Float, hDp: Float, snap: WidgetSnapshot, st: State, wx: WidgetWeather.Info?) {
         val padL = 14f * d
         val padT = 11f * d
@@ -129,7 +129,7 @@ object PlainPainter {
         }
     }
 
-    // ── 左栏（两种版式共用，字号按 medium 降档） ───────────────────────────
+    // 左栏（两种版式共用，字号按 medium 降档）
     private fun drawLeft(
         c: Canvas,
         d: Float,
@@ -253,7 +253,7 @@ object PlainPainter {
         }
     }
 
-    // ── 状态折算 ─────────────────────────────────────────────────────────
+    // 状态折算
     private fun stateOf(snap: WidgetSnapshot): State {
         val st = snap.status
         if (snap.today.isEmpty() || st.isEmpty) {
@@ -317,7 +317,7 @@ object PlainPainter {
         }
     }
 
-    // ── 装饰小图（几何绘制，不用字体图标） ────────────────────────────────
+    // 装饰小图（几何绘制，不用字体图标）
     private fun bookIcon(c: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
         val p = Kit.stroke(color, size * 0.1f)
         val half = size / 2

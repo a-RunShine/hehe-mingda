@@ -171,7 +171,7 @@ internal fun ColdStartLayer(
                     return@withFrameNanos
                 }
                 if (!branched) {
-                    // ---- 入场 ----
+                    // 入场
                     val pi = easeBrand.transform(((t - 100f) / 820f).coerceIn(0f, 1f))
                     anim.iconAlpha = (pi * 2.2f).coerceAtMost(1f)
                     anim.iconScale = if (pi < .65f) lerp(.9f, 1.012f, pi / .65f)
@@ -204,7 +204,7 @@ internal fun ColdStartLayer(
                     }
                     if (want != caption) caption = want
 
-                    // ---- 分流 ----
+                    // 分流
                     if (t >= 2780f) {
                         branched = true
                         branchRaw = raw

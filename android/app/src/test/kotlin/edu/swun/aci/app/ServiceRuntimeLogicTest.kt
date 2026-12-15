@@ -60,7 +60,6 @@ class ServiceRuntimeLogicTest {
         spans = spans,
     )
 
-    // ---------------------------------------------------------------- 窗口参数
 
     @Test
     fun `没有快照时显式不可用_而不是拿周次 0 去撞 require`() {
@@ -155,7 +154,6 @@ class ServiceRuntimeLogicTest {
         assertEquals("可签时段已结束", (plan as WindowStartPlan.Unavailable).reason)
     }
 
-    // ---------------------------------------------------------------- 轮询抖动
 
     @Test
     fun `抖动在下界时取基础间隔减抖动`() {
@@ -217,7 +215,6 @@ class ServiceRuntimeLogicTest {
         )
     }
 
-    // ---------------------------------------------------------------- 唤醒锁
 
     @Test
     fun `唤醒锁取窗口时长加一分钟余量`() {
@@ -241,7 +238,6 @@ class ServiceRuntimeLogicTest {
         )
     }
 
-    // ---------------------------------------------------------------- 排程失败正文
 
     @Test
     fun `早间同步排上了_窗口被拒时正文仍带可操作指引`() {
@@ -285,7 +281,6 @@ class ServiceRuntimeLogicTest {
         assertTrue(ok != notOk)
     }
 
-    // ---------------------------------------------------------------- 跨零点快照
 
     @Test
     fun `今日快照存在时永远优先用它`() {
@@ -349,7 +344,6 @@ class ServiceRuntimeLogicTest {
         assertEquals(yesterday, ServiceRuntimeLogic.selectActiveSnapshot(null, yesterday, evening))
     }
 
-    // ---------------------------------------------------------------- 入队去重
 
     @Test
     fun `早间同步与课表窗口永不丢弃`() {
@@ -411,7 +405,6 @@ class ServiceRuntimeLogicTest {
         )
     }
 
-    // ---------------------------------------------------------------- 自动值守总开关
 
     @Test
     fun `关闭自动值守只拦定时的早间同步与课表窗口`() {
@@ -451,7 +444,6 @@ class ServiceRuntimeLogicTest {
         )
     }
 
-    // ---------------------------------------------------------------- 深链
 
     @Test
     fun `深链解析覆盖三个目标分支`() {
@@ -489,7 +481,6 @@ class ServiceRuntimeLogicTest {
         assertEquals("", (outcome as ServiceRuntimeLogic.DeepLinkOutcome.Settings).section)
     }
 
-    // ---------------------------------------------------------------- 早间同步重试
 
     @Test
     fun `只有接口类瞬时故障才让 WorkManager 重试`() {
@@ -503,7 +494,6 @@ class ServiceRuntimeLogicTest {
         assertFalse(ServiceRuntimeLogic.shouldRetryMorningSyncWork(HealthState.OK, 0))
     }
 
-    // ---------------------------------------------------------------- 唤醒锁续期
 
     @Test
     fun `锁没拿着时必须去拿`() {
@@ -539,7 +529,6 @@ class ServiceRuntimeLogicTest {
         assertTrue(ServiceRuntimeLogic.shouldExtendWakeLock(true, 5L, 6L))
     }
 
-    // ---------------------------------------------------------------- mode 描述表
 
     @Test
     fun `四条命令都能按 wire 反问出枚举`() {
@@ -602,9 +591,7 @@ class ServiceRuntimeLogicTest {
         assertEquals(courses, (plan as WindowStartPlan.Ready).courses)
     }
 
-    // ------------------------------------------------------------------
     // #91 / D1：关闭总开关时不该拉起前台服务
-    // ------------------------------------------------------------------
 
     @Test
     fun `关闭值守时只有在确实有东西在跑才发停止Intent`() {
@@ -652,9 +639,7 @@ class ServiceRuntimeLogicTest {
         assertEquals(listOf(course()), (plan as WindowStartPlan.Ready).courses)
     }
 
-    // ------------------------------------------------------------------
     // #151：合并窗口的课程推进与账本教室名
-    // ------------------------------------------------------------------
 
     @Test
     fun `合并窗口空档里取还没收口的下一门课_而不是已下课的第一门`() {
@@ -719,7 +704,6 @@ class ServiceRuntimeLogicTest {
         assertEquals("TY-101", ServiceRuntimeLogic.resolveRoomName(registry, "TY-101"))
     }
 
-    // ---------------------------------------------------------------- 预热准备期（#153）
 
     @Test
     fun `轮询起点等于预热起点加上提前量`() {
@@ -753,9 +737,7 @@ class ServiceRuntimeLogicTest {
                 edu.swun.aci.app.probe.DutyStatusEngine.MIN_HEARTBEAT_FRESH_MILLIS,
         )
     }
-    // ------------------------------------------------------------------
     // #154：快照优先级（实时 -> 整学期缓存兜底 -> 过期 / 缺失）
-    // ------------------------------------------------------------------
 
     private fun fallbackOutcome(): edu.swun.aci.signer.FallbackScheduleOutcome =
         edu.swun.aci.signer.FallbackScheduleOutcome.Valid(
@@ -858,9 +840,7 @@ class ServiceRuntimeLogicTest {
         assertTrue("三种原因的文案不能是全同一句", age != week && week != both)
     }
 
-    // ------------------------------------------------------------------
     // #150 A1：早间同步先联网、失败才用整学期兜底
-    // ------------------------------------------------------------------
 
     @Test
     fun `兜底 Valid 时仍要保留联网同步后的重试语义_先排今天的闹钟`() {
@@ -902,9 +882,7 @@ class ServiceRuntimeLogicTest {
         assertTrue(retryable.retry)
     }
 
-    // ------------------------------------------------------------------
     // #342 H2：窗口重启竞态 —— 过期协调协程收口不得反杀新窗口
-    // ------------------------------------------------------------------
 
     @Test
     fun `协调协程收口_当前代才允许停服务_过期代必须交给重启流程`() {
@@ -925,9 +903,7 @@ class ServiceRuntimeLogicTest {
         )
     }
 
-    // ------------------------------------------------------------------
     // #342 H1/M3：早间同步分派顺序与诊断事件
-    // ------------------------------------------------------------------
 
     @Test
     fun `早间同步_窗口运行中必须整轮跳过且不得先落补跑事件`() {

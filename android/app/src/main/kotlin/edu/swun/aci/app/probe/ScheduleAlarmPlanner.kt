@@ -29,7 +29,6 @@ data class PlannedWindowAlarm(
  * 每一条精确闹钟是否真的被系统受理**。
  *
  * 为什么要把失败计数带出来：`scheduleExact` 在没有精确闹钟权限 / 被 ROM 拒绝时返回
- * false，那正是「闹钟一个都没响」的唯一先兆。旧实现在这里把它丢掉，调用方于是照样宣布
  * 「N 个可签时段已排定」—— 用户看到的是一句成功文案，实际一条闹钟都没排上
  * （CODING_STANDARDS 第 2 条：返回值必须区分「排上」与「被拒」）。
  */
@@ -52,7 +51,6 @@ data class ScheduleSyncResult(
      * 这一次重注册是否**真的**全部排上。
      *
      * 三个条件缺一不可：系统给了精确闹钟权限、下次早间同步排上了、没有窗口闹钟被拒。
-     * 旧实现只要求后两个，于是没有权限时（setAlarmClock 被降级成 setAndAllowWhileIdle）
      * 仍然宣布「已排定」—— 用户看到的是一句成功文案，实际一条准点闹钟都没有。
      */
     val allScheduled: Boolean
@@ -277,7 +275,6 @@ object ScheduleAlarmPlanner {
         return try {
             if (granted) {
                 // showIntent 必须非空：点系统闹钟图标要能回到主页看值守状态。
-                // 旧实现传 null，用户点一下只会看到系统的「闹钟」列表（#149 顺手修的）。
                 manager.setAlarmClock(
                     AlarmManager.AlarmClockInfo(triggerAtMillis, showMainActivityIntent(context)),
                     pending,

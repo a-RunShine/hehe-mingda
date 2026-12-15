@@ -335,7 +335,7 @@ fun HomeScreen(
                 // 晚打卡半卡：五种状态都落到同一张详情弹层（#356），
                 // 那里才有时段、立即打卡、地图换点与官方入口说明。
                 if (card.id == "clockIn") {
-                    popups.show(lateCheckInSheetRequest())
+                    popups.show(lateCheckInSheetRequest(onVerify = onOpenClockInVerify))
                 } else {
                 // 课堂半卡：打开对应详情弹层；异常时这里带可执行动作。
                 val objectId = "home.duty." + card.id
@@ -892,7 +892,7 @@ private fun HomeWarningRow(entry: HomeWarningEntry, onClick: () -> Unit) {
 }
 
 
-// ---------------------------------------------------------------- 今日课表
+// 今日课表
 
 @Composable
 private fun TodaySection(

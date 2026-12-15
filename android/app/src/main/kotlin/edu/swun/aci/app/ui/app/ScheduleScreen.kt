@@ -307,7 +307,6 @@ private fun ScheduleEmpty(title: String, detail: String) {
  * 课表表头那一周的周一日期。
  *
  * 只按「今天是周几 + 当前教学周 vs 正在看的周」平移，不读课表本身。
- * 旧实现忽略了 displayWeek，翻到别的周日期仍停在本周。
  */
 internal fun weekMonday(
     today: LocalDate,

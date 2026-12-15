@@ -49,14 +49,6 @@ class UiPreferences(context: Context) {
         set(value) = prefs.edit().putInt(KEY_ANNUAL_FEE, value).apply()
 
     /**
-     * 用户有没有亲手保存过学年学费。
-     * 默认的 6000 是演示数字，不能拿去发趣味播报。
-     */
-    var tuitionConfigured: Boolean
-        get() = prefs.getBoolean(KEY_TUITION_CONFIGURED, false)
-        set(value) = prefs.edit().putBoolean(KEY_TUITION_CONFIGURED, value).apply()
-
-    /**
      * 教务返回的姓名与班级：**只给「我的」页身份条显示**。
      *
      * 落在这里而不是业务状态里，是因为它一个字节都不参与签到判定；
@@ -113,7 +105,7 @@ class UiPreferences(context: Context) {
         get() = prefs.getString(KEY_COURSE_OVERRIDES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_COURSE_OVERRIDES, value).apply()
 
-    // ---- 检查更新（#361） ----
+    // 检查更新（#361）
     // 只影响「有没有新版本提示」，丢了最多多查一次，不影响签到；所以与业务状态分文件。
 
     /** 上次检查更新的时间（毫秒）；0 = 从没检查过。 */
@@ -163,7 +155,6 @@ class UiPreferences(context: Context) {
         private const val KEY_USERNAME = "username"
         private const val KEY_LOGIN_VERIFIED = "login_verified"
         private const val KEY_ANNUAL_FEE = "annual_fee"
-        private const val KEY_TUITION_CONFIGURED = "tuition_configured"
         private const val KEY_STUDENT_NAME = "student_name"
         private const val KEY_STUDENT_CLASS = "student_class"
         private const val KEY_APPEARANCE = "appearance"

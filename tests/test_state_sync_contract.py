@@ -54,15 +54,15 @@ def main_activity_observe_problems(source: str) -> list[str]:
 
 
 def late_entry_sync_problems(source: str) -> list[str]:
-    """晚打卡详情弹层必须订阅轮询流，并通过 LateCheckInRuntime 统一规划与开关。"""
+    """晚打卡详情弹层必须订阅轮询流、统一规划写缓存并在关闭开关时停服务。"""
     code = strip_comments(source)
     problems: list[str] = []
     if "activeServiceModeFlow.collectAsState()" not in code:
         problems.append("LateCheckInEntry 未订阅 activeServiceModeFlow，轮询态会被冻结")
     if "LateCheckInRuntime.planAndCache(" not in code:
         problems.append("LateCheckInEntry.reload 未走 LateCheckInRuntime.planAndCache，容易漏缓存时段")
-    if "LateCheckInRuntime.setAutoDutyEnabled(" not in code:
-        problems.append("LateCheckInEntry 未走 LateCheckInRuntime.setAutoDutyEnabled，开关逻辑会与首页漂移")
+    if "stopLateClockIn(" not in code:
+        problems.append("LateCheckInEntry 关闭自动值守时未停止正在运行的晚打卡前台服务")
     return problems
 
 

@@ -9,6 +9,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
 import edu.swun.aci.signer.AuthSessionCookies
 import edu.swun.aci.signer.CasLoginContract
@@ -183,6 +184,21 @@ class OffscreenWebViewProbe(private val appContext: Context) {
                     if (!probeChannel.hasPending()) return
                     Log.i(TAG, "页面在探针回传前重新导航（瑞数二次刷新），中止本轮等待")
                     probeChannel.abortForRedirect(started, url)
+                }
+
+                /**
+                 * 渲染进程被低内存回收时返回 true，避免宿主进程被系统连带杀掉。
+                 *
+                 * 旧 WebView 已不可再用：清空引用、丢弃等待中的探针并尽力销毁，
+                 * 下一次 ensureCreatedAndWarmed() 会按需重建并重新预热。
+                 */
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?,
+                ): Boolean {
+                    Log.w(TAG, "离屏 WebView 渲染进程终止（didCrash=" + detail?.didCrash() + "），清理后待重建")
+                    handleRenderProcessGone(view)
+                    return true
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -684,6 +700,27 @@ class OffscreenWebViewProbe(private val appContext: Context) {
             return "CAS 要求人机校验（命中 " + hits.joinToString(",") + "）"
         }
         return null
+    }
+
+    /** 渲染进程终止后的清理：只释放当前实例，下一次按需由 ensureCreatedAndWarmed 重建。 */
+    private fun handleRenderProcessGone(gone: WebView?) {
+        if (gone != null && gone !== webView) return
+        val view = webView
+        webView = null
+        navigationGen.incrementAndGet()
+        pageDone = null
+        pageDoneGen = -1
+        pageDoneExpectedHost = null
+        probeChannel.clear()
+        destroyed.set(true)
+        if (view == null) return
+        try {
+            view.stopLoading()
+            view.removeAllViews()
+            view.destroy()
+        } catch (e: Exception) {
+            Log.w(TAG, "渲染进程终止后清理 WebView 异常：" + e.javaClass.simpleName)
+        }
     }
 
     /**

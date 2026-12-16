@@ -72,6 +72,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -346,6 +348,14 @@ class ProbeForegroundService : Service() {
     private var wakeLockExpiresAtElapsedRealtimeMs: Long = 0L
 
     /** 队列的**唯一**消费者协程；它退出即代表服务该收口。 */
+    private var coordinatorJob: Job? = null
+
+    /**
+     * 当前正在执行的那一条命令自己的协程。
+     *
+     * 停止定时值守 / 晚打卡时只取消这一条，协调协程继续消费后面排队的命令
+     * （例如用户手动测试或另一条独立值守），不会把整个队列消费循环一起终止。
+     */
     private var runningJob: Job? = null
 
     /**
@@ -411,7 +421,7 @@ class ProbeForegroundService : Service() {
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_PROBE
         if (mode == ScheduleAlarmPlanner.MODE_WINDOW_WATCHDOG &&
             activeServiceMode == MODE_COURSE_WINDOW &&
-            runningJob?.isActive == true
+            coordinatorJob?.isActive == true
         ) {
             // #342：窗口正在跑时看门狗不能排进串行命令队列等整窗结束，必须立即并发巡检心跳并续排下一跳。
             scope.launch { handleLiveWatchdogCheck() }
@@ -453,10 +463,10 @@ class ProbeForegroundService : Service() {
      * 取消都从这里走，保证前台状态与 WebView 一定被释放。
      */
     private fun ensureCoordinator() {
-        if (runningJob?.isActive == true) return
+        if (coordinatorJob?.isActive == true) return
         // 启动这一刻记下代际：之后若被窗口重启 +1，本协程收口时就知道自己已过期（#342 H2）。
         val generation = coordinatorGeneration
-        runningJob = scope.launch {
+        coordinatorJob = scope.launch {
             try {
                 while (true) {
                     // 本协程已被窗口重启取代：停止消费，队列交给新协调协程（#342 H2）。
@@ -467,10 +477,13 @@ class ProbeForegroundService : Service() {
                     runningCommand = command
                     activeServiceMode = command.mode
                     try {
-                        execute(command)
+                        val task = async { execute(command) }
+                        runningJob = task
+                        task.await()
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        // 取消是控制流，不是失败：必须继续往外抛，交给外层 finally 收口。
-                        throw cancelled
+                        // 单条命令被停止取消时只结束这一条，协调协程继续消费后面的排队命令；
+                        // 只有协调协程本身被取消（代际已变 / onTimeout / 服务收口）才往外抛。
+                        if (!isActive || generation != coordinatorGeneration) throw cancelled
                     } catch (e: Exception) {
                         // 一条命令失败**不能**连累后面排队的命令：记下来、响一声、继续下一条。
                         // 但「同步中」这个账本位必须复位：异常打断的早间同步如果不复位，
@@ -504,6 +517,7 @@ class ProbeForegroundService : Service() {
                             runningMode = null
                             runningCommand = null
                             activeServiceMode = null
+                            runningJob = null
                         }
                     }
                 }
@@ -557,10 +571,10 @@ class ProbeForegroundService : Service() {
      * 半路掐掉只会让人以为按钮坏了。
      */
     private fun stopLateClockInNow() {
-        val removed = commands.filter {
-            ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual
-        }.size
-        commands.removeAll { ServiceRuntimeLogic.isLateClockInMode(it.mode) && !it.manual }
+        val removed = commands.count {
+            ServiceRuntimeLogic.shouldRemoveOnStopLateClockIn(it.mode, it.manual)
+        }
+        commands.removeAll { ServiceRuntimeLogic.shouldRemoveOnStopLateClockIn(it.mode, it.manual) }
         refreshQueuedScheduledFlag()
         RecentRunLogStore.append(this, "收到「立即停止晚打卡轮询」：清空 " + removed + " 条排队中的晚打卡命令")
         val command = runningCommand
@@ -572,14 +586,16 @@ class ProbeForegroundService : Service() {
                 job.cancel()
             }
         }
-        if (commands.isEmpty() && runningJob?.isActive != true) {
+        if (commands.isEmpty() && runningJob?.isActive != true && coordinatorJob?.isActive != true) {
             stopSelfCleanly()
         }
     }
 
     private fun stopScheduledDutyNow() {
-        val removed = commands.filter { !it.manual }.size
-        commands.removeAll { !it.manual }
+        val removed = commands.count {
+            ServiceRuntimeLogic.shouldRemoveOnStopScheduled(it.mode, it.manual)
+        }
+        commands.removeAll { ServiceRuntimeLogic.shouldRemoveOnStopScheduled(it.mode, it.manual) }
         refreshQueuedScheduledFlag()
         RecentRunLogStore.append(this, "收到「立即停止定时值守」：清空 " + removed + " 条排队中的定时命令")
         val command = runningCommand
@@ -594,7 +610,7 @@ class ProbeForegroundService : Service() {
                 job.cancel()
             }
         }
-        if (commands.isEmpty() && runningJob?.isActive != true) {
+        if (commands.isEmpty() && runningJob?.isActive != true && coordinatorJob?.isActive != true) {
             stopSelfCleanly()
         }
     }
@@ -807,14 +823,29 @@ class ProbeForegroundService : Service() {
      */
     private suspend fun runLateClockIn(manual: Boolean) {
         startInForeground("晚打卡轮询中…")
-        val report = edu.swun.aci.app.clockin.LateCheckInRuntime.runPolling(
-            context = this,
-            manual = manual,
-        ) { progress ->
-            startInForeground(progress)
+        val now = clock.currentLocalDateTime()
+        val cachedEnd = runCatching {
+            edu.swun.aci.app.clockin.ClockInPreferencesStore(this)
+                .cachedWindow(now.toLocalDate())
+                ?.end
+        }.getOrNull()
+        val deadline = ServiceRuntimeLogic.lateClockInDeadline(now, cachedEnd)
+        acquireWakeLock(ServiceRuntimeLogic.wakeLockTimeoutMillis(now, deadline))
+        try {
+            val report = edu.swun.aci.app.clockin.LateCheckInRuntime.runPolling(
+                context = this,
+                manual = manual,
+            ) { progress ->
+                startInForeground(progress)
+                acquireWakeLock(
+                    ServiceRuntimeLogic.wakeLockTimeoutMillis(clock.currentLocalDateTime(), deadline),
+                )
+            }
+            RecentRunLogStore.append(this, "晚打卡：" + report.message)
+            startInForeground("晚打卡：" + report.message)
+        } finally {
+            releaseWakeLock()
         }
-        RecentRunLogStore.append(this, "晚打卡：" + report.message)
-        startInForeground("晚打卡：" + report.message)
     }
 
     // 早间同步
@@ -1158,7 +1189,7 @@ class ProbeForegroundService : Service() {
      * 不会复位新窗口状态或 `stopSelf`，两者不会互相清除。
      */
     private suspend fun restartCourseWindow(week: Int, stopAt: LocalDateTime) {
-        val old = runningJob
+        val old = coordinatorJob
         if (old != null && old.isActive) {
             coordinatorGeneration += 1
             old.cancel()
@@ -1737,6 +1768,7 @@ class ProbeForegroundService : Service() {
         probe.destroy()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        foregroundStarted = false
         stopSelf()
     }
 
@@ -1752,8 +1784,9 @@ class ProbeForegroundService : Service() {
             commands.clear()
             refreshQueuedScheduledFlag()
             runningMode = null
-            val job = runningJob
             runningJob = null
+            val job = coordinatorJob
+            coordinatorJob = null
             if (job != null && job.isActive) {
                 // 取消后由它自己的 finally 收口：那里已经做了 release / stopSelf，
                 // 这里再叫一遍会重复释放 WebView 并多写一条日志。
@@ -1808,6 +1841,7 @@ class ProbeForegroundService : Service() {
         isRunningInProcess = false
         activeServiceMode = null
         hasQueuedScheduledCommands = false
+        hasQueuedLateClockInCommands = false
         serviceJob.cancel()
         scope.cancel()
         probe.destroy()

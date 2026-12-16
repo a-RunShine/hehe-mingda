@@ -240,6 +240,18 @@ class BootReceiver : BroadcastReceiver() {
             where = where,
             logLabel = logLabel,
         )
+        // planWindowAlarms 会跳过已经开始的当前窗口：开机 / 升级重启后若正身处
+        // 可签时段内，必须补排 1 分钟看门狗，避免当前这节课整段漏签。
+        ScheduleAlarmPlanner.activeWindowSpans(snapshot.spans, now).firstOrNull()?.let { active ->
+            ScheduleAlarmPlanner.scheduleWindowWatchdog(
+                context = appContext,
+                week = snapshot.week,
+                stopAt = active.stopAt,
+                now = now,
+                zoneId = zoneId,
+                intervalMinutes = 1L,
+            )
+        }
         // logcat 仍保留一行计数，方便真机排查；「最近运行日志」的完成记录由 module 写。
         Log.i(
             TAG,

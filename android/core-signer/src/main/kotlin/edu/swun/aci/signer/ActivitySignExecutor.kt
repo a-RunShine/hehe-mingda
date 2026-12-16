@@ -549,9 +549,12 @@ internal class ActivitySignExecutor(
         bodyJson: String,
         recovery: SessionRecoveryCoordinator,
     ): Fetched {
-        val attempts = config().maxSignRetries.coerceAtLeast(0) + 1
+        val baseAttempts = config().maxSignRetries.coerceAtLeast(0) + 1
+        var attemptsAllowed = baseAttempts
+        var attempt = 0
         var last: RawProbeResponse? = null
-        for (attempt in 1..attempts) {
+        while (attempt < attemptsAllowed) {
+            attempt += 1
             val response = transport.fetch(SignerEndpoints.SIGN, "POST", bodyJson)
             last = response
             if (response.redirected) {
@@ -559,6 +562,19 @@ internal class ActivitySignExecutor(
                 continue
             }
             if (hasBusinessConclusion(response)) {
+                if (isSessionExpiredBusinessResponse(response)) {
+                    // HTTP 200 + code=401：会话已失效，不是普通业务拒签。
+                    // 走会话失效恢复链；恢复成功允许补发一次提交。
+                    val health = ProbeClassifier.classify(response.toProbeResponse())
+                    when (val outcome = recovery.recover(health)) {
+                        is SessionRecoveryCoordinator.Outcome.Halted ->
+                            return Fetched.Halted(outcome.step)
+                        is SessionRecoveryCoordinator.Outcome.Recovered -> {
+                            if (attemptsAllowed < baseAttempts + 1) attemptsAllowed = baseAttempts + 1
+                            continue
+                        }
+                    }
+                }
                 return Fetched.Ok(response)
             }
         }
@@ -571,6 +587,13 @@ internal class ActivitySignExecutor(
             is SessionRecoveryCoordinator.Outcome.Recovered -> Fetched.NoConclusion(finalResponse)
             is SessionRecoveryCoordinator.Outcome.Halted -> Fetched.Halted(outcome.step)
         }
+    }
+
+    /** HTTP 200 + 业务码 401/403 表示业务会话失效，必须走会话恢复链。 */
+    private fun isSessionExpiredBusinessResponse(response: RawProbeResponse): Boolean {
+        if (response.status != 200) return false
+        val code = response.body?.let { ScheduleJson.intField(it, "code") } ?: return false
+        return code == 401 || code == 403
     }
 
     /** 响应为 HTTP 200 且 JSON 含非 null 的 `code` 字段时视为拿到业务结论。 */

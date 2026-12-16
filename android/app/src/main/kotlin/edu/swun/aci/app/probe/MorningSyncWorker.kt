@@ -160,6 +160,7 @@ class MorningSyncWorker(
                     scheduleApply.apply(
                         snapshot, config, now, zoneId, where = "早间同步兜底重排",
                     )
+                    scheduleActiveWindowWatchdog(snapshot, now, zoneId)
                     // 完成日志由 module 写；这里只补「为什么这次不拉接口」的触发上下文。
                     val detail = "早间同步兜底：已有今日课表，按缓存快照重排窗口闹钟"
                     RecentRunLogStore.append(applicationContext, detail)
@@ -228,6 +229,7 @@ class MorningSyncWorker(
                     scheduleApply.apply(
                         snapshot, config, clock.currentLocalDateTime(), zoneId, where = "早间同步兜底",
                     )
+                    scheduleActiveWindowWatchdog(snapshot, clock.currentLocalDateTime(), zoneId)
                     // 完成日志由 module 写；周次是这次触发独有的上下文，补一条，不重复窗口计数。
                     RecentRunLogStore.append(
                         applicationContext,
@@ -275,6 +277,7 @@ class MorningSyncWorker(
                                 where = "早间同步失败（整学期缓存兜底）",
                                 logLabel = "早间同步兜底",
                             )
+                            scheduleActiveWindowWatchdog(decision.snapshot, now, zoneId)
                             // 兜底来源的上下文（快照几天前、第几周）只有这里知道；
                             // 完成日志里的窗口计数由 module 给，不在宿主重复。
                             RecentRunLogStore.append(
@@ -319,6 +322,28 @@ class MorningSyncWorker(
             // WebView 是本进程最贵的一坨内存；Worker 退出前必须释放（顺序与规范一致）。
             withContext(Dispatchers.Main.immediate) { probe.destroy() }
         }
+    }
+
+    /**
+     * 排完闹钟后若此刻已身处某个可签时段内，补排 1 分钟看门狗。
+     *
+     * planWindowAlarms 会跳过已经开始的当前窗口，断网恢复 / 重启 / 升级后若不补排，
+     * 这节课整段失守；看门狗到点拉起窗口值守。
+     */
+    private fun scheduleActiveWindowWatchdog(
+        snapshot: edu.swun.aci.signer.DailyScheduleSnapshot,
+        now: LocalDateTime,
+        zoneId: ZoneId,
+    ) {
+        val active = ScheduleAlarmPlanner.activeWindowSpans(snapshot.spans, now).firstOrNull() ?: return
+        ScheduleAlarmPlanner.scheduleWindowWatchdog(
+            context = applicationContext,
+            week = snapshot.week,
+            stopAt = active.stopAt,
+            now = now,
+            zoneId = zoneId,
+            intervalMinutes = 1L,
+        )
     }
 
     /**

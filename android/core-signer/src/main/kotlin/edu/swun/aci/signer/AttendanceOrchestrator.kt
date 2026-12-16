@@ -24,6 +24,18 @@ class AttendanceOrchestrator(
     /** 当前配置的教室指纹：用于在「教室被改过」之后解除按活动的告警节流。 */
     internal fun currentConfigRoomVersion(): String = config.roomVersion()
 
+    /**
+     * 每轮值守前刷新一次配置快照：地图绑点 / 开关变更当节立即生效，
+     * 不再整窗沿用 beginWindow() 时冻结的旧配置。读失败时保留上一份可用配置。
+     */
+    internal suspend fun refreshConfigForStep(): SignerConfig = try {
+        stateStore.loadConfig().also { config = it }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        config
+    }
+
     /** 本轮「现在」：窗口刷新常驻条与轮询必须读同一个时刻。 */
     internal fun currentNow(): LocalDateTime = clock.currentLocalDateTime()
 
@@ -298,7 +310,6 @@ class AttendanceOrchestrator(
         val infoBody = buildJsonObject {
             put("xnxqdm", term)
             put("skzc", week)
-            put("page", "course")
         }.toString()
         val infoFetched = fetchWithRecovery(
             SignerEndpoints.QUERY_COURSE_INFO, "POST", infoBody, recovery,
@@ -331,6 +342,19 @@ class AttendanceOrchestrator(
             return CourseInfoMerge(schedule, courseInfo = null)
         }
         val payload = JsonPlain.toPlain(infoResponse.body["data"])
+        if (isEmptyCourseInfoPayload(payload)) {
+            // 接口返回空 data：没有可并集的课表信息，记一条空返回事件即可，
+            // 不再对整周每节课逐个写入 course_info_unmatched 噪声。
+            safeAppendDailyEvent(
+                stateStore,
+                DailyEvent(
+                    clock.nowEpochMillis(),
+                    "course_info_empty",
+                    "schedule/queryCourseInfo 返回空数据，保留 querySchedule 时段",
+                ),
+            )
+            return CourseInfoMerge(schedule, courseInfo = null)
+        }
         val result = CourseSchedulePlanner.unionWithCourseInfo(schedule, payload)
         for (key in result.unmatchedKeys) {
             safeAppendDailyEvent(
@@ -348,6 +372,16 @@ class AttendanceOrchestrator(
         // 不记日事件：真机屏内日志、记录页事件列与上报文本均不再展示（#23 / Spec #21）。
         // 升级前已落盘的存量由展示侧的 DailyEventFold 统一过滤，不做数据迁移。
         return CourseInfoMerge(result.schedule, payload)
+    }
+
+    /** queryCourseInfo 的 data 是否为空（null / 空数组 / 空对象）。 */
+    private fun isEmptyCourseInfoPayload(payload: Any?): Boolean = when (payload) {
+        null -> true
+        is Collection<*> -> payload.isEmpty()
+        is Map<*, *> -> payload.isEmpty()
+        is kotlinx.serialization.json.JsonArray -> payload.isEmpty()
+        is kotlinx.serialization.json.JsonObject -> payload.isEmpty()
+        else -> false
     }
 
     // 注：例行早间同步不再补教师姓名（#154）。`schedule/queryScheduleDetail` 的 40 条串行
@@ -724,7 +758,7 @@ class WindowDuty internal constructor(
     private val orchestrator: AttendanceOrchestrator,
     private val courses: List<CourseScheduleItem>,
     private val week: Int,
-    private val config: SignerConfig,
+    private var config: SignerConfig,
     /** #225：用户主动发起的手动测试，失败事实写 `MANUAL_TEST`，不进任何用户可见提醒。 */
     private val manual: Boolean = false,
 ) : WindowDutyPort {
@@ -771,6 +805,9 @@ class WindowDuty internal constructor(
     /** 推进一轮探测并在每轮刷新常驻条时间戳（含秒）。 */
     override suspend fun step(): DutyStep {
         if (closed) return DutyStep.Idle()
+        // 每轮刷新配置：用户收到「地点未匹配」后立刻去地图绑好教室 / 改开关，
+        // 当节剩余时间必须立即生效，而不是等下一个窗口。
+        config = orchestrator.refreshConfigForStep()
         val now = orchestrator.currentNow()
         orchestrator.refreshForeground(courses, now, config)
         val outcome = orchestrator.pollRound(

@@ -65,6 +65,7 @@ object Totp {
         val period = if (periodSeconds > 0) periodSeconds else 30
         val counter = epochSeconds / period
         val key = base32Decode(secret)
+        if (key.isEmpty()) return ""
         val message = ByteArray(8) { index ->
             (counter ushr (56 - 8 * index)).toByte()
         }

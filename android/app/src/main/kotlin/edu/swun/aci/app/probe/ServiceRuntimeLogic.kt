@@ -446,6 +446,24 @@ object ServiceRuntimeLogic {
             mode == ServiceMode.WINDOW_WATCHDOG
     }
 
+    /** 停止定时值守时该不该从队列里移除这条命令：只移除定时命令，手动测试保留。 */
+    fun shouldRemoveOnStopScheduled(mode: String?, manual: Boolean): Boolean =
+        !manual && isScheduledMode(mode)
+
+    /** 停止晚打卡轮询时该不该从队列里移除这条命令：只移除定时晚打卡，手动测试保留。 */
+    fun shouldRemoveOnStopLateClockIn(mode: String?, manual: Boolean): Boolean =
+        !manual && isLateClockInMode(mode)
+
+    /**
+     * 晚打卡轮询的收口时刻：优先用当天缓存时段的结束，缺失时退回 23:50 兜底。
+     * 唤醒锁按这个截止时刻申请与续期，覆盖最长约 140 分钟的轮询。
+     */
+    fun lateClockInDeadline(now: LocalDateTime, cachedWindowEnd: java.time.LocalTime?): LocalDateTime =
+        LocalDateTime.of(
+            now.toLocalDate(),
+            cachedWindowEnd ?: edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.FALLBACK_END_TIME,
+        )
+
     /** 屏内日志 / 通知里对 mode 的可读描述。未知 mode 必须写得出它到底是什么。 */
     fun describeMode(wire: String?): String =
         ServiceMode.fromWire(wire)?.label ?: ("未知命令（mode=" + (wire ?: "null") + "）")

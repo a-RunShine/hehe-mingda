@@ -49,8 +49,14 @@ class JwxtCampusSession(
         }
         var cookie = readJwxtCookie()
         if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
-            ssoBridge(false)
-            cookie = readJwxtCookie()
+            val bridged = try {
+                ssoBridge(false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (bridged) cookie = readJwxtCookie()
         }
         if (cookie.isBlank() || !cookie.contains("JSESSIONID=", ignoreCase = true)) {
             return SiteReadiness.NeedsHuman(
@@ -210,11 +216,20 @@ class JwxtCampusSession(
         fun clearJwxtSession() {
             runCatching {
                 val cookieManager = CookieManager.getInstance()
-                val cookies = cookieManager.getCookie(JWXT_COOKIE_URL).orEmpty()
-                cookies.split(';').map { it.trim() }.filter { it.contains('=') }.forEach { pair ->
-                    val name = pair.substringBefore('=').trim()
-                    if (AuthSessionCookies.mayClear(name)) {
-                        cookieManager.setCookie(JWXT_COOKIE_URL, "$name=; Max-Age=0")
+                for (url in listOf(JWXT_COOKIE_URL, JWXT_ROOT_COOKIE_URL)) {
+                    val cookies = cookieManager.getCookie(url).orEmpty()
+                    cookies.split(';').map { it.trim() }.filter { it.contains('=') }.forEach { pair ->
+                        val name = pair.substringBefore('=').trim()
+                        if (AuthSessionCookies.mayClear(name)) {
+                            // 根路径 JSESSIONID 必须显式带 Path=/ 才能匹配到，
+                            // 只清 /jwglxt/ 会漏掉根路径那份会话。
+                            val value = if (url == JWXT_ROOT_COOKIE_URL) {
+                                "$name=; Max-Age=0; Path=/"
+                            } else {
+                                "$name=; Max-Age=0"
+                            }
+                            cookieManager.setCookie(url, value)
+                        }
                     }
                 }
                 cookieManager.flush()

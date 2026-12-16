@@ -138,7 +138,13 @@ fun EmptyRoomsPage(
             forceRefresh = request.forceRefresh,
         )
         val startedAt = System.currentTimeMillis()
-        val result = load(query, Instant.now())
+        val result = try {
+            load(query, Instant.now())
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            Readout.Failed(edu.swun.aci.campus.ReadoutReason.TRANSPORT)
+        }
         val elapsed = System.currentTimeMillis() - startedAt
         val remaining = EmptyRoomsPresentation.SKELETON_MILLIS - elapsed
         if (remaining > 0) delay(remaining)
@@ -217,8 +223,15 @@ fun EmptyRoomsPage(
                                     reload(forceRefresh = true)
                                 RoomsAction.VERIFY -> scope.launch {
                                     verifying = true
-                                    val verified = onVerify()
-                                    verifying = false
+                                    val verified = try {
+                                        onVerify()
+                                    } catch (c: kotlinx.coroutines.CancellationException) {
+                                        throw c
+                                    } catch (_: Exception) {
+                                        false
+                                    } finally {
+                                        verifying = false
+                                    }
                                     if (verified) {
                                         reload(forceRefresh = true)
                                     } else {

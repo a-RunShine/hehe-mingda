@@ -67,6 +67,9 @@ class GatewayBusScheduleSource(
             if (typeList != null && typeList.isNotEmpty()) {
                 return fetchCascade(typeList)
             }
+        } else {
+            // 类型列表请求本身失败时不要静默退回旧接口：把真实失败原因透传出去。
+            failureOf(typesResp, "校车类型列表")?.let { return it }
         }
 
         val request = SiteRequest(path = timesPath, method = Method.POST, idempotent = true)
@@ -92,6 +95,7 @@ class GatewayBusScheduleSource(
 
     private suspend fun fetchCascade(typeList: JsonArray): BusFetch {
         val allRows = mutableListOf<BusSourceDeparture>()
+        var firstFailure: BusFetch.Failure? = null
         for (typeElem in typeList) {
             val typeObj = runCatching { typeElem.jsonObject }.getOrNull() ?: continue
             val typeId = (typeObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
@@ -116,7 +120,11 @@ class GatewayBusScheduleSource(
                     idempotent = true,
                 ),
             )
-            val stations = ((stationResp as? SiteResponse.Ok)?.json?.get("stationList") as? JsonArray) ?: continue
+            if (stationResp !is SiteResponse.Ok) {
+                failureOf(stationResp, "校车站点列表")?.let { if (firstFailure == null) firstFailure = it }
+                continue
+            }
+            val stations = (stationResp.json?.get("stationList") as? JsonArray) ?: continue
 
             for (stElem in stations) {
                 val stObj = runCatching { stElem.jsonObject }.getOrNull() ?: continue
@@ -141,11 +149,19 @@ class GatewayBusScheduleSource(
                     BusDirection.WUHOU_TO_AIRPORT
                 }
 
-                fetchBusDirection(id = id, otherId = otherId, typeId = typeId, dateArg = dateArg, direction = forwardDir, dayType = dayType, out = allRows)
-                fetchBusDirection(id = otherId, otherId = id, typeId = typeId, dateArg = dateArg, direction = reverseDir, dayType = dayType, out = allRows)
+                fetchBusDirection(id = id, otherId = otherId, typeId = typeId, dateArg = dateArg, direction = forwardDir, dayType = dayType, out = allRows)?.let {
+                    if (firstFailure == null) firstFailure = it
+                }
+                fetchBusDirection(id = otherId, otherId = id, typeId = typeId, dateArg = dateArg, direction = reverseDir, dayType = dayType, out = allRows)?.let {
+                    if (firstFailure == null) firstFailure = it
+                }
             }
         }
-        if (allRows.isEmpty()) return BusFetch.NoData(ReadoutReason.NO_DATA)
+        if (allRows.isEmpty()) {
+            // 有子请求失败时透传真实原因，不要用「没有数据」掩盖会话失效或网络错误。
+            firstFailure?.let { return it }
+            return BusFetch.NoData(ReadoutReason.NO_DATA)
+        }
         val deduped = allRows.distinctBy { Triple(it.direction, it.dayType, it.time) }
         return when (val parsed = BusScheduleParser.parse(deduped)) {
             is BusScheduleParse.Ok -> BusFetch.Ok(parsed.schedule)
@@ -167,7 +183,7 @@ class GatewayBusScheduleSource(
         direction: BusDirection,
         dayType: BusDayType,
         out: MutableList<BusSourceDeparture>,
-    ) {
+    ): BusFetch.Failure? {
         val timesResp = session.call(
             CampusSite.NATIVE_GATEWAY,
             SiteRequest(
@@ -179,8 +195,9 @@ class GatewayBusScheduleSource(
                 idempotent = true,
             ),
         )
-        val timesJson = (timesResp as? SiteResponse.Ok)?.json ?: return
-        val list = (timesJson["busTimeList"] as? JsonArray) ?: return
+        if (timesResp !is SiteResponse.Ok) return failureOf(timesResp, "校车时刻")
+        val timesJson = timesResp.json ?: return null
+        val list = (timesJson["busTimeList"] as? JsonArray) ?: return null
         for (item in list) {
             val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
             val rawTime = obj.str("startTime")
@@ -194,6 +211,32 @@ class GatewayBusScheduleSource(
             val timeStr = normalizeBusTime(rawTime) ?: continue
             out += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
         }
+        return null
+    }
+
+    /** 把非 Ok 的会话响应翻译成带真实原因的失败；Ok 返回 null。 */
+    private fun failureOf(resp: SiteResponse, what: String): BusFetch.Failure? = when (resp) {
+        is SiteResponse.Ok -> null
+        is SiteResponse.SessionExpired -> BusFetch.Failure(
+            ReadoutReason.SESSION,
+            RedactedSummary.scrub("${what}需要重新验证会话：${resp.detail}"),
+        )
+        is SiteResponse.ShieldBlocked -> BusFetch.Failure(
+            ReadoutReason.SESSION,
+            RedactedSummary.scrub("${what}被盾牌拦截：${resp.detail}"),
+        )
+        is SiteResponse.BusinessError -> BusFetch.Failure(
+            ReadoutReason.TRANSPORT,
+            RedactedSummary.scrub("${what}业务错误 ${resp.code}: ${resp.message}"),
+        )
+        is SiteResponse.TransportFailed -> BusFetch.Failure(
+            ReadoutReason.TRANSPORT,
+            RedactedSummary.scrub("${what}网络失败：${resp.detail}"),
+        )
+        is SiteResponse.SignedRejected -> BusFetch.Failure(
+            ReadoutReason.TRANSPORT,
+            RedactedSummary.scrub("${what}签名被拒：${resp.detail}"),
+        )
     }
 
     private fun normalizeBusTime(raw: String): String? {

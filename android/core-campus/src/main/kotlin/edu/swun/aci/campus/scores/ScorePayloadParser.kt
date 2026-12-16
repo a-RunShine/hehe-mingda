@@ -14,8 +14,10 @@ import kotlinx.serialization.json.doubleOrNull
  * （`courseName / courseType / credit / score`）。真实成绩接口尚未抓包定稿，
  * 这里只固定语义，不把某一种拼写当成唯一契约。
  *
- * 三条不变式：
+ * 四条不变式：
  * - `score` 缺失、空串、`-`、`未出分` 都是 `null`，**不是 0**；
+ * - 五级制 / 两级制 / 字母等级等非空文字成绩保留在 `grade`，算「已出分」，
+ *   但不强行折算成数字参与加权平均；
  * - 没有成绩列表（或列表存在但一条都解析不出来）是 [ScoreFetch.NoData]，
  *   不是「空成绩」；
  * - 明确 `published = false` 且列表为空是正常的未公布学期。
@@ -53,12 +55,15 @@ object ScorePayloadParser {
         if (name.isBlank()) return null
         val category = textOf(obj, "courseType", "kclb", "kcxz", "type").orEmpty()
         val credits = doubleOf(obj, "credit", "xf") ?: 0.0
-        val score = doubleOf(obj, "score", "cj")
+        val rawScore = firstOf(obj, "score", "cj")
+        val numeric = rawScore?.let { numberOrNull(it) }
+        val grade = if (numeric == null) rawScore?.let { gradeOrNull(it) } else null
         return ScoreCourse(
             name = name,
             category = category,
             credits = credits,
-            score = score,
+            score = numeric,
+            grade = grade,
         )
     }
 
@@ -70,12 +75,28 @@ object ScorePayloadParser {
     private fun doubleOf(obj: JsonObject, vararg keys: String): Double? =
         keys.firstNotNullOfOrNull { key -> numberOrNull(obj[key]) }
 
+    private fun firstOf(obj: JsonObject, vararg keys: String): JsonPrimitive? =
+        keys.firstNotNullOfOrNull { key ->
+            (obj[key] as? JsonPrimitive)?.takeIf { it.content.isNotBlank() }
+        }
+
     private fun numberOrNull(element: kotlinx.serialization.json.JsonElement?): Double? {
         val primitive = element as? JsonPrimitive ?: return null
         val text = primitive.content.trim()
-        if (text.isEmpty() || text == "-" || text == "—" || text == "未出分") return null
+        if (isPendingText(text)) return null
         return text.toDoubleOrNull() ?: primitive.doubleOrNull
     }
+
+    /** 非空、非占位符的文字成绩（如「优」「合格」「A」「F」）保留为等级。 */
+    private fun gradeOrNull(element: kotlinx.serialization.json.JsonElement?): String? {
+        val primitive = element as? JsonPrimitive ?: return null
+        val text = primitive.content.trim()
+        if (isPendingText(text)) return null
+        return text
+    }
+
+    private fun isPendingText(text: String): Boolean =
+        text.isEmpty() || text == "-" || text == "—" || text == "未出分" || text == "暂无"
 
     private fun booleanOf(element: kotlinx.serialization.json.JsonElement?): Boolean? {
         val primitive = element as? JsonPrimitive ?: return null

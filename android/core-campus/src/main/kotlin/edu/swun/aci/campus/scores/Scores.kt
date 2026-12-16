@@ -7,14 +7,24 @@ package edu.swun.aci.campus.scores
 data class ScoreTerm(val id: String, val name: String)
 
 /**
- * 一门课的原始成绩。[score] 为 `null` 表示还没出分——它是正常状态，**不是 0 分**。
+ * 一门课的原始成绩。
+ *
+ * - [score] 是百分制数字成绩，`null` 表示没有数字成绩；
+ * - [grade] 是五级制 / 两级制 / 字母等级的文字成绩（如「优」「合格」「A」）；
+ * - 两者都为 `null` 才是还没出分——它是正常状态，**不是 0 分**。
+ *
+ * 等级成绩算「已出分」，但不强行折算成数字参与加权平均。
  */
 data class ScoreCourse(
     val name: String,
     val category: String,
     val credits: Double,
     val score: Double?,
-)
+    val grade: String? = null,
+) {
+    /** 是否已经出分：有数字成绩或文字等级都算。 */
+    val isScored: Boolean get() = score != null || !grade.isNullOrBlank()
+}
 
 /**
  * 一个学期的成绩 board：原始课程 + 只从已公布课程算出的概览。
@@ -32,20 +42,23 @@ data class ScoreBoard(
     val courses: List<ScoreCourse>,
 ) {
 
-    /** 已公布的课程；整学期未公布时为空。 */
+    /** 已公布的课程；整学期未公布时为空。等级成绩也算已公布。 */
     val publishedCourses: List<ScoreCourse>
-        get() = if (!published) emptyList() else courses.filter { it.score != null }
+        get() = if (!published) emptyList() else courses.filter { it.isScored }
 
     /** 还没出分的课程。整学期未公布时整张表都还没出分。 */
     val pendingCourses: List<ScoreCourse>
-        get() = if (!published) courses else courses.filter { it.score == null }
+        get() = if (!published) courses else courses.filter { !it.isScored }
 
     val pendingCount: Int get() = pendingCourses.size
 
-    /** 加权平均分（按学分加权）；没有已公布课程时为 `null`。 */
+    /**
+     * 加权平均分（按学分加权）；没有数字成绩时为 `null`。
+     * 只有等级成绩的课程不强行当 0 分参与均分。
+     */
     val average: Double?
         get() {
-            val scored = publishedCourses
+            val scored = publishedCourses.filter { it.score != null }
             if (scored.isEmpty()) return null
             val credits = scored.sumOf { it.credits }
             if (credits > 0.0) {
@@ -55,11 +68,11 @@ data class ScoreBoard(
             return scored.map { it.score!! }.average()
         }
 
-    /** 已公布课程的总学分。 */
+    /** 已公布课程的总学分（含等级成绩课程）。 */
     val totalCredits: Double get() = publishedCourses.sumOf { it.credits }
 
-    /** 已公布课程中 90 分以上（含 90）的门数。 */
-    val above90: Int get() = publishedCourses.count { it.score!! >= 90.0 }
+    /** 已公布课程中数字成绩 90 分以上（含 90）的门数。 */
+    val above90: Int get() = publishedCourses.count { it.score != null && it.score >= 90.0 }
 
     companion object {
         fun of(term: ScoreTerm, published: Boolean, courses: List<ScoreCourse>): ScoreBoard =

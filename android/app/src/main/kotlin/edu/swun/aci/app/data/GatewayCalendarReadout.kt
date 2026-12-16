@@ -3,8 +3,10 @@ package edu.swun.aci.app.data
 import android.content.Context
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.app.ui.campus.calendar.SemesterCalendarCourses
 import edu.swun.aci.campus.calendar.CalendarBoard
 import edu.swun.aci.campus.calendar.CalendarBoardBuilder
+import edu.swun.aci.campus.calendar.CalendarCourseSource
 import edu.swun.aci.campus.calendar.CalendarFeed
 import edu.swun.aci.campus.calendar.CalendarQuery
 import edu.swun.aci.campus.calendar.CalendarSource
@@ -40,11 +42,14 @@ class GatewayCalendarReadout(
     private val cacheFile: File,
     private val path: String = PATH_CALENDAR,
     private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
+    /** 本地已同步课表 → 校历有课圆点与每日课程；读不到时为空来源。 */
+    private val coursesFor: () -> CalendarCourseSource = { CalendarCourseSource.NONE },
 ) {
 
     constructor(context: Context, session: CampusSession) : this(
         session = session,
         cacheFile = File(context.filesDir, "campus-calendar-cache/terms.json"),
+        coursesFor = { localSemesterCourses(context) },
     )
 
     private val lock = Any()
@@ -96,8 +101,18 @@ class GatewayCalendarReadout(
                         Readout.Missing(ReadoutReason.NO_DATA)
                     }
                 } else {
-                    writeCache(parsedTerms, nowEpochMillis)
-                    buildBoard(query, parsedTerms)
+                    // 先校验能构造出 CalendarSource 再落盘：坏数据进了缓存会 24 小时持续闪退。
+                    val source = runCatching { CalendarSource(terms = parsedTerms) }.getOrNull()
+                    if (source == null) {
+                        if (cached != null && ageMillis != null) {
+                            staleBoard(query, cached.terms, ageMillis)
+                        } else {
+                            Readout.Failed(ReadoutReason.CORRUPT)
+                        }
+                    } else {
+                        writeCache(parsedTerms, nowEpochMillis)
+                        buildBoard(query, parsedTerms)
+                    }
                 }
             }
             is SiteResponse.SessionExpired,
@@ -146,7 +161,36 @@ class GatewayCalendarReadout(
                 }
             }
         }
-        return out
+        return normalizeTerms(out)
+    }
+
+    /**
+     * 按 id 去重 + 按开始日排序；相邻学期重叠时把较早的学期裁剪到较晚学期开学前一天，
+     * 裁完不足一周的直接丢弃。保证返回的列表一定能构造出 [CalendarSource]。
+     */
+    internal fun normalizeTerms(terms: List<CalendarTerm>): List<CalendarTerm> {
+        val seen = mutableSetOf<String>()
+        val deduped = terms
+            .filter { seen.add(it.id) }
+            .sortedBy { it.start }
+        val out = mutableListOf<CalendarTerm>()
+        for (term in deduped) {
+            val next = deduped.firstOrNull { it.start.isAfter(term.start) }
+            if (next == null) {
+                out += term
+                continue
+            }
+            val weeks = (java.time.temporal.ChronoUnit.DAYS.between(term.start, next.start) / 7)
+                .toInt()
+                .coerceAtMost(term.weeks)
+            if (weeks >= 1) {
+                out += term.copy(weeks = weeks)
+            }
+        }
+        // 裁剪后仍可能与前一项重叠（例如同一天开始但不同 id 的重复学期）。
+        return out.filterIndexed { index, term ->
+            index == 0 || out[index - 1].end.isBefore(term.start)
+        }
     }
 
     private fun parseGatewayXnXqItem(obj: JsonObject): CalendarTerm? {
@@ -171,9 +215,12 @@ class GatewayCalendarReadout(
     }
 
     private fun buildBoard(query: CalendarQuery, terms: List<CalendarTerm>): Readout<CalendarBoard> {
+        val source = runCatching { CalendarSource(terms = terms) }.getOrNull()
+            ?: return Readout.Failed(ReadoutReason.CORRUPT)
         return CalendarBoardBuilder.build(
-            feed = CalendarFeed.Loaded(source = CalendarSource(terms = terms), age = Duration.ZERO),
+            feed = CalendarFeed.Loaded(source = source, age = Duration.ZERO),
             query = query,
+            courses = safeCourses(),
             ttl = Duration.ofMillis(ttlMillis),
         )
     }
@@ -183,12 +230,18 @@ class GatewayCalendarReadout(
         terms: List<CalendarTerm>,
         ageMillis: Long,
     ): Readout<CalendarBoard> {
+        val source = runCatching { CalendarSource(terms = terms) }.getOrNull()
+            ?: return Readout.Failed(ReadoutReason.CORRUPT)
         return CalendarBoardBuilder.build(
-            feed = CalendarFeed.Loaded(source = CalendarSource(terms = terms), age = Duration.ofMillis(ageMillis)),
+            feed = CalendarFeed.Loaded(source = source, age = Duration.ofMillis(ageMillis)),
             query = query,
+            courses = safeCourses(),
             ttl = Duration.ofMillis(ttlMillis),
         )
     }
+
+    private fun safeCourses(): CalendarCourseSource =
+        runCatching { coursesFor() }.getOrDefault(CalendarCourseSource.NONE)
 
     private fun readCache(): Pair<Long, List<CalendarTerm>>? = synchronized(lock) {
         if (!cacheFile.isFile) return null
@@ -203,7 +256,10 @@ class GatewayCalendarReadout(
                 )
             }
             if (terms.isEmpty()) return null
-            dto.fetchedAtEpochMillis to terms
+            // 旧版本可能落盘过重叠/重复学期：读出来先校验，坏缓存当没有缓存处理。
+            val normalized = normalizeTerms(terms)
+            runCatching { CalendarSource(terms = normalized) }.getOrNull() ?: return null
+            dto.fetchedAtEpochMillis to normalized
         } catch (_: Exception) {
             null
         }
@@ -231,5 +287,11 @@ class GatewayCalendarReadout(
     companion object {
         const val PATH_CALENDAR: String = "/oaCampus/sc/getXnXq.do"
         const val DEFAULT_TTL_MILLIS: Long = 24L * 60L * 60L * 1000L
+
+        /** 安全读取本地已同步课表：没同步或缓存损坏都退回空来源，不影响校历本身。 */
+        private fun localSemesterCourses(context: Context): CalendarCourseSource {
+            val cached = runCatching { SemesterCache(context).load() }.getOrNull() ?: return CalendarCourseSource.NONE
+            return SemesterCalendarCourses(cached.schedule)
+        }
     }
 }

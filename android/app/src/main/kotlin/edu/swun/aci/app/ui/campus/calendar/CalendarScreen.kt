@@ -99,9 +99,22 @@ fun CalendarScreen(
         mutableStateOf<Readout<CalendarBoard>?>(null)
     }
     val syncReadout = remember(state, reloadToken, reloadSignal, build) { build(state.toQuery()) }
-    androidx.compose.runtime.LaunchedEffect(state.month, state.termId, reloadToken, reloadSignal, buildAsync) {
+    androidx.compose.runtime.LaunchedEffect(
+        state.month,
+        state.selected,
+        state.termId,
+        reloadToken,
+        reloadSignal,
+        buildAsync,
+    ) {
         if (buildAsync != null) {
-            asyncReadout = buildAsync(state.toQuery())
+            asyncReadout = try {
+                buildAsync(state.toQuery())
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                Readout.Failed(edu.swun.aci.campus.ReadoutReason.TRANSPORT)
+            }
         }
     }
     val readout = asyncReadout ?: syncReadout

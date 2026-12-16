@@ -167,11 +167,17 @@ class SessionEmptyRoomSource(
             return mask
         }
 
-        private fun academicYearAndTerm(date: LocalDate): Pair<String, String> =
-            if (date.monthValue >= 8) {
-                date.year.toString() to "3"
-            } else {
-                (date.year - 1).toString() to "12"
+        /**
+         * 学年学期编码：`xnm` 是学年起始年份，`xqm` 是学期（3 = 秋季，12 = 春季）。
+         *
+         * 8 月到次年 1 月都属于当年秋季学期（1 月是秋季期末），
+         * 2 月到 7 月属于上一年开学的春季学期。
+         */
+        internal fun academicYearAndTerm(date: LocalDate): Pair<String, String> =
+            when {
+                date.monthValue >= 8 -> date.year.toString() to "3"
+                date.monthValue == 1 -> (date.year - 1).toString() to "3"
+                else -> (date.year - 1).toString() to "12"
             }
     }
 }

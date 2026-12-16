@@ -3,8 +3,10 @@ package edu.swun.aci.campus.scores
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -145,5 +147,39 @@ class ScorePayloadParserTest {
             json("""{"published":true,"items":[{"credit":4,"score":80}]}"""),
         )
         assertInstanceOf(ScoreFetch.NoData::class.java, allBad)
+    }
+
+    @Test
+    fun `等级制成绩保留为已出分而不是被丢弃`() {
+        val fetch = ScorePayloadParser.parse(
+            term,
+            json(
+                """
+                {
+                  "published": true,
+                  "items": [
+                    {"courseName":"体育","credit":1,"score":"优"},
+                    {"courseName":"形势与政策","credit":1,"score":"合格"},
+                    {"courseName":"军事理论","credit":2,"score":"不合格"},
+                    {"courseName":"英语口语","credit":2,"score":"A"},
+                    {"courseName":"实验","credit":1,"score":"-"}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val ok = assertInstanceOf(ScoreFetch.Ok::class.java, fetch)
+        assertEquals(5, ok.courses.size)
+        assertEquals("优", ok.courses[0].grade)
+        assertNull(ok.courses[0].score)
+        assertTrue(ok.courses[0].isScored)
+        assertEquals("合格", ok.courses[1].grade)
+        assertEquals("不合格", ok.courses[2].grade)
+        assertEquals("A", ok.courses[3].grade)
+        // 横线仍然是未出分，不是等级。
+        assertNull(ok.courses[4].grade)
+        assertNull(ok.courses[4].score)
+        assertFalse(ok.courses[4].isScored)
     }
 }

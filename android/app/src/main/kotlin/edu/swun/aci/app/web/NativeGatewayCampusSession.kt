@@ -58,7 +58,16 @@ class NativeGatewayCampusSession(
         }
         var token = tokenProvider()?.trim().orEmpty()
         if (token.isEmpty()) {
-            ssoBridge(false)
+            try {
+                ssoBridge(false)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                return SiteReadiness.NeedsHuman(
+                    HumanReason.SESSION_EXPIRED,
+                    "原生网关桥接失败：${RedactedSummary.scrub(e.javaClass.simpleName)}",
+                )
+            }
             token = tokenProvider()?.trim().orEmpty()
         }
         if (token.isEmpty()) {

@@ -123,4 +123,39 @@ class ScoreBoardTest {
         assertEquals(90.0, board.average!!, 1e-9)
         assertEquals(0.0, board.totalCredits, 1e-9)
     }
+
+    @Test
+    fun `等级成绩算已出分但不参与加权平均`() {
+        val board = ScoreBoard.of(
+            term = term,
+            published = true,
+            courses = listOf(
+                ScoreCourse("高等数学 A", "必修", 5.0, 92.0),
+                ScoreCourse("体育", "必修", 1.0, null, grade = "优"),
+                ScoreCourse("军事理论", "必修", 2.0, null, grade = "合格"),
+            ),
+        )
+
+        // 等级课不进均分，但不被当成未出分，也不被当 0 分拉低均分。
+        assertEquals(92.0, board.average!!, 1e-9)
+        assertEquals(8.0, board.totalCredits, 1e-9)
+        assertEquals(1, board.above90)
+        assertEquals(0, board.pendingCount)
+        assertEquals(3, board.publishedCourses.size)
+    }
+
+    @Test
+    fun `只有等级成绩时均分为空但课程仍算已出分`() {
+        val board = ScoreBoard.of(
+            term = term,
+            published = true,
+            courses = listOf(
+                ScoreCourse("体育", "必修", 1.0, null, grade = "优"),
+            ),
+        )
+
+        assertNull(board.average)
+        assertEquals(0, board.pendingCount)
+        assertEquals(1, board.publishedCourses.size)
+    }
 }

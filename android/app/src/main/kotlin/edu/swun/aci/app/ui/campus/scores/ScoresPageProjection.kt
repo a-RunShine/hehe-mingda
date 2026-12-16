@@ -222,10 +222,12 @@ object ScoresPageProjector {
 
     private fun rowOf(course: ScoreCourse): ScoreRow {
         val score = course.score
+        val grade = course.grade?.takeIf { it.isNotBlank() }
         val status = when {
-            score == null -> "未出分"
-            score >= 60.0 -> "已通过"
-            else -> "未通过"
+            score != null && score >= 60.0 -> "已通过"
+            score != null -> "未通过"
+            grade != null -> if (isFailingGrade(grade)) "未通过" else "已通过"
+            else -> "未出分"
         }
         val meta = listOfNotNull(course.category.takeIf { it.isNotBlank() }, status)
             .joinToString(" · ")
@@ -233,10 +235,22 @@ object ScoresPageProjector {
             name = course.name,
             meta = meta,
             credits = creditsText(course.credits),
-            score = score?.let(::scoreText) ?: "—",
-            tone = scoreTone(score),
+            score = when {
+                score != null -> scoreText(score)
+                grade != null -> grade
+                else -> "—"
+            },
+            tone = when {
+                score != null -> scoreTone(score)
+                grade != null -> if (isFailingGrade(grade)) ScoreTone.LOW else ScoreTone.MID
+                else -> ScoreTone.PENDING
+            },
         )
     }
+
+    private fun isFailingGrade(grade: String): Boolean = grade.trim() in FAILING_GRADES
+
+    private val FAILING_GRADES = setOf("不及格", "不合格", "未通过", "不通过", "F")
 }
 
 /** 分数档位：90 及以上、60–90、60 以下、未出分。 */

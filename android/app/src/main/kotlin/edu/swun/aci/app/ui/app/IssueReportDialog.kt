@@ -68,6 +68,9 @@ fun IssueReportDialog(
     var previewText by remember(baseInput) {
         mutableStateOf(IssueReportBuilder.buildPreviewText(baseInput.copy(includeLocationInfo = false)))
     }
+    // 用户手动编辑过或载入过离线报告后，切换定位勾选不再全量覆盖预览文本。
+    var userEdited by remember(baseInput) { mutableStateOf(false) }
+    var loadedFromPending by remember(baseInput) { mutableStateOf(false) }
     // 已载入但尚未提交的暂存文件：保留到「打开 GitHub Issue」「分享文件」或手动删除后再清理。
     var loadedPending by remember(baseInput) { mutableStateOf<File?>(null) }
     fun clearLoadedPending() {
@@ -117,6 +120,8 @@ fun IssueReportDialog(
                                         // 避免「勾选框显示默认关闭、文本其实带着坐标」。
                                         includeLocation = loaded.contains("- 教室:") ||
                                             loaded.contains("- 坐标:")
+                                        userEdited = false
+                                        loadedFromPending = true
                                         loadedPending = latest
                                         onMessage("已载入离线暂存报告，提交或分享后才会清理该文件")
                                     }
@@ -143,26 +148,27 @@ fun IssueReportDialog(
                     fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(8.dp))
+                fun applyLocationToggle(checked: Boolean) {
+                    includeLocation = checked
+                    if (IssueReportEditPolicy.shouldRebuildPreview(userEdited, loadedFromPending)) {
+                        previewText = IssueReportBuilder.buildPreviewText(
+                            baseInput.copy(includeLocationInfo = checked),
+                        )
+                    } else {
+                        // 已编辑 / 已载入：保留用户内容，不覆盖预览文本。
+                        onMessage("已保留你编辑过的内容；如需更新定位信息，请手动修改预览文本")
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            includeLocation = !includeLocation
-                            previewText = IssueReportBuilder.buildPreviewText(
-                                baseInput.copy(includeLocationInfo = includeLocation),
-                            )
-                        }
+                        .clickable { applyLocationToggle(!includeLocation) }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(
                         checked = includeLocation,
-                        onCheckedChange = { checked ->
-                            includeLocation = checked
-                            previewText = IssueReportBuilder.buildPreviewText(
-                                baseInput.copy(includeLocationInfo = checked),
-                            )
-                        },
+                        onCheckedChange = { checked -> applyLocationToggle(checked) },
                     )
                     Text(
                         "附带定位坐标与教室名（默认关闭）",
@@ -173,7 +179,10 @@ fun IssueReportDialog(
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = previewText,
-                    onValueChange = { previewText = it },
+                    onValueChange = {
+                        previewText = it
+                        userEdited = true
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp, max = 260.dp),
@@ -313,6 +322,17 @@ fun IssueReportDialog(
     DisposableEffect(request.objectId) {
         onDispose { popups.dismiss(request.objectId) }
     }
+}
+
+/**
+ * 切换「附带定位坐标与教室名」时是否重建预览文本。
+ *
+ * 用户手动编辑过或载入过离线报告后，预览里已经是用户确认过的内容，
+ * 这时切换勾选框只改勾选状态，不再全量覆盖文本。
+ */
+internal object IssueReportEditPolicy {
+    fun shouldRebuildPreview(userEdited: Boolean, loadedFromPending: Boolean): Boolean =
+        !userEdited && !loadedFromPending
 }
 
 private fun isNetworkAvailable(context: android.content.Context): Boolean {

@@ -146,4 +146,24 @@ class SessionEmptyRoomSourceTest {
         assertTrue(detail.contains(RedactedSummary.TOKEN_PLACEHOLDER))
         assertTrue(detail.contains(RedactedSummary.TOTP_PLACEHOLDER))
     }
+
+    @Test
+    fun `academic year and term maps january to previous autumn and february to spring`() {
+        assertEquals("2026" to "3", SessionEmptyRoomSource.academicYearAndTerm(LocalDate.of(2027, 1, 10)))
+        assertEquals("2026" to "3", SessionEmptyRoomSource.academicYearAndTerm(LocalDate.of(2026, 12, 9)))
+        assertEquals("2026" to "3", SessionEmptyRoomSource.academicYearAndTerm(LocalDate.of(2026, 8, 31)))
+        assertEquals("2025" to "12", SessionEmptyRoomSource.academicYearAndTerm(LocalDate.of(2026, 2, 23)))
+        assertEquals("2025" to "12", SessionEmptyRoomSource.academicYearAndTerm(LocalDate.of(2026, 7, 1)))
+    }
+
+    @Test
+    fun `january query sends previous academic year and autumn term`() = runBlocking {
+        val pageJson = Json.parseToJsonElement("""{"totalPage":1,"items":[]}""").jsonObject
+        val session = FakeSession { SiteResponse.Ok(200, pageJson, null) }
+        val source = SessionEmptyRoomSource(session, scrub = RedactedSummary::scrub)
+        source.fetch(EmptyRoomQuery(Campus.AIRPORT, LocalDate.of(2027, 1, 10), slot))
+        val fields = (session.requests.single().body as edu.swun.aci.signer.session.RequestBody.Form).fields
+        assertEquals("2026", fields["xnm"])
+        assertEquals("3", fields["xqm"])
+    }
 }

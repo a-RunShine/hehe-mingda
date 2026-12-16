@@ -221,4 +221,34 @@ class ScoresPageProjectionTest {
         assertEquals("90.7", averageText(816.0 / 9.0))
         assertEquals("90.0", averageText(90.0))
     }
+
+    @Test
+    fun `等级制成绩在列表与投影中展示等级文本并算已出分`() {
+        val graded = ScoreBoard.of(
+            term = autumn,
+            published = true,
+            courses = listOf(
+                ScoreCourse("高等数学 A", "必修", 5.0, 92.0),
+                ScoreCourse("体育", "必修", 1.0, null, grade = "优"),
+                ScoreCourse("军事理论", "必修", 2.0, null, grade = "不合格"),
+                ScoreCourse("英语口语", "选修", 2.0, null, grade = "A"),
+            ),
+        )
+        val ui = project(Readout.Fresh(graded))
+
+        assertEquals(ScoresPhase.CONTENT, ui.phase)
+        assertEquals(4, ui.rows.size)
+        assertEquals(
+            ScoreRow("体育", "必修 · 已通过", "1 学分", "优", ScoreTone.MID),
+            ui.rows[1],
+        )
+        assertEquals(
+            ScoreRow("军事理论", "必修 · 未通过", "2 学分", "不合格", ScoreTone.LOW),
+            ui.rows[2],
+        )
+        assertEquals(ScoreRow("英语口语", "选修 · 已通过", "2 学分", "A", ScoreTone.MID), ui.rows[3])
+        // 等级课不算未出分，也不把 0 分带进均分。
+        assertEquals("92.0", ui.overview?.average)
+        assertEquals("10", ui.overview?.credits)
+    }
 }

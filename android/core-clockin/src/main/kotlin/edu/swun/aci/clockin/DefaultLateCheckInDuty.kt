@@ -136,7 +136,7 @@ class DefaultLateCheckInDuty(
         } catch (corrupt: ClockInLedgerCorrupt) {
             return handleCorruptLedger(today, now, point, corrupt)
         }
-        if (existing != null) return resumeFromLedger(existing, today, now)
+        if (existing != null) return resumeFromLedger(existing, today, now, point)
 
         return submitNow(today, now, point)
     }
@@ -298,10 +298,11 @@ class DefaultLateCheckInDuty(
         entry: ClockInLedgerEntry,
         today: LocalDate,
         now: LocalDateTime,
+        point: ClockInPoint,
     ): ClockInOutcome = when (entry.phase) {
         ClockInPhase.ATTEMPTING -> {
             runLog.append("晚打卡：发现未完成的 Attempting，先核验记录")
-            retryAfterVerify(entry, today, now, "进程中断后核验到记录")
+            retryAfterVerify(entry, today, now, point, "进程中断后核验到记录")
         }
         ClockInPhase.VERIFIED -> ClockInOutcome.AlreadyDone
         ClockInPhase.SUBMITTED -> {
@@ -325,7 +326,7 @@ class DefaultLateCheckInDuty(
         ClockInPhase.FAILED -> when (entry.result) {
             ClockInResult.TRANSPORT_FAILED -> {
                 runLog.append("晚打卡：上轮传输失败，先核验再决定是否补提")
-                retryAfterVerify(entry, today, now, "传输失败后核验到记录，已落上")
+                retryAfterVerify(entry, today, now, point, "传输失败后核验到记录，已落上")
             }
             ClockInResult.BUSINESS_REJECTED -> ClockInOutcome.NeedsHuman(
                 ClockInHumanReason.BUSINESS_REJECTED,
@@ -350,6 +351,7 @@ class DefaultLateCheckInDuty(
         entry: ClockInLedgerEntry,
         today: LocalDate,
         now: LocalDateTime,
+        point: ClockInPoint,
         verifiedDetail: String,
     ): ClockInOutcome {
         val record = safeVerify(today)
@@ -365,7 +367,8 @@ class DefaultLateCheckInDuty(
             return ClockInOutcome.Submitted(record)
         }
         runLog.append("晚打卡：核验无记录且服务端未打卡，允许再次提交")
-        return submitNow(today, now, entry.point)
+        // 补提使用本轮最新校验通过的点位（用户可能已经换点），不能沿用旧账本里的点位。
+        return submitNow(today, now, point)
     }
 
     /** `code == 0` 之后必须核验；核验不到不显示成功。 */

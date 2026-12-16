@@ -132,8 +132,18 @@ class LateCheckInSheetActions(
         fun messageFor(report: LateCheckInRuntime.SyncReport): String = when (report) {
             LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
             is LateCheckInRuntime.SyncReport.Scheduled ->
-                "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
-            LateCheckInRuntime.SyncReport.StartedNow -> "正在执行今天的晚打卡"
+                if (report.exactAlarmGranted) {
+                    "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
+                } else {
+                    "已排定 " + report.nextStartAt.toLocalTime() +
+                        " 自动开始轮询，但未授精确闹钟权限，可能延迟"
+                }
+            is LateCheckInRuntime.SyncReport.StartedNow ->
+                if (report.exactAlarmGranted) {
+                    "正在执行今天的晚打卡"
+                } else {
+                    "正在执行今天的晚打卡，但未授精确闹钟权限，明天可能延迟"
+                }
             is LateCheckInRuntime.SyncReport.Unavailable ->
                 if (report.reason == ClockInUnavailable.WINDOW_ABSENT) {
                     "今天没有晚打卡时段"

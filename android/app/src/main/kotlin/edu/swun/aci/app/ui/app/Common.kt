@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +36,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.PathParser
+
+/** 悬浮胶囊底栏占用的统一高度：底栏自身 64dp + 上下外边距 14dp，再留 26dp 余量。 */
+const val BottomBarSafeHeightDp: Int = 104
+
+/**
+ * 滚动页底部的统一安全内边距（Spec #41）：避让悬浮胶囊与系统导航条。
+ *
+ * 首页、课表、我的都调这一处，不再各页手写固定高度；换底栏高度只改这里。
+ */
+@Composable
+fun BottomBarSafeSpacer() {
+    Spacer(
+        Modifier
+            .navigationBarsPadding()
+            .height(BottomBarSafeHeightDp.dp),
+    )
+}
 
 /** 轻量文字按钮的点击修饰（默认涟漪，便于看出「可点」）。 */
 fun Modifier.androidClickable(onClick: () -> Unit): Modifier = clickable(onClick = onClick)

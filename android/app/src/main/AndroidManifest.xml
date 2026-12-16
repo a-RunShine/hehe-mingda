@@ -34,6 +34,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="民大,Hehe"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.SwunAci">
 
         <!-- singleTop：点通知深链回到已打开的主界面时复用同一个实例并走 onNewIntent，

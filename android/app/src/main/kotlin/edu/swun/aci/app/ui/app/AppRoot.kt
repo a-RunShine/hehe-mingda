@@ -2,6 +2,8 @@ package edu.swun.aci.app.ui.app
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -710,77 +712,82 @@ fun AppRoot(
                         val contentBackdrop = rememberLayerBackdrop()
                         Box(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
-                            when (tab) {
-                                MainTab.HOME -> HomeScreen(
-                                    state = state.home,
-                                    username = state.username,
-                                    onToggleDuty = actions::onToggleDuty,
-                                    onOpenSchedule = { actions.onSelectTab(MainTab.SCHEDULE) },
-                                    onOpenTodayCourse = actions::onOpenTodayCourse,
-                                    onHomeWarning = actions::onHomeWarning,
-                                    onWarningSheetChange = { homeWarningSheetOpen = it },
-                                    onOpenSignFailures = showSignFailures,
-                                    onToggleClockIn = actions::onToggleClockIn,
-                                    onRefreshClockInHome = actions::onRefreshClockInHome,
-                                    onOpenClockInVerify = actions::onOpenLogin,
-                                    onOpenBus = { meSubStack.clear(); meSubStack.add(MeSub.BUS) },
-                                    onOpenEmptyRooms = { roomsOpen = true },
-                                    onOpenScores = { scoresOpen = true },
-                                    onOpenCalendar = { calendarOpen = true },
-                                    onDockCardStub = {
-                                        snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
-                                    },
-                                    guideResidual = guidePlan.residual,
-                                    onResumeGuide = { guideResumeRequest++ },
-                                )
-                                MainTab.SCHEDULE -> ScheduleScreen(
-                                    semester = state.semester,
-                                    week = state.viewWeek,
-                                    maxWeek = state.maxWeek,
-                                    todayIndex = state.todayIndex,
-                                    currentWeek = state.currentWeek,
-                                    syncing = state.syncing,
-                                    termName = state.termName,
-                                    days = if (state.showWeekend) 7 else 5,
-                                    failureRows = signFailure.list.rows,
-                                    onOpenSignFailures = showSignFailures,
-                                    onWeekChange = actions::onWeekChange,
-                                    onJumpToday = { actions.onWeekChange(state.currentWeek) },
-                                    onOpenCourse = actions::onOpenCourse,
-                                    onOpenEmptyRooms = { roomsOpen = true },
-                                )
-                                MainTab.ME -> MeScreen(
-                                    username = state.username,
-                                    studentName = state.studentName,
-                                    studentClass = state.studentClass,
-                                    syncing = state.syncing,
-                                    lastSyncText = state.lastSyncText,
-                                    termName = state.termName,
-                                    maxWeek = state.maxWeek,
-                                    versionName = state.versionName,
-                                    buildDate = state.buildDate,
-                                    permGranted = state.permGranted,
-                                    rooms = state.rooms,
-                                    widgetCount = widgetInventory.total,
-                                    dutyEnabled = state.home.dutyEnabled,
-                                    appearance = state.appearance,
-                                    onAccount = actions::onOpenLogin,
-                                    accountFocus = accountEntryFocus,
-                                    onOpenGuard = { meSubStack.clear(); meSubStack.add(MeSub.GUARD) },
-                                    onOpenPerms = { meSubStack.clear(); meSubStack.add(MeSub.PERMS) },
-                                    onOpenSim = { meSubStack.clear(); meSubStack.add(MeSub.SIM) },
-                                    onOpenRooms = { meSubStack.clear(); meSubStack.add(MeSub.ROOMS) },
-                                    onOpenSemesterInsight = {
-                                        meSubStack.clear(); meSubStack.add(MeSub.SEMESTER_INSIGHT)
-                                    },
-                                    onOpenTConfig = { meSubStack.clear(); meSubStack.add(MeSub.TCONFIG) },
-                                    onOpenLog = { meSubStack.clear(); meSubStack.add(MeSub.LOG) },
-                                    onOpenWidgets = { meWidgetSheetOpen = true },
-                                    onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
-                                    onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
-                                    pickupCodeEntryVisible = pickupCodeEntryVisible,
-                                    onOpenPickupCode = { pickupCodeOpen = true },
-                                )
+                            val reducedMotion = rememberReducedMotion()
+                            TopTabHost(tab = tab, reducedMotion = reducedMotion) { currentTab ->
+                                when (currentTab) {
+                                    MainTab.HOME -> HomeScreen(
+                                        state = state.home,
+                                        username = state.username,
+                                        onToggleDuty = actions::onToggleDuty,
+                                        onOpenSchedule = { actions.onSelectTab(MainTab.SCHEDULE) },
+                                        onOpenTodayCourse = actions::onOpenTodayCourse,
+                                        onHomeWarning = actions::onHomeWarning,
+                                        onWarningSheetChange = { homeWarningSheetOpen = it },
+                                        onOpenSignFailures = showSignFailures,
+                                        onToggleClockIn = actions::onToggleClockIn,
+                                        onRefreshClockInHome = actions::onRefreshClockInHome,
+                                        onOpenClockInVerify = actions::onOpenLogin,
+                                        onOpenBus = { meSubStack.clear(); meSubStack.add(MeSub.BUS) },
+                                        onOpenEmptyRooms = { roomsOpen = true },
+                                        onOpenScores = { scoresOpen = true },
+                                        onOpenCalendar = { calendarOpen = true },
+                                        onDockCardStub = {
+                                            snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
+                                        },
+                                        guideResidual = guidePlan.residual,
+                                        onResumeGuide = { guideResumeRequest++ },
+                                    )
+                                    MainTab.SCHEDULE -> ScheduleScreen(
+                                        semester = state.semester,
+                                        week = state.viewWeek,
+                                        maxWeek = state.maxWeek,
+                                        todayIndex = state.todayIndex,
+                                        currentWeek = state.currentWeek,
+                                        syncing = state.syncing,
+                                        termName = state.termName,
+                                        days = if (state.showWeekend) 7 else 5,
+                                        failureRows = signFailure.list.rows,
+                                        onOpenSignFailures = showSignFailures,
+                                        onWeekChange = actions::onWeekChange,
+                                        onJumpToday = { actions.onWeekChange(state.currentWeek) },
+                                        onOpenCourse = actions::onOpenCourse,
+                                        onOpenEmptyRooms = { roomsOpen = true },
+                                    )
+                                    MainTab.ME -> MeScreen(
+                                        username = state.username,
+                                        studentName = state.studentName,
+                                        studentClass = state.studentClass,
+                                        syncing = state.syncing,
+                                        lastSyncText = state.lastSyncText,
+                                        termName = state.termName,
+                                        maxWeek = state.maxWeek,
+                                        versionName = state.versionName,
+                                        buildDate = state.buildDate,
+                                        permGranted = state.permGranted,
+                                        rooms = state.rooms,
+                                        widgetCount = widgetInventory.total,
+                                        dutyEnabled = state.home.dutyEnabled,
+                                        appearance = state.appearance,
+                                        onAccount = { meSubStack.clear(); meSubStack.add(MeSub.ACCOUNT) },
+                                        accountFocus = accountEntryFocus,
+                                        onOpenGuard = { meSubStack.clear(); meSubStack.add(MeSub.GUARD) },
+                                        onOpenPerms = { meSubStack.clear(); meSubStack.add(MeSub.PERMS) },
+                                        onOpenSim = { meSubStack.clear(); meSubStack.add(MeSub.SIM) },
+                                        onOpenRooms = { meSubStack.clear(); meSubStack.add(MeSub.ROOMS) },
+                                        onOpenSemesterInsight = {
+                                            meSubStack.clear(); meSubStack.add(MeSub.SEMESTER_INSIGHT)
+                                        },
+                                        onOpenTConfig = { meSubStack.clear(); meSubStack.add(MeSub.TCONFIG) },
+                                        onOpenLog = { meSubStack.clear(); meSubStack.add(MeSub.LOG) },
+                                        onOpenWidgets = { meWidgetSheetOpen = true },
+                                        onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
+                                        onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
+                                        pickupCodeEntryVisible = pickupCodeEntryVisible,
+                                        debugBuild = pickupCodeEntryVisible,
+                                        onOpenPickupCode = { pickupCodeOpen = true },
+                                    )
+                            
+                                }
                             }
                             }
                             BottomBar(
@@ -817,20 +824,45 @@ fun AppRoot(
                     }
                 }
 
-                if (meSubStack.isNotEmpty() && state.loggedIn) {
-                    val sub = meSubStack.last()
-                    val parent = meSubStack.getOrNull(meSubStack.size - 2)
-                    BackHandler {
-                        if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
+                // 二级页：统一水平 Shared Axis 转场（返回镜像），并接预测性返回（Spec #41）。
+                val backGesture = remember { BackGestureState() }
+                val secondaryReducedMotion = rememberReducedMotion()
+                val popSub: () -> Unit = {
+                    if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
+                }
+                val secondaryFrame = if (meSubStack.isNotEmpty() && state.loggedIn) {
+                    SecondaryFrame(meSubStack.last(), meSubStack.size)
+                } else {
+                    null
+                }
+                if (secondaryFrame != null) {
+                    // 预测性返回：手势进度驱动当前二级页横向回退；取消时归零，松手后执行返回。
+                    PredictiveBackHandler(enabled = true) { flow ->
+                        try {
+                            flow.collect { event ->
+                                backGesture.update(event.progress)
+                            }
+                            backGesture.reset()
+                            popSub()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            backGesture.reset()
+                            throw cancelled
+                        }
                     }
+                }
+                SecondaryPageHost(
+                    frame = secondaryFrame,
+                    reducedMotion = secondaryReducedMotion,
+                    backProgress = if (secondaryReducedMotion) 0f else backGesture.progress,
+                    modifier = Modifier.fillMaxSize(),
+                ) { sub ->
+                    val parent = meSubStack.getOrNull(meSubStack.size - 2)
                     MeSubPage(
                         sub = sub,
                         // 校车从首页图标坞进入，返回目标就是首页；其余二级页仍回「我的」。
                         backLabel = parent?.title
                             ?: if (sub == MeSub.BUS) "首页" else "我的",
-                        onBack = {
-                            if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
-                        },
+                        onBack = popSub,
                         content = { meSubContent(sub, { next -> meSubStack.add(next) }, {
                             meSubStack.clear()
                             actions.onSelectTab(MainTab.HOME)
@@ -1208,6 +1240,8 @@ internal fun BottomBar(
     modifier: Modifier = Modifier,
 ) {
     val nav = remember { PillNavState(selected.ordinal.toFloat()) }
+    // 系统「移除 / 减弱动画」开启时：胶囊底块直接切到新位置，不跑弹簧（Spec #41）。
+    val reducedMotion = rememberReducedMotion()
     val density = LocalDensity.current
     val glass = AppColors.Glass
     val liquid = glassRenderMode(Build.VERSION.SDK_INT) == GlassRenderMode.LIQUID
@@ -1217,7 +1251,10 @@ internal fun BottomBar(
     // 外部切页（首页点「全部」、返回键等）也要把药丸送过去
     LaunchedEffect(selected) {
         val want = selected.ordinal.toFloat()
-        if (nav.target != want) nav.to(want)
+        if (nav.target != want) {
+            nav.to(want)
+            if (reducedMotion) nav.jumpTo(want)
+        }
     }
     // 一次 kick 跑一段 60fps 物理，静止后自己停，不常驻 rAF
     LaunchedEffect(nav.kick) { runPillFrames(nav) }
@@ -1448,15 +1485,13 @@ internal fun BottomBar(
                                 onDragStart = {
                                     nav.drag = true
                                     nav.pressTarget = 1f
-                                    nav.vel = 0f
+                                    nav.grab(nav.v)
                                     nav.kick++
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
-                                    nav.v = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
-                                    nav.target = nav.v
-                                    // 每帧位移换成「档/秒」：挤压形变只关心方向与大小
-                                    nav.vel = dragAmount / tabPx * 60f
+                                    val next = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
+                                    nav.dragTo(next, dragAmount / tabPx * 60f)
                                 },
                                 onDragEnd = {
                                     nav.drag = false
@@ -1514,8 +1549,9 @@ internal fun BottomBar(
  * 水平位置读在 `offset` 里，布局坐标跟着药丸走；缩放读在 `graphicsLayer`，裁切读在 `drawWithContent`。
  */
 private class PillNavState(initial: Float) {
+    /** 低过冲弹簧的唯一参数来源：[NavMotionTokens]（Spec #41）。 */
+    private val spring = PillSpring(initial)
     var v by mutableFloatStateOf(initial)
-    var target by mutableFloatStateOf(initial)
     /** 档/秒。 */
     var vel by mutableFloatStateOf(0f)
     var press by mutableFloatStateOf(0f)
@@ -1525,17 +1561,40 @@ private class PillNavState(initial: Float) {
     /** 每次自增就重开一段物理帧循环（静止后循环会自己退出）。 */
     var kick by mutableIntStateOf(0)
 
+    val target: Float get() = spring.target
+
+    /** 目标可随时改写：保留脚下位置与速度，快切无缝打断。 */
     fun to(value: Float) {
-        target = value
+        spring.retarget(value)
         kick++
     }
 
-    /** 一帧：弹簧 + 按压缓动（原型 `s.press += (pressT-press)*.25` 是 60fps 口径）。 */
+    /** 减弱动画：直接落到目标，不播任何弹簧帧。 */
+    fun jumpTo(value: Float) {
+        spring.retarget(value)
+        spring.snap()
+        v = spring.position
+        vel = 0f
+    }
+
+    fun grab(position: Float) {
+        spring.grab(position)
+        spring.dragTo(position, vel)
+        v = position
+    }
+
+    fun dragTo(position: Float, velocityPerSecond: Float) {
+        spring.dragTo(position, velocityPerSecond)
+        v = position
+        vel = velocityPerSecond
+    }
+
+    /** 一帧：低过冲弹簧 + 按压缓动（原型 `s.press += (pressT-press)*.25` 是 60fps 口径）。 */
     fun step(dt: Float) {
+        spring.step(dt)
         if (!drag) {
-            val accel = 320f * (target - v) - 28f * vel
-            vel += accel * dt
-            v += vel * dt
+            v = spring.position
+            vel = spring.velocity
         }
         val k = 1f - Math.pow(0.75, (dt * 60f).toDouble()).toFloat()
         press += (pressTarget - press) * k
@@ -1543,12 +1602,12 @@ private class PillNavState(initial: Float) {
 
     fun settled(): Boolean =
         !drag &&
-            kotlin.math.abs(target - v) < 5e-4f &&
-            kotlin.math.abs(vel) < 5e-4f &&
+            spring.settled() &&
             kotlin.math.abs(pressTarget - press) < 1e-3f
 
     fun snap() {
-        v = target
+        spring.snap()
+        v = spring.position
         vel = 0f
         press = pressTarget
     }

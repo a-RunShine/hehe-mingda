@@ -422,9 +422,8 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
         TodaySection(state, onOpenSchedule, onOpenTodayCourse)
-        // 底部：系统导航条 + 104dp。底栏自己还占 navigationBarsPadding + 74dp，
-        // 只留 104dp 时，三键导航会把最后一项压在玻璃下面。
-        Spacer(Modifier.navigationBarsPadding().height(104.dp))
+        // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
+        BottomBarSafeSpacer()
     }
     }
 }

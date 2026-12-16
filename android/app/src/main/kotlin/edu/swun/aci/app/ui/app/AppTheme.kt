@@ -42,6 +42,9 @@ object AppColors {
     val Line: Color get() = p.line
     val Sel: Color get() = p.sel
 
+    /** 列表行按压涟漪色（#41）。 */
+    val PressRipple: Color get() = p.pressRipple
+
     /** 弹层外投影色。 */
     val Shadow: Color get() = p.shadow
 

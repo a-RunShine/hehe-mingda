@@ -36,6 +36,8 @@ data class AppPalette(
     val cardShadowBase: Color,
     /** 中性选中底（头像底、分组底）。 */
     val sel: Color,
+    /** 列表行按压涟漪色（#41）：贴合圆角边界的浅墨 / 深色下的浅白。 */
+    val pressRipple: Color,
 
     // 五档墨色
     val ink: Color,
@@ -436,6 +438,7 @@ object Palettes {
         raised = Color(0xFFFFFFFF),
         line = Color(0xFFE8EBF0),
         sel = Color(0xFFEEF1F6),
+        pressRipple = Color(0x1F101318),
         shadow = Color(0x33101318),
         cardShadowAmbient = Color(0x140F1218),
         cardShadowSpot = Color(0x260F1218),
@@ -653,6 +656,7 @@ object Palettes {
         raised = Color(0xFF2A2323),
         line = Color(0xFF332B2B),
         sel = Color(0xFF2A2323),
+        pressRipple = Color(0x2EFFFFFF),
         shadow = Color(0x66101010),
         // 卡片投影跟 shadow 的深色口径：同一档黑，浅色下是冷墨色，深色下是中性黑。
         cardShadowAmbient = Color(0x1A101010),

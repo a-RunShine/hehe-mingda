@@ -1,0 +1,104 @@
+package edu.swun.aci.app.ui.app
+
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 导航动效策略令牌（Spec #41）：时长落在 180–260ms、低过冲弹簧、
+ * 顶层 Fade Through / 二级页水平 Shared Axis 选型、减弱动画直接切换、
+ * 胶囊物理状态在连续打断下目标可切换并收敛。
+ */
+class NavMotionPolicyTest {
+
+    @Test
+    fun `顶层三页切换选 Fade Through 且时长落在 180 到 260 毫秒`() {
+        val spec = NavMotionPolicy.topTab(reducedMotion = false)
+        assertEquals(NavMotionKind.FADE_THROUGH, spec.kind)
+        assertTrue("进入时长 ${spec.enterMs} 应在 180–260ms", spec.enterMs in 180..260)
+        assertTrue("退出时长 ${spec.exitMs} 应在 180–260ms", spec.exitMs in 180..260)
+        assertEquals(0, spec.direction)
+    }
+
+    @Test
+    fun `二级页进入与返回都是水平 Shared Axis 且方向镜像`() {
+        val forward = NavMotionPolicy.secondaryPage(reducedMotion = false, forward = true)
+        val back = NavMotionPolicy.secondaryPage(reducedMotion = false, forward = false)
+        assertEquals(NavMotionKind.SHARED_AXIS_X, forward.kind)
+        assertEquals(NavMotionKind.SHARED_AXIS_X, back.kind)
+        assertEquals(1, forward.direction)
+        assertEquals(-1, back.direction)
+        assertTrue(forward.enterMs in 180..260)
+        assertTrue(back.exitMs in 180..260)
+        // 往返时长对称，返回是前进的镜像。
+        assertEquals(forward.enterMs, back.exitMs)
+        assertEquals(forward.exitMs, back.enterMs)
+    }
+
+    @Test
+    fun `减弱动画时顶层与二级页统一直接切换`() {
+        val top = NavMotionPolicy.topTab(reducedMotion = true)
+        val forward = NavMotionPolicy.secondaryPage(reducedMotion = true, forward = true)
+        val back = NavMotionPolicy.secondaryPage(reducedMotion = true, forward = false)
+        for (spec in listOf(top, forward, back)) {
+            assertEquals(NavMotionKind.INSTANT, spec.kind)
+            assertEquals(0, spec.enterMs)
+            assertEquals(0, spec.exitMs)
+            assertEquals(1f, spec.enterScale, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `胶囊弹簧是低过冲的欠阻尼参数`() {
+        val stiffness = NavMotionTokens.PillStiffness
+        val damping = NavMotionTokens.PillDamping
+        val dampingRatio = damping / (2f * kotlin.math.sqrt(stiffness))
+        assertTrue("阻尼比 $dampingRatio 应在 0.7–1.0（低回弹、不抖）", dampingRatio in 0.7f..1.0f)
+        // 过冲量：欠阻尼弹簧第一次过冲不超过目标距离的 15%。
+        val overshoot = kotlin.math.exp(-dampingRatio * kotlin.math.PI / kotlin.math.sqrt(1f - dampingRatio * dampingRatio))
+        assertTrue("首次过冲 $overshoot 应小于 0.15", overshoot < 0.15f)
+    }
+
+    @Test
+    fun `胶囊底块能收敛到目标`() {
+        val spring = PillSpring(0f)
+        spring.retarget(2f)
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(2f, spring.position, 0.01f)
+    }
+
+    @Test
+    fun `快速连续点击时目标可无缝改写且位置速度连续`() {
+        val spring = PillSpring(0f)
+        spring.retarget(2f)
+        repeat(8) { spring.step(1f / 60f) }
+        val posBefore = spring.position
+        val velBefore = spring.velocity
+        assertTrue("应该已经离开起点", posBefore > 0f)
+        // 半路改目标到 1：位置和速度不重置，从脚下继续。
+        spring.retarget(1f)
+        assertEquals(posBefore, spring.position, 0.0001f)
+        assertEquals(velBefore, spring.velocity, 0.0001f)
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(1f, spring.position, 0.01f)
+    }
+
+    @Test
+    fun `拖拽期间弹簧不抢位置_释放后回到目标`() {
+        val spring = PillSpring(0f)
+        spring.grab(0.4f)
+        spring.dragTo(0.8f, 3f)
+        spring.step(1f / 60f)
+        assertEquals(0.8f, spring.position, 0.0001f)
+        assertFalse(spring.settled())
+        spring.release(2f)
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(2f, spring.position, 0.01f)
+        assertTrue(abs(spring.velocity) < 0.001f)
+    }
+}

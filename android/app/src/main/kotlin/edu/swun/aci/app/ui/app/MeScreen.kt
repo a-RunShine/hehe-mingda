@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,15 +20,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,13 +44,12 @@ import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 
 /**
- * 「我的」：身份条 + 三组功能卡 + 底部版本行，照 0.2.0 原型的值右置版
+ * 「我的」：身份条 + 一级入口卡 + 「高级 / 排障」折叠入口 + 底部版本行，照 0.2.0 原型的值右置版
  * （`docs/prototype-0.2.0/index.html` 的 `.mehead` / `.label` / `.card` / `.row`）。
  *
- * 每行只有一段话：左边标题、右边状态值、行尾箭头。没有图标块、没有副标题，
- * 状态藏在第二行的问题就没了，整页也因此一屏能看完三组。
- *
- * 「写什么字、用什么颜色」全部由 [MeRowProjector] 决定，这里只负责画。
+ * 「哪几项可见、在哪个分组、写什么字、用什么颜色」全部由 [MeRowProjector] 决定，这里只负责画。
+ * 正式包一级页固定 7 项，教学楼位置 / 记录日志 / 桌面小组件收进默认收起的「高级 / 排障」，
+ * 测试模拟与快递驿站只在调试包出现（Spec #41）。
  */
 @Composable
 fun MeScreen(
@@ -78,9 +80,11 @@ fun MeScreen(
     onOpenWidgets: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
-    /** 取件码原型入口：只有 debuggable 包为 true，release 包不出现这一行。 */
+    /** 取件码原型入口：只有 debuggable 包才会出现测试模拟与快递驿站两行。 */
     pickupCodeEntryVisible: Boolean = false,
     onOpenPickupCode: () -> Unit = {},
+    /** 「是否调试包」这一个事实同时决定入口可见性；默认沿用取件码入口的同一份判定。 */
+    debugBuild: Boolean = pickupCodeEntryVisible,
 ) {
     val facts = MeFacts(
         syncing = syncing,
@@ -91,9 +95,33 @@ fun MeScreen(
         maxWeek = maxWeek,
         widgetCount = widgetCount,
         appearance = appearance,
+        debugBuild = debugBuild,
     )
     val projection = remember(facts) { MeRowProjector.project(facts) }
-    fun row(id: MeRowId): MeRow = projection.rows.first { it.id == id }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
+
+    val rowActions: Map<MeRowId, () -> Unit> = mapOf(
+        MeRowId.ACCOUNT to onAccount,
+        MeRowId.DUTY to onOpenGuard,
+        MeRowId.PERMS to onOpenPerms,
+        MeRowId.TIMETABLE to onOpenTConfig,
+        MeRowId.SEMESTER_INSIGHT to onOpenSemesterInsight,
+        MeRowId.APPEARANCE to onOpenAppearance,
+        MeRowId.ABOUT to onOpenAbout,
+        MeRowId.ROOMS to onOpenRooms,
+        MeRowId.LOG to onOpenLog,
+        MeRowId.WIDGETS to onOpenWidgets,
+        MeRowId.SIM to onOpenSim,
+        MeRowId.PICKUP to onOpenPickupCode,
+    )
+    val rowModifiers: Map<MeRowId, Modifier> = mapOf(
+        // 功能引导第 4 步：入口行与值守二级页的总开关都挂同一个锚点，二级页打开时后者压过这里。
+        MeRowId.DUTY to Modifier.guideAnchor(GuideStep.DUTY.id),
+        // 功能引导第 3 步：只挂锚点，引导自己决定何时把用户带到这里。
+        MeRowId.PERMS to Modifier.guideAnchor(GuideStep.PERMISSIONS.id),
+        // 功能引导第 2 步：位置项在折叠区里，仍只挂锚点。
+        MeRowId.ROOMS to Modifier.guideAnchor(GuideStep.LOCATION.id),
+    )
 
     // 身份位：原型是「姓名 + 学号 · 班级」，姓名取不到才退回学号当主行。
     val identityName = studentName.ifBlank { username }
@@ -146,67 +174,57 @@ fun MeScreen(
                 ConnPill(projection.connection)
             }
 
-            // 值守
-            MeLabel("值守")
+            // 一级页：固定 7 项，从投影里逐项取，页面不再自己判断顺序。
+            MeLabel("常用")
             MeGroup {
-                MeRow(
-                    row(MeRowId.DUTY),
-                    divider = false,
-                    // 功能引导第 4 步：入口行与值守二级页的总开关都挂同一个锚点，
-                    // 二级页打开时后者压过这里。
-                    modifier = Modifier.guideAnchor(GuideStep.DUTY.id),
-                    onClick = onOpenGuard,
-                )
-                MeRow(
-                    row(MeRowId.PERMS),
-                    divider = true,
-                    // 功能引导第 3 步：只挂锚点，引导自己决定何时把用户带到这里。
-                    modifier = Modifier.guideAnchor(GuideStep.PERMISSIONS.id),
-                    onClick = onOpenPerms,
-                )
-                MeRow(row(MeRowId.SIM), divider = true, onClick = onOpenSim)
-                MeRow(
-                    row(MeRowId.ROOMS),
-                    divider = true,
-                    // 功能引导第 2 步：只挂锚点，引导自己决定何时把用户带到这里。
-                    modifier = Modifier.guideAnchor(GuideStep.LOCATION.id),
-                    onClick = onOpenRooms,
-                )
-            }
-
-            // 数据
-            MeLabel("数据")
-            MeGroup {
-                MeRow(
-                    row(MeRowId.ACCOUNT),
-                    divider = false,
-                    focusRequester = accountFocus,
-                    onClick = onAccount,
-                )
-                MeRow(row(MeRowId.TIMETABLE), divider = true, onClick = onOpenTConfig)
-                MeRow(row(MeRowId.SEMESTER_INSIGHT), divider = true, onClick = onOpenSemesterInsight)
-                MeRow(row(MeRowId.LOG), divider = true, onClick = onOpenLog)
-                MeRow(row(MeRowId.WIDGETS), divider = true, onClick = onOpenWidgets)
-            }
-
-            // 其他
-            MeLabel("其他")
-            MeGroup {
-                if (pickupCodeEntryVisible) {
+                projection.primary.forEachIndexed { index, row ->
+                    val shape = MeRowShapes.row(index, projection.primary.size)
                     MeRow(
-                        MeRow(
-                            id = MeRowId.PICKUP,
-                            title = MeRowId.PICKUP.title,
-                            value = MeRowValue("仅调试包", MeValueTone.NORMAL),
-                        ),
-                        divider = false,
-                        onClick = onOpenPickupCode,
+                        row = row,
+                        divider = index > 0,
+                        shape = shape,
+                        focusRequester = if (row.id == MeRowId.ACCOUNT) accountFocus else null,
+                        modifier = rowModifiers[row.id] ?: Modifier,
+                        onClick = { rowActions[row.id]?.invoke() },
                     )
-                    MeRow(row(MeRowId.APPEARANCE), divider = true, onClick = onOpenAppearance)
-                } else {
-                    MeRow(row(MeRowId.APPEARANCE), divider = false, onClick = onOpenAppearance)
                 }
-                MeRow(row(MeRowId.ABOUT), divider = true, onClick = onOpenAbout)
+            }
+
+            // 高级 / 排障：默认收起，收起时不占一级版面。
+            Spacer(Modifier.height(16.dp))
+            MeGroup {
+                MeToggleRow(
+                    title = "高级 / 排障",
+                    expanded = advancedOpen,
+                    onClick = { advancedOpen = !advancedOpen },
+                )
+                if (advancedOpen) {
+                    projection.advanced.forEachIndexed { index, row ->
+                        val shape = MeRowShapes.row(index, projection.advanced.size)
+                        MeRow(
+                            row = row,
+                            divider = true,
+                            shape = shape,
+                            modifier = rowModifiers[row.id] ?: Modifier,
+                            onClick = { rowActions[row.id]?.invoke() },
+                        )
+                    }
+                }
+            }
+
+            if (projection.debug.isNotEmpty()) {
+                MeLabel("调试（仅调试包）")
+                MeGroup {
+                    projection.debug.forEachIndexed { index, row ->
+                        val shape = MeRowShapes.row(index, projection.debug.size)
+                        MeRow(
+                            row = row,
+                            divider = index > 0,
+                            shape = shape,
+                            onClick = { rowActions[row.id]?.invoke() },
+                        )
+                    }
+                }
             }
 
             // .ver
@@ -217,9 +235,64 @@ fun MeScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
             )
-            // 系统导航条 + 100dp，版本行滚到底时仍在悬浮玻璃底栏之上。
-            Spacer(Modifier.navigationBarsPadding().height(100.dp))
+            // 共享的底部安全内边距：滚动内容不被悬浮胶囊与系统导航条压住。
+            BottomBarSafeSpacer()
         }
+    }
+}
+
+/** 卡片内每一行的圆角：首行带上圆角、末行带下圆角，涟漪裁在圆角边界内。 */
+private object MeRowShapes {
+    private val top = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    private val bottom = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+    private val both = RoundedCornerShape(20.dp)
+
+    fun row(index: Int, count: Int): Shape = when {
+        count <= 1 -> both
+        index == 0 -> top
+        index == count - 1 -> bottom
+        else -> RoundedCornerShape(0.dp)
+    }
+}
+
+/** 折叠入口行：标题 + 展开 / 收起箭头，整行可按压，也带贴合圆角的按压反馈。 */
+@Composable
+private fun MeToggleRow(
+    title: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(color = AppColors.PressRipple),
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            color = AppColors.Ink,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            if (expanded) "收起" else "展开",
+            color = AppColors.Ink3,
+            fontSize = 13.sp,
+        )
+        Text(
+            if (expanded) "⌄" else "›",
+            color = AppColors.Chevron,
+            fontSize = 16.sp,
+            modifier = Modifier.padding(start = 6.dp),
+        )
     }
 }
 
@@ -273,19 +346,18 @@ private fun MeGroup(content: @Composable () -> Unit) {
 /**
  * .row：15 16 内边距、标题 15/500、值 13.5、箭头 16。
  * 分隔线从文字左缘 16dp 起，不再给图标块让位。
- * 按下底色 #f6f8fb 是原型的 `.row:active`，所以这里不用 Material 水波纹。
+ * 按下反馈是贴合行圆角边界的 Material 涟漪（Spec #41），不再只有整行底色。
  */
 @Composable
 private fun MeRow(
     row: MeRow,
     divider: Boolean,
+    shape: Shape,
     focusRequester: FocusRequester? = null,
     /** 功能引导的锚点等修饰符；页面只挂锚点，不画遮罩。 */
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     Column(modifier.fillMaxWidth()) {
         if (divider) {
             Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(AppColors.Line))
@@ -293,9 +365,13 @@ private fun MeRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (pressed) AppColors.Sel else Color.Transparent)
+                .clip(shape)
                 .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = AppColors.PressRipple),
+                    onClick = onClick,
+                )
                 .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

@@ -95,7 +95,7 @@ class PioneerUiLogicTest {
         assertEquals("今日控制", PioneerTab.TODAY.label)
         assertEquals("教室配置", PioneerTab.ROOMS_CONFIG.label)
         assertEquals("记录日志", PioneerTab.RECORDS.label)
-        assertEquals("登录探活", PioneerTab.AUTH_PROBE.label)
+        assertEquals("登录检查", PioneerTab.AUTH_PROBE.label)
     }
 
     @Test
@@ -312,7 +312,7 @@ class PioneerUiLogicTest {
             courseName = "线性代数Ⅰ", signType = "NUMBER", roomName = "BS",
         )
         val line = formatSignRecordLine(record)
-        assertTrue(line.contains("NUMBER"))
+        assertTrue(line.contains("数字"))
         assertTrue(line.contains("BS"))
 
         val event = DailyEvent(
@@ -361,14 +361,14 @@ class PioneerUiLogicTest {
         val statuses = listOf(
             DutyStatus.Disabled,
             DutyStatus.Syncing,
-            DutyStatus.WarmingUp("预热已就绪，10:15 开始轮询"),
-            DutyStatus.WaitingWindow("等待可签时段 07:45 开始"),
+            DutyStatus.WarmingUp("准备中，10:15 开始自动签到"),
+            DutyStatus.WaitingWindow("等待签到时间 07:45 开始"),
             DutyStatus.Polling("线性代数Ⅰ", "BS", "08:00:05", "ok", 1),
             blocked(DutyBlockerKind.SYNC_FAILED),
         )
         val headlines = statuses.map { dutyStatusHeadline(it) }
         assertEquals(
-            listOf("已关闭", "同步中", "窗口预热就绪", "等待窗口中", "轮询中", "异常受阻"),
+            listOf("已关闭", "同步中", "准备中", "等待窗口中", "自动签到中", "异常受阻"),
             headlines,
         )
         assertEquals("标题不能重复", headlines.size, headlines.toSet().size)
@@ -444,7 +444,7 @@ class PioneerUiLogicTest {
         assertEquals("NEW", model.warnings.single().roomName)
         // 红证明：等待窗口/已关闭不是阻塞态，卡片上不许出现阻塞项。
         val waiting = buildDutyStatusCard(
-            DutyStatus.WaitingWindow("等待可签时段 07:45 开始"),
+            DutyStatus.WaitingWindow("等待签到时间 07:45 开始"),
             emptyList(),
         )
         assertFalse(waiting.blocked)

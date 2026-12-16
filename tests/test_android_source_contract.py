@@ -494,8 +494,12 @@ def test_自动重登有单次预算且熔断口径统一():
     for needle in ("CredentialLoad.Absent", "CredentialLoad.Corrupt", "CredentialLoad.Present"):
         assert needle in code, "凭据三态里的 %s 没有被调用方区分" % needle
     assert "vault.clear()" in code, "熔断/损坏时没有清掉凭据"
-    # 进窗与收口都要有 IMPORTANCE_DEFAULT 档的通知
-    assert "CHANNEL_SCHEDULE_SUMMARY" in code, "没有用 DEFAULT 档发进窗/收口摘要"
+    # 进窗与收口的过程态统一刷新到同一条静默常驻状态条（Spec #41），不再单独发通知
+    assert "updateForegroundProgress" in code, "没有把进窗/收口摘要刷新到常驻状态条"
+    assert "CHANNEL_FG_SERVICE_STATUS" in strip_comments(
+        (ANDROID / "app/src/main/kotlin/edu/swun/aci/app/notify/NotificationHelper.kt")
+        .read_text(encoding="utf-8")
+    ), "常驻状态条没有走静默渠道"
 
 
 def test_通知渠道只有一份真源():

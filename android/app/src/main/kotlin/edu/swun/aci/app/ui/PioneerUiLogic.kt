@@ -40,7 +40,7 @@ enum class PioneerTab(val label: String) {
     TODAY("今日控制"),
     ROOMS_CONFIG("教室配置"),
     RECORDS("记录日志"),
-    AUTH_PROBE("登录探活"),
+    AUTH_PROBE("登录检查"),
 }
 
 /** 此刻对可签时段的操作权限；Active 才允许手工进入该时段的守值。 */
@@ -381,14 +381,14 @@ fun formatSpanSummary(span: WindowSpan, registry: RoomRegistry, now: LocalDateTi
         registry.match(course.jasmc)?.jasmc ?: course.room
     }.distinct().joinToString("/")
     return RedactedSummary.scrub(
-        "可签时段 " + state + " " + span.wakeAt.format(LINE_TIME) + "~" +
+        "签到时间 " + state + " " + span.wakeAt.format(LINE_TIME) + "~" +
             span.stopAt.format(LINE_TIME) + " · 教室 " + (roomNames.ifEmpty { "未匹配" }),
     )
 }
 
 /** 一条已签记录的一行展示（全部经 RedactedSummary.scrub 过滤）。 */
 fun formatSignRecordLine(record: SignRecord): String = RedactedSummary.scrub(
-    record.courseName + " · " + record.signType + " · 教室 " + record.roomName +
+    record.courseName + " · " + edu.swun.aci.signer.SignMethodText.label(record.signType) + " · 教室 " + record.roomName +
         " · " + Instant.ofEpochMilli(record.signedAtEpochMillis)
         .atZone(ZoneId.systemDefault()).toLocalTime().format(LINE_TIME),
 )
@@ -453,9 +453,9 @@ data class DutyStatusCardModel(
 fun dutyStatusHeadline(status: DutyStatus): String = when (status) {
     DutyStatus.Disabled -> "已关闭"
     DutyStatus.Syncing -> "同步中"
-    is DutyStatus.WarmingUp -> "窗口预热就绪"
+    is DutyStatus.WarmingUp -> "准备中"
     is DutyStatus.WaitingWindow -> "等待窗口中"
-    is DutyStatus.Polling -> "轮询中"
+    is DutyStatus.Polling -> "自动签到中"
     is DutyStatus.Blocked -> "异常受阻"
 }
 
@@ -478,8 +478,8 @@ fun dutyStatusDetail(status: DutyStatus): String = when (status) {
 fun pollingDetail(status: DutyStatus.Polling): String {
     val course = status.courseName.ifBlank { "本节课程" }
     val room = status.roomName?.let { " · 教室 " + it }.orEmpty()
-    val lastPoll = status.lastPollAtText?.let { " · 最近探测 " + it }.orEmpty()
-    val health = status.lastHealthWire?.let { " · 健康 " + it }.orEmpty()
+    val lastPoll = status.lastPollAtText?.let { " · 最近检查 " + it }.orEmpty()
+    val health = status.lastHealthWire?.let { " · 连接 " + it }.orEmpty()
     // 计数只存在判定层一份；「本节已签 N 次」这句文案在这里格式化。
     val signed = DutyStatusEngine.signedCountLabel(status.signedCountInWindow)
         ?.let { " · " + it }

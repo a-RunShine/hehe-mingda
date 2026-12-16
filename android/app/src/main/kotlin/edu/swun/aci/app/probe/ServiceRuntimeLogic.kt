@@ -82,7 +82,7 @@ object ServiceRuntimeLogic {
             ?: snapshot.spans.filter { !now.isAfter(it.stopAt) }.maxOfOrNull { it.stopAt }
             ?: now.plusMinutes(FALLBACK_WINDOW_MINUTES)
         if (!plannedStop.isAfter(now)) {
-            return WindowStartPlan.Unavailable("可签时段已结束")
+            return WindowStartPlan.Unavailable("签到时间已结束")
         }
         // 找回这一段自己的计划起点与确定性标识：账本靠 spanKey 认「是不是同一段」。
         val span = snapshot.spans.firstOrNull { it.stopAt == plannedStop }
@@ -365,7 +365,7 @@ object ServiceRuntimeLogic {
      * 收成一处之后，未知 mode 只会得到 `null`，调用方被迫显式处置。
      */
     enum class ServiceMode(val wire: String, val label: String) {
-        PROBE(ProbeForegroundService.MODE_PROBE, "锁屏探活"),
+        PROBE(ProbeForegroundService.MODE_PROBE, "锁屏检查"),
         RELOGIN(ProbeForegroundService.MODE_RELOGIN, "手动测试选择性清 Cookie + 自动重登"),
         MORNING_SYNC(ScheduleAlarmPlanner.MODE_MORNING_SYNC, "早间同步课表"),
         COURSE_WINDOW(ScheduleAlarmPlanner.MODE_COURSE_WINDOW, "课表窗口值守"),
@@ -608,7 +608,7 @@ object ServiceRuntimeLogic {
         if (!dutyEnabled) return WatchdogDecision.CancelAndStop("自动值守已关闭")
         val snap = snapshot ?: return WatchdogDecision.CancelAndStop("本地无有效课表快照")
         val activeSpan = ScheduleAlarmPlanner.activeWindowSpans(snap.spans, now).firstOrNull()
-            ?: return WatchdogDecision.CancelAndStop("当前不在可签时段内")
+            ?: return WatchdogDecision.CancelAndStop("当前不在签到时间内")
 
         val isCourseWindowRunning = isServiceLiveInProcess &&
             activeServiceMode == ScheduleAlarmPlanner.MODE_COURSE_WINDOW

@@ -434,7 +434,7 @@ fun LateCheckInSheetBody(
             Column(Modifier.weight(1f)) {
                 Text("自动值守", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "开启后每天 21:30 自动开始轮询并立即打卡；关闭只保留手动入口",
+                    "开启后每天 21:30 自动开始打卡；关闭只保留手动入口",
                     color = AppColors.Ink3,
                     fontSize = 11.sp,
                 )

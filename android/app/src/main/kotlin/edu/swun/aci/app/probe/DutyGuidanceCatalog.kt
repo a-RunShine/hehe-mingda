@@ -59,14 +59,14 @@ object DutyGuidanceCatalog {
             action = DutyRemediationAction.OPEN_APP_DETAILS_AUTOSTART,
         )
         DutyBlockerKind.PROBE_STALLED -> DutyGuidance(
-            cause = "值守进程还在，但心跳停了：某一轮探测没有返回，不能再显示健康的轮询。",
+            cause = "自动签到还在后台，但有一会儿没动静了：不能再当作正常在运行。",
             steps = listOf(
                 "先关掉这一页上的自动值守总开关，再重新打开。卡住的这一轮不会自己继续。",
             ),
             action = null,
         )
         DutyBlockerKind.SERVICE_INTERRUPTED -> DutyGuidance(
-            cause = "当前可签时段内值守没有在运行：服务没被拉起，或心跳已经停了。",
+            cause = "现在可以签到了，但自动签到没有在运行：后台服务没被拉起或已经停了。",
             steps = listOf(
                 "点下面的「立即开始值守」，马上把本时段的值守拉起来（不用等下一次闹钟）。",
                 "如果反复中断，到「设置 -> 应用 -> 本应用 -> 应用详情」允许「自启动」与「后台运行」。",
@@ -95,7 +95,7 @@ object DutyGuidanceCatalog {
      */
     fun sessionExpiredGuidance(reason: SessionLossReason?): DutyGuidance = when (reason) {
         SessionLossReason.NO_CREDENTIAL -> DutyGuidance(
-            cause = "业务会话失效，而本机还没有保存过凭据。",
+            cause = "登录已失效，而本机还没有保存账号密码。",
             steps = listOf(
                 "打开「凭据与自动重登」设置页。",
                 "填写并加密保存一份教务账密。",
@@ -104,7 +104,7 @@ object DutyGuidanceCatalog {
             action = DutyRemediationAction.OPEN_CREDENTIAL_SETTINGS,
         )
         SessionLossReason.AUTO_RELOGIN_OFF -> DutyGuidance(
-            cause = "业务会话失效，而「自动重登」开关是关的。",
+            cause = "登录已失效，而「自动重登」开关是关的。",
             steps = listOf(
                 "打开「凭据与自动重登」设置页。",
                 "确认已保存凭据，并打开「自动重登」开关。",
@@ -113,7 +113,7 @@ object DutyGuidanceCatalog {
             action = DutyRemediationAction.OPEN_CREDENTIAL_SETTINGS,
         )
         SessionLossReason.CREDENTIAL_CORRUPT -> DutyGuidance(
-            cause = "本地加密凭据解不开（换了手机或系统密钥失效），废密文已被清除。",
+            cause = "本机保存的账号密码读不出来（换了手机或系统密钥失效），已经清掉。",
             steps = listOf(
                 "打开「凭据与自动重登」设置页。",
                 "重新填写并保存一次教务账密。",
@@ -122,7 +122,7 @@ object DutyGuidanceCatalog {
             action = DutyRemediationAction.OPEN_CREDENTIAL_SETTINGS,
         )
         SessionLossReason.CRED_REJECTED -> DutyGuidance(
-            cause = "CAS 拒绝了这次登录或要求人机校验。",
+            cause = "教务拒绝了这次登录，或者要求人机校验。",
             steps = listOf(
                 "打开登录页人工完成一次登录。",
                 "本地凭据已保留，本轮只提交了 1 次。",
@@ -130,16 +130,16 @@ object DutyGuidanceCatalog {
             action = DutyRemediationAction.OPEN_LOGIN_WEBVIEW,
         )
         SessionLossReason.COOKIE_RESIDUAL -> DutyGuidance(
-            cause = "认证票据没有清干净，继续提交会形成死循环，本轮已主动中止。",
+            cause = "旧登录信息没有清干净，继续提交会原地打转，本轮已主动停下。",
             steps = listOf(
-                "打开登录页人工完成一次登录（会重建干净的业务会话）。",
+                "打开登录页手动登录一次。",
                 "回到本应用后重新打开这一页，会自动重试一次。",
             ),
             action = DutyRemediationAction.OPEN_LOGIN_WEBVIEW,
         )
         // 旧账本：原因已经丢了，不能自证「等下一轮就会好」，按必须人工处置。
         null -> DutyGuidance(
-            cause = "业务会话失效，但账本里没有记录失败原因（旧版本写入的账本）。",
+            cause = "登录已失效，但没有记录具体原因（旧版本留下的记录）。",
             steps = listOf(
                 "打开登录页人工完成一次登录（可能需要滑块或验证码）。",
                 "登录成功后回到本应用，状态会自动恢复正常。",

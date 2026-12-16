@@ -167,7 +167,7 @@ object LateCheckInProjector {
         val windowText = windowText(ready.window)
         val pointName = ready.point.name
         // 轮询中复用「可打卡」态：只换副标题，不新增状态。
-        val pollingSubtitle: String? = if (pollingActive) "正在轮询打卡…" else null
+        val pollingSubtitle: String? = if (pollingActive) "正在自动打卡…" else null
         return when {
             now.toLocalTime().isBefore(ready.window.start) -> LateCheckInCard(
                 state = LateCheckInUiState.NOT_YET,
@@ -227,7 +227,7 @@ object LateCheckInProjector {
                     state = LateCheckInUiState.NOT_YET,
                     title = "未到时段",
                     subtitle = "21:30 自动开始",
-                    detail = "今晚 21:30 自动开始轮询并立即打卡",
+                    detail = "今晚 21:30 自动开始打卡",
                     pointName = "",
                     actionLabel = null,
                     windowText = null,

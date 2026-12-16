@@ -141,7 +141,7 @@ class OutOfScopeFailureRecordTest {
         val failure = store.failures.values.single()
         // 08:40 + (10:05 + 5 分钟课后缓冲 - 08:40) = 90 分钟。
         assertEquals(clock.nowEpochMillis() + 90 * 60_000L, failure.expiresAtEpochMillis)
-        assertTrue(failure.detail.contains("按可签时段估算"), failure.detail)
+        assertTrue(failure.detail.contains("按签到时间估算"), failure.detail)
     }
 
     @Test

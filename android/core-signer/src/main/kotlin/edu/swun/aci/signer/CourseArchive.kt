@@ -182,18 +182,18 @@ object CourseArchivePlanner {
         val open = (startMinutes - 15).coerceAtLeast(0)
         val poll = pollSeconds.toString() + " 秒"
         val watch = if (guardOn) {
-            "可签时段一直盯着，每 " + poll + " 看一眼老师发没发。"
+            "签到时间一到就盯着，每 " + poll + " 看一眼老师发没发。"
         } else {
             "自动值守关着，这一节不排定时、也不会替你签。"
         }
         return when (state) {
             TodayProgressState.SIGNED -> listOf(
-                ProgressStep(InsightEngine.fmtClock(open), "可签时段打开", watch),
+                ProgressStep(InsightEngine.fmtClock(open), "签到时间到", watch),
                 ProgressStep(InsightEngine.fmtClock(startMinutes), "老师发起了签到", "自动发现就提交，不等你动手。"),
                 ProgressStep(InsightEngine.fmtClock(startMinutes + 1), "已经替你提交了", "出勤状态正常，这一节不用你管了。"),
             )
             TodayProgressState.LIVE -> listOf(
-                ProgressStep(InsightEngine.fmtClock(open), "可签时段打开", "已经在试，每 " + poll + " 一轮。"),
+                ProgressStep(InsightEngine.fmtClock(open), "签到时间到", "已经在试，每 " + poll + " 一轮。"),
                 ProgressStep("现在", "老师还没发起", "还在试，" + InsightEngine.fmtClock(endMinutes) + " 关窗。"),
             )
             TodayProgressState.BLOCKED -> listOf(
@@ -205,11 +205,11 @@ object CourseArchivePlanner {
                 ProgressStep("现在", "等你在地图上点一下", blockedBindLine(bindingNote)),
             )
             TodayProgressState.MISSED -> listOf(
-                ProgressStep(InsightEngine.fmtClock(open), "可签时段打开", watch),
+                ProgressStep(InsightEngine.fmtClock(open), "签到时间到", watch),
                 ProgressStep(InsightEngine.fmtClock(endMinutes), "关窗", "这一节本机没有签到记录。"),
             )
             TodayProgressState.WAITING -> listOf(
-                ProgressStep(InsightEngine.fmtClock(open), "可签时段打开", watch),
+                ProgressStep(InsightEngine.fmtClock(open), "签到时间到", watch),
                 ProgressStep(InsightEngine.fmtClock(startMinutes), "上课", "老师发起点到的话，我自己签，不用你动手。"),
                 ProgressStep(
                     InsightEngine.fmtClock(endMinutes),

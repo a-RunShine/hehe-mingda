@@ -8,7 +8,7 @@ import edu.swun.aci.signer.RedactedSummary
 import edu.swun.aci.signer.SignFailure
 
 /**
- * 常驻条正文的**纯**格式化：`课程 · 教室 · 最近轮询 HH:mm:ss`。
+ * 常驻条正文的**纯**格式化：`课程 · 教室 · 最近检查 HH:mm:ss`。
  *
  * 为什么单独抽出来：服务层每次刷新都要拼这段文本，而它一旦在服务里手拼，
  * 「课程名缺失」与「教室未配置」这两个分支就只能靠真机肉眼看。纯函数可以在 JVM 上
@@ -27,7 +27,7 @@ object ForegroundStatusText {
         val course = scrub(courseName).takeIf { it.isNotBlank() } ?: NO_COURSE
         val room = scrub(roomName.orEmpty()).takeIf { it.isNotBlank() } ?: NO_ROOM
         val at = scrub(lastPollAt).takeIf { it.isNotBlank() } ?: "--:--:--"
-        return RedactedSummary.scrub(course + " · " + room + " · 最近轮询 " + at)
+        return RedactedSummary.scrub(course + " · " + room + " · 最近检查 " + at)
     }
 
     private fun scrub(value: String): String = RedactedSummary.scrub(value).trim()
@@ -100,24 +100,14 @@ class AndroidNotifier(
     }
 
     /**
-     * 日常摘要（早间概览 / 进窗 / 出窗）。
-     *
-     * `silent = true`（无课日）走独立的通知 ID：否则它会与同日「课表已就绪」互相覆盖，
-     * 而那两条的顺序并不固定。
+     * 过程态摘要（早间课表、进窗、收口）不再各自占一条通知：
+     * 统一刷新到同一条静默常驻状态条（固定 ID、不响不震、原地更新）。
      */
     override fun postScheduleSummary(title: String, body: String, silent: Boolean) {
-        NotificationHelper.notify(
+        NotificationHelper.updateForegroundProgress(
             context = context,
-            channelId = NotificationHelper.CHANNEL_SCHEDULE_SUMMARY,
-            notificationId = NotificationHelper.summaryNotificationId(silent),
-            title = title,
-            text = body,
-            silent = silent,
-            contentIntent = NotificationDeepLinks.buildContentIntent(
-                context,
-                DeepLinkTarget.Today,
-                NotificationDeepLinks.REQUEST_CODE_TODAY,
-            ),
+            title = NotificationHelper.FOREGROUND_TITLE,
+            text = RedactedSummary.scrub(title + " · " + body),
         )
     }
 

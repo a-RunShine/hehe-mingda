@@ -191,10 +191,10 @@ class AttendanceOrchestrator(
         val silent = !classDay && config.silentWhenNoClass && config.onlyClass
         val title = if (classDay) "今日课表已就绪" else "今日无课"
         val body = if (classDay) {
-            "今天 " + todays.size + " 节课，共 " + spans.size + " 个可签时段，首节 " +
-                ClockText.hhmm(spans.first().wakeAt) + " 开始值守"
+            "今天 " + todays.size + " 节课，共 " + spans.size + " 个签到时间，首节 " +
+                ClockText.hhmm(spans.first().wakeAt) + " 开始自动签到"
         } else {
-            "今天没有课程安排，值守保持关闭。"
+            "今天没有课程安排，自动值守保持关闭。"
         }
 
         val snapshot = DailyScheduleSnapshot(
@@ -406,7 +406,7 @@ class AttendanceOrchestrator(
         val duty = WindowDuty(this, watch, week, cfg, manual)
         refreshForeground(watch, now, cfg)
         notifier.postScheduleSummary(
-            title = RedactedSummary.scrub("已进入可签时段"),
+            title = RedactedSummary.scrub("到时间了 · 开始自动签到"),
             body = RedactedSummary.scrub(beginWindowBody(watch, now, cfg)),
             silent = false,
         )
@@ -418,11 +418,11 @@ class AttendanceOrchestrator(
         now: LocalDateTime,
         cfg: SignerConfig = config,
     ): String {
-        if (watch.isEmpty()) return "本节没有需要值守的课程，已保持值守但可能无活动。"
+        if (watch.isEmpty()) return "本节没有需要自动签到的课程，到点会继续自动检查。"
         val active = activeCourses(watch, now, cfg)
         val target = active.firstOrNull() ?: watch.first()
-        val room = target.jasmc.trim().ifEmpty { "未配置教室" }
-        return target.kcm + " · " + room + " · " + ClockText.hhmmss(now) + " 起开始轮询"
+        val room = target.jasmc.trim().ifEmpty { "教室未填写" }
+        return target.kcm + " · " + room + " · " + ClockText.hhmmss(now) + " 起开始自动签到"
     }
 
     /** 当前处于可签时段内的课程（实现复用 :core-signer 的纯函数，避免两套口径）。 */
@@ -705,7 +705,7 @@ class AttendanceOrchestrator(
     /** 把恢复链的终止态转成早间同步的显式失败（保留四态与原因，绝不折成 API_ERROR）。 */
     private suspend fun failedFromStep(step: DutyStep): MorningSyncOutcome = when (step) {
         is DutyStep.SessionLost -> failedSync(step.detail, HealthState.SESSION_EXPIRED, step.reason)
-        DutyStep.RushiBlocked -> failedSync("瑞数预热 2 次后仍未通过，本轮早间同步中止", HealthState.RUSHI_BLOCKED)
+        DutyStep.RushiBlocked -> failedSync("教务安全校验没有通过，本轮早间同步中止", HealthState.RUSHI_BLOCKED)
         is DutyStep.PersistFailed -> failedSync(step.detail, HealthState.API_ERROR)
         else -> failedSync("恢复链返回了非终止态：" + step, HealthState.API_ERROR)
     }

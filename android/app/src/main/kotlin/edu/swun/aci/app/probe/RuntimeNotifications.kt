@@ -132,6 +132,8 @@ object RuntimeNotifications {
         // 只撤闹钟是不够的：正在值守的那一轮（协程还在 delay / step）必须**立刻**停下。
         // 用户刚刚把开关关掉，却还要等这一轮跑完 —— 那在用户看来等于「关了还在跑」。
         ProbeForegroundService.stopScheduledDuty(appContext)
+        // 关掉总开关后，常驻状态条不应该还挂着上一轮的值守文案。
+        NotificationHelper.cancelForeground(appContext)
         val store = AppStateStoreProvider.get(appContext)
         dutyScope.launch {
             try {
@@ -142,6 +144,15 @@ object RuntimeNotifications {
             }
         }
         RecentRunLogStore.append(appContext, "自动值守总开关已关闭，取消全部后台闹钟与兜底任务")
+    }
+
+    /**
+     * 退出 / 切换账号后清掉不属于当前账号的通知：常驻状态条与签到失败合并通知。
+     */
+    fun clearAccountNotifications(context: Context) {
+        val appContext = context.applicationContext
+        NotificationHelper.cancelForeground(appContext)
+        NotificationHelper.cancelSignFailureNotification(appContext)
     }
 
     /** 排程被系统拒绝的统一告警：留痕 + `SYNC_FAILED`（点按回今日页）。 */

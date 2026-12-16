@@ -151,7 +151,7 @@ class ServiceRuntimeLogicTest {
             now,
         )
         assertTrue(plan is WindowStartPlan.Unavailable)
-        assertEquals("可签时段已结束", (plan as WindowStartPlan.Unavailable).reason)
+        assertEquals("签到时间已结束", (plan as WindowStartPlan.Unavailable).reason)
     }
 
 
@@ -565,7 +565,7 @@ class ServiceRuntimeLogicTest {
         assertTrue(reason.contains("跳过"))
         // 描述文案同样不能把未知 mode 冒充成探活。
         assertTrue(ServiceRuntimeLogic.describeMode("probe_typo").contains("probe_typo"))
-        assertEquals("锁屏探活", ServiceRuntimeLogic.describeMode("probe"))
+        assertEquals("锁屏检查", ServiceRuntimeLogic.describeMode("probe"))
     }
 
     @Test

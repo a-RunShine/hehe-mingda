@@ -298,7 +298,7 @@ class DutyStatusEngineTest {
         assertTrue("预热期不能被说成轮询中：$status", status is DutyStatus.WarmingUp)
         val detail = (status as DutyStatus.WarmingUp).detail
         assertTrue(detail, detail.contains("07:50"))
-        assertTrue(detail, detail.contains("预热"))
+        assertTrue(detail, detail.contains("准备中"))
     }
 
     @Test
@@ -329,7 +329,7 @@ class DutyStatusEngineTest {
         val status = DutyStatusEngine.evaluate(input(runtime = scheduledLedger(), now = at(6, 30)))
         val detail = (status as DutyStatus.WaitingWindow).detail
         assertTrue(detail, detail.contains("07:45"))
-        assertTrue(detail, detail.contains("等待可签时段"))
+        assertTrue(detail, detail.contains("等待签到时间"))
     }
 
     @Test
@@ -346,7 +346,7 @@ class DutyStatusEngineTest {
 
         val ended = DutyStatusEngine.evaluate(input(runtime = scheduledLedger(), now = at(10, 0)))
         val endedDetail = (ended as DutyStatus.WaitingWindow).detail
-        assertTrue(endedDetail, endedDetail.contains("今日可签时段已结束"))
+        assertTrue(endedDetail, endedDetail.contains("今天的签到时间已结束"))
         assertTrue(endedDetail, endedDetail.contains("07:30"))
     }
 

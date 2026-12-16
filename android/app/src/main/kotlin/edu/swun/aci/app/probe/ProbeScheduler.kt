@@ -107,7 +107,7 @@ object ProbeScheduler {
         val clock = ClockText.format(triggerAt, timezoneOffsetMillis(context))
         val delay = ClockText.describeDelay(triggerAt, System.currentTimeMillis())
         val exact = if (canScheduleExactAlarms(context)) "精确闹钟" else "非精确排程（可能被推迟）"
-        return "已预约 " + clock + " 锁屏探活（" + delay + "，" + exact + "）。" +
+        return "已预约 " + clock + " 锁屏检查（" + delay + "，" + exact + "）。" +
             "请按电源键熄屏，不要在多任务里强划掉应用。"
     }
 

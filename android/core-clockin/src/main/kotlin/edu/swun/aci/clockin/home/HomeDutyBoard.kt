@@ -101,11 +101,11 @@ object HomeDutyBoard {
             )
             ClassroomStatus.WAITING -> card(
                 "classroom", "课堂签到", "值守中",
-                facts.nextCourseAt?.let { "下一节 " + it.format(HHMM) } ?: "等待可签时段",
+                facts.nextCourseAt?.let { "下一节 " + it.format(HHMM) } ?: "等待签到时间",
                 DutyTone.NORMAL, facts.enabled, null,
             )
             ClassroomStatus.WARMING -> card(
-                "classroom", "课堂签到", "准备中", "马上开始轮询",
+                "classroom", "课堂签到", "准备中", "马上开始自动签到",
                 DutyTone.NORMAL, facts.enabled, null,
             )
             ClassroomStatus.POLLING -> card(
@@ -140,7 +140,7 @@ object HomeDutyBoard {
 
     private fun pollingBottom(facts: ClassroomDutyFacts): String = when {
         facts.signedInWindow > 0 -> "本节已签 ${facts.signedInWindow} 次"
-        else -> "正在轮询中"
+        else -> "正在自动签到"
     }
 
     private fun clockInCard(facts: ClockInFacts, now: java.time.LocalDateTime): DutyHalfCard {
@@ -199,7 +199,7 @@ object HomeDutyBoard {
             ClockInStatus.READY -> card(
                 "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.READY),
                 // 轮询中复用「可打卡」档：只换底行，不新增状态色。
-                if (facts.pollingActive) "正在轮询打卡…" else (
+                if (facts.pollingActive) "正在自动打卡…" else (
                     facts.remaining?.let { "还剩 " + it.toMinutes() + " 分钟" }
                         ?: facts.windowText()?.let { "今晚 " + it }
                         ?: "现在可以打卡"

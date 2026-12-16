@@ -54,7 +54,7 @@ object NotificationHelper {
      * `ProbeForegroundService.TITLE_FG` 由同一个 [AppIdentity.DISPLAY_NAME] 拼出来，
      * 单测断言两个字符串相等，而不是靠读源码里的字面量。
      */
-    const val FOREGROUND_TITLE = AppIdentity.DISPLAY_NAME + " · 签到探活值守中"
+    const val FOREGROUND_TITLE = AppIdentity.DISPLAY_NAME + " · 自动值守中"
 
     /** 前台服务常驻通知的固定 ID（同一 ID 反复更新，不会堆成一列）。 */
     const val NOTIFICATION_ID_FG_SERVICE = 1001

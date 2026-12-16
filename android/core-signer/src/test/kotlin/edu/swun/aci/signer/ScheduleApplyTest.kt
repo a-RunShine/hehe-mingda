@@ -54,7 +54,7 @@ class ScheduleApplyTest {
 
         // 日志里保留既有的完成文案口径（用户故事 20）。
         assertTrue(report.lastLogText.contains("今日 3 节课"), report.lastLogText)
-        assertTrue(report.lastLogText.contains("2 个可签时段已排定"), report.lastLogText)
+        assertTrue(report.lastLogText.contains("2 个签到时间已排定"), report.lastLogText)
         assertTrue(report.lastLogText.contains("跳过 4 条过期时段"), report.lastLogText)
     }
 

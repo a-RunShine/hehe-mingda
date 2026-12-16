@@ -1094,6 +1094,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 RuntimeNotifications.disableAutoDutyScheduling(applicationContext)
+                RuntimeNotifications.clearAccountNotifications(applicationContext)
                     val cfg = stateStore.loadConfig().copy(dutyEnabled = false, autoReloginEnabled = false)
                     withContext(Dispatchers.IO) { stateStore.saveConfig(cfg) }
                 } catch (e: CorruptionException) {
@@ -2643,7 +2644,7 @@ class MainActivity : ComponentActivity() {
         }
 
         Spacer(Modifier.height(12.dp))
-        SectionTitle("今日课表与可签时段快照")
+        SectionTitle("今日课表与签到时间快照")
         if (active == null) {
             Text("还没有今日课表：打开自动值守后会立刻在后台同步。", style = MaterialTheme.typography.bodySmall)
         } else {
@@ -2709,11 +2710,11 @@ class MainActivity : ComponentActivity() {
         Text("允许的签到方式", style = MaterialTheme.typography.bodySmall)
         Row {
             Checkbox(checked = formAcceptGeneral, onCheckedChange = { formAcceptGeneral = it; configFormDirty = true })
-            Text("GENERAL", style = MaterialTheme.typography.bodySmall)
+            Text("普通", style = MaterialTheme.typography.bodySmall)
             Checkbox(checked = formAcceptNumber, onCheckedChange = { formAcceptNumber = it; configFormDirty = true })
-            Text("NUMBER", style = MaterialTheme.typography.bodySmall)
+            Text("数字", style = MaterialTheme.typography.bodySmall)
             Checkbox(checked = formAcceptScan, onCheckedChange = { formAcceptScan = it; configFormDirty = true })
-            Text("SCAN", style = MaterialTheme.typography.bodySmall)
+            Text("扫码", style = MaterialTheme.typography.bodySmall)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("允许兜底坐标", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -2726,8 +2727,8 @@ class MainActivity : ComponentActivity() {
         NumberField("课后分钟（after）", formAfter) { formAfter = it; configFormDirty = true }
         NumberField("唤醒提前量（wakeLead）", formWakeLead) { formWakeLead = it; configFormDirty = true }
         NumberField("合并间隔（mergeGap）", formMergeGap) { formMergeGap = it; configFormDirty = true }
-        NumberField("轮询间隔 ms（pollInterval）", formPollInterval) { formPollInterval = it; configFormDirty = true }
-        NumberField("轮询抖动 ms（pollJitter）", formPollJitter) { formPollJitter = it; configFormDirty = true }
+        NumberField("检查间隔 ms（pollInterval）", formPollInterval) { formPollInterval = it; configFormDirty = true }
+        NumberField("检查间隔浮动 ms（pollJitter）", formPollJitter) { formPollJitter = it; configFormDirty = true }
         Button(modifier = Modifier.fillMaxWidth(), onClick = { showToast("正在保存全部参数…"); saveAllConfig() }) { Text("保存全部参数") }
         Spacer(Modifier.height(24.dp))
 
@@ -2795,16 +2796,16 @@ class MainActivity : ComponentActivity() {
         Button(modifier = Modifier.fillMaxWidth(), onClick = { showToast("正在打开应用详情…"); openAppDetailSettings() }) { Text("打开应用详情（自启动 / 完全后台行为）") }
         Text("ColorOS / MIUI / HarmonyOS 还要在「应用详情 → 电池 → 允许完全后台行为」与「自启动管理」里放行。", style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(16.dp))
-        SectionTitle("2. 登录教务（打开全屏页面手动完成 CAS）")
+        SectionTitle("2. 登录教务（打开全屏页面手动完成登录）")
         Button(modifier = Modifier.fillMaxWidth(), onClick = { showToast("正在打开全屏教务页…"); fullScreenEntry = JwcUrl.JWC_MOBILE_ENTRY }) { Text("打开全屏教务页登录") }
         Spacer(Modifier.height(8.dp))
         Row {
             OutlinedButton(onClick = { showToast("正在打开教务首页…"); fullScreenEntry = JwcUrl.JWC_MOBILE_ENTRY }) { Text("进教务首页") }
-            TextButton(onClick = { showToast("正在打开 CAS 登录页…"); fullScreenEntry = CasLoginContract.CAS_LOGIN_URL }) { Text("直接进 CAS 登录") }
+            TextButton(onClick = { showToast("正在打开登录页…"); fullScreenEntry = CasLoginContract.CAS_LOGIN_URL }) { Text("直接进登录页") }
         }
         Spacer(Modifier.height(16.dp))
         SectionTitle("3. 可选的测试账密（加密保存在本机）")
-        Text("只有需要用「清 Cookie + renew=true 自动重登」时才要填。密码用 Android Keystore + Tink 加密。", style = MaterialTheme.typography.bodySmall)
+        Text("只有需要用「自动重新登录」时才要填。密码加密保存在本机。", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = usernameInput, onValueChange = { usernameInput = it }, label = { Text("测试账号") }, singleLine = true)
         OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = passwordInput, onValueChange = { passwordInput = it }, label = { Text("测试密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
         Row {
@@ -2812,20 +2813,20 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick = { showToast("正在清除已存凭据…"); clearCredential() }) { Text("清除已存凭据") }
         }
         Spacer(Modifier.height(16.dp))
-        SectionTitle("4. 探活")
+        SectionTitle("4. 连接检查")
         Button(modifier = Modifier.fillMaxWidth(), onClick = {
-            showToast("已启动前台探活（4 轮 × 15 秒）")
-            statusText = "已启动前台探活（每 15 秒 1 轮，共 4 轮）。"
+            showToast("已启动连接检查（4 轮 × 15 秒）")
+            statusText = "已启动连接检查（每 15 秒 1 轮，共 4 轮）。"
             ProbeForegroundService.start(this@MainActivity, ProbeForegroundService.MODE_PROBE)
         }) { Text("立即前台校验") }
         Spacer(Modifier.height(8.dp))
         Button(modifier = Modifier.fillMaxWidth(), onClick = {
-            showToast("已启动：清 Cookie + 单次自动重登")
-            statusText = "已启动：清业务 Cookie（保留瑞数）+ renew=true 单次自动重登。"
+            showToast("已启动：清登录信息 + 单次自动重新登录")
+            statusText = "已启动：清旧登录信息并做一次自动重新登录。"
             ProbeForegroundService.start(this@MainActivity, ProbeForegroundService.MODE_RELOGIN)
-        }) { Text("测试选择性清 Cookie + 自动重登") }
+        }) { Text("测试清旧登录信息 + 自动重新登录") }
         Spacer(Modifier.height(8.dp))
-        Button(modifier = Modifier.fillMaxWidth(), onClick = { showToast("正在预约锁屏探活…"); scheduleLockScreenTest() }) { Text("预约 2 分钟后锁屏探活测试") }
+        Button(modifier = Modifier.fillMaxWidth(), onClick = { showToast("正在预约锁屏检查…"); scheduleLockScreenTest() }) { Text("预约 2 分钟后锁屏检查") }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -3082,12 +3083,12 @@ class MainActivity : ComponentActivity() {
                 formAcceptScan = it; configFormDirty = true
             }
         }
-        SubNote("两类全关 = 一类都不签。通用签到（GENERAL）不在原型这一页，改到先锋版「今日控制」里调。")
+        SubNote("两类全关 = 一类都不签。普通签到在先锋版「今日控制」里设置。")
 
         SubSection("节奏")
         SubCard {
             SubPickRow(
-                "轮询间隔",
+                "检查间隔",
                 pollSecondsText().toString() + " 秒",
                 listOf("5", "8", "15", "30").map { it + " 秒" },
             ) { picked ->
@@ -3095,7 +3096,7 @@ class MainActivity : ComponentActivity() {
                 configFormDirty = true
             }
             SubPickRow(
-                "轮询抖动",
+                "检查间隔浮动",
                 "±" + jitterSecondsText() + " 秒",
                 listOf("3", "5", "8").map { "±" + it + " 秒" },
                 divider = true,
@@ -3184,29 +3185,29 @@ class MainActivity : ComponentActivity() {
     /** 测试模拟：原型两项，都是真请求。 */
     @Composable
     private fun SimSubContent() {
-        SubSection("探活")
+        SubSection("连接检查")
         SubCard {
             SubRow(
-                "立即前台校验",
-                "前台跑 4 轮 × 15 秒，验证 Cookie 与接口通不通。",
+                "立即检查连接",
+                "前台跑 4 轮 × 15 秒，确认能不能连上教务。",
                 onClick = {
                     probeStatusText = LocalTime.now().let { t ->
                         String.format("%02d:%02d", t.hour, t.minute)
                     } + " 已启动前台校验（4 轮 × 15 秒）。"
                     ProbeForegroundService.start(this@MainActivity, ProbeForegroundService.MODE_PROBE)
-                    showToast("已启动前台探活")
+                    showToast("已启动连接检查")
                 },
             ) { Text("去 ›", color = AppColors.Ink5, fontSize = 13.sp) }
             SubRow(
-                "预约 2 分钟后锁屏探活",
+                "预约 2 分钟后锁屏检查",
                 "锁屏后看定时唤醒能不能真的把请求打出去。",
                 divider = true,
                 onClick = {
                     probeStatusText = LocalTime.now().let { t ->
                         String.format("%02d:%02d", t.hour, t.minute)
-                    } + " 已预约锁屏探活（2 分钟后）。"
+                    } + " 已预约锁屏检查（2 分钟后）。"
                     scheduleLockScreenTest()
-                    showToast("已预约 2 分钟后锁屏探活")
+                    showToast("已预约 2 分钟后锁屏检查")
                 },
             ) { Text("去 ›", color = AppColors.Ink5, fontSize = 13.sp) }
         }
@@ -4015,7 +4016,7 @@ class MainActivity : ComponentActivity() {
             // #151：人已经在窗内、服务却没在跑这一段 —— 直接拉起，不再等一次 2 秒闹钟。
             // 这一条正是 #149 的「切回前台只空等」死锁出口。
             ForegroundEntryAction.StartActiveWindowNow ->
-                startActiveWindowNow("前台自愈：当前可签时段内值守未运行", activeForDuty)
+                startActiveWindowNow("前台自愈：现在可以签到但自动签到没在运行", activeForDuty)
             ForegroundEntryAction.RescheduleLocalAlarmsOnly ->
                 if (activeForDuty != null) syncLocalAlarms(cfg, activeForDuty, now, "前台校准闹钟")
             is ForegroundEntryAction.RecordExactAlarmDenied -> {
@@ -4170,7 +4171,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             DutyRemediationAction.OPEN_JWC_HOME -> {
-                showToast("正在打开教务首页预热…")
+                showToast("正在打开教务首页…")
                 fullScreenEntry = JwcUrl.JWC_MOBILE_ENTRY
             }
             DutyRemediationAction.OPEN_APP_DETAILS_AUTOSTART -> {
@@ -4565,7 +4566,7 @@ class MainActivity : ComponentActivity() {
                 }) { Text("刷新") }
                 OutlinedButton(onClick = {
                     viewRef.value?.loadUrl(CasLoginContract.CAS_LOGIN_URL)
-                }) { Text("去 CAS 登录") }
+                }) { Text("去登录页") }
                 OutlinedButton(
                     enabled = !probing,
                     onClick = {
@@ -4649,7 +4650,7 @@ class MainActivity : ComponentActivity() {
                                 loginLandedOnJwc = true
                                 // 不 flush 的话，进程被系统回收后业务会话会「莫名消失」。
                                 CookieManager.getInstance().flush()
-                                onStatus("已登录教务域，会话已保存。可以开始探活。")
+                                onStatus("已登录教务，会话已保存。")
                             }
                             pageLine = WebDiagnostics.pageLine(url ?: currentUrl, JwcUrl.isJwcUrl(url))
                         }
@@ -4842,25 +4843,25 @@ class MainActivity : ComponentActivity() {
         if (ok) {
             val text = ProbeScheduler.confirmationText(this)
             statusText = text
-            showToast("已预约，2 分钟后锁屏探活")
-            RecentRunLogStore.append(this, "已预约锁屏探活：" + text)
+            showToast("已预约，2 分钟后锁屏检查")
+            RecentRunLogStore.append(this, "已预约锁屏检查：" + text)
             NotificationHelper.notify(
                 this,
                 NotificationHelper.CHANNEL_SCHEDULE_SUMMARY,
                 NotificationHelper.NOTIFICATION_ID_SUMMARY,
-                "已预约锁屏探活",
+                "已预约锁屏检查",
                 text,
             )
         } else {
             val text = "没能排上精确闹钟：请先在权限体检里允许「精确闹钟」，再重试。"
             statusText = text
             showToast("预约失败：请允许精确闹钟")
-            RecentRunLogStore.append(this, "预约锁屏探活失败：没能排上精确闹钟")
+            RecentRunLogStore.append(this, "预约锁屏检查失败：没能排上精确闹钟")
             NotificationHelper.notify(
                 this,
                 NotificationHelper.CHANNEL_SIGN_RESULT_ALERT,
                 NotificationHelper.NOTIFICATION_ID_ALERT,
-                "预约锁屏探活失败",
+                "预约锁屏检查失败",
                 text,
             )
         }

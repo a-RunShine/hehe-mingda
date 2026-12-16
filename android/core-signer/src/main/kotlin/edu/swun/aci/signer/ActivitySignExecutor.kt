@@ -474,12 +474,13 @@ internal class ActivitySignExecutor(
         resolveFailureQuietly(activityId)
         // 「签上后通知我」关掉只压掉这条成功通知；日志与账本照写，异常告警照发。
         if (config().notifyOnResult) {
+            val method = SignMethodText.label(record.signType)
+            val methodPhrase = if (method.isBlank()) "签到成功" else method + "签到成功"
             notifier.postHighPriorityAlert(
                 kind = AlertKind.SIGN_SUCCESS,
                 title = "签到成功",
                 body = RedactedSummary.scrub(
-                    course.kcm + " · " + record.signType + " · 教室 " + record.roomName +
-                        " · 考勤状态待同步",
+                    course.kcm + " · 教室 " + record.roomName + " · " + methodPhrase,
                 ),
                 deepLink = DeepLinkTarget.Today,
             )
@@ -834,7 +835,7 @@ internal class ActivitySignExecutor(
 
         val detail = detailParts.toMutableList()
         if (expiresAtOverride == null && leftSecondsExpiresAt == null && fallbackExpiresAt != null) {
-            detail += "expires=按可签时段估算"
+            detail += "expires=按签到时间估算"
         }
 
         var recorded = false

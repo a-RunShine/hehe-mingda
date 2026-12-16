@@ -140,9 +140,9 @@ class HeroClockHelpersTest {
         )
         // 09:50 -> 10:15 是 25 分钟；不许再指向上课铃 10:25。
         assertEquals("0:25:00", display.cdText)
-        assertEquals("后开始轮询", display.suffix)
+        assertEquals("后开始自动签到", display.suffix)
         assertEquals("10:15", display.highlight)
-        assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("10:10 开始预热"))
+        assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("10:10 开始准备"))
         // 副行括号里必须是**可签时段**的起止（轮询起点 10:15），不是唤醒时刻 10:10。
         assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("10:15~12:05"))
         // 红证明的另一半：唤醒时刻不能冒充窗口起点（那正是 #150 Spec C4）。
@@ -174,12 +174,12 @@ class HeroClockHelpersTest {
             honesty = honesty(2),
         )
         assertEquals("0:02:00", display.cdText)
-        assertEquals("后开始轮询", display.suffix)
+        assertEquals("后开始自动签到", display.suffix)
         assertEquals("10:15", display.highlight)
-        assertEquals("窗口预热就绪", display.pillText)
+        assertEquals("准备中", display.pillText)
         assertEquals(HeroStatusTone.WARM, display.tone)
-        assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("窗口预热就绪"))
-        assertTrue(display.detailLine.orEmpty(), display.detailLine.orEmpty().contains("预热"))
+        assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("准备中"))
+        assertTrue(display.detailLine.orEmpty(), display.detailLine.orEmpty().contains("准备中"))
     }
 
     @Test
@@ -200,11 +200,11 @@ class HeroClockHelpersTest {
         assertEquals("1:49:00", display.cdText)
         assertEquals("后关窗", display.suffix)
         assertEquals("12:05", display.highlight)
-        assertEquals("正在轮询值守", display.pillText)
+        assertEquals("自动签到进行中", display.pillText)
         assertEquals(HeroStatusTone.LIVE, display.tone)
         assertEquals(null, display.actionLabel)
         val detail = display.detailLine.orEmpty()
-        assertTrue(detail, detail.contains("最近探测 10:15:40"))
+        assertTrue(detail, detail.contains("最近检查 10:15:40"))
         assertTrue(detail, detail.contains("本节已签 1 次"))
     }
 
@@ -231,7 +231,7 @@ class HeroClockHelpersTest {
         assertEquals(HeroStatusTone.WARM, display.tone)
         assertNull("服务端说不在时间不是失守，不该挂补救按钮", display.actionLabel)
         assertTrue(display.rest.orEmpty(), display.rest.orEmpty().contains("组成原理"))
-        assertTrue(display.detailLine.orEmpty(), display.detailLine.orEmpty().contains("最近探测 10:15:40"))
+        assertTrue(display.detailLine.orEmpty(), display.detailLine.orEmpty().contains("最近检查 10:15:40"))
     }
 
     @Test
@@ -275,11 +275,11 @@ class HeroClockHelpersTest {
             honesty = honesty(1),
             dutyRuntime = dutyRuntime(courseName = "组成原理"),
         )
-        // 没有活动事实时必须与 #153 完全一致：倒数关窗、胶囊仍是「正在轮询值守」。
+        // 没有活动事实时必须与 #153 完全一致：倒数关窗、胶囊仍是「自动签到进行中」。
         assertEquals("1:49:00", display.cdText)
         assertEquals("后关窗", display.suffix)
         assertEquals("12:05", display.highlight)
-        assertEquals("正在轮询值守", display.pillText)
+        assertEquals("自动签到进行中", display.pillText)
         assertEquals(HeroStatusTone.LIVE, display.tone)
     }
 
@@ -440,7 +440,7 @@ class HeroClockHelpersTest {
         )
         // 上午段 10:10 收口，10:10 这一刻下一段还没到预热（10:10 正好是预热起点）。
         assertEquals("0:05:00", display.cdText)
-        assertEquals("后开始轮询", display.suffix)
+        assertEquals("后开始自动签到", display.suffix)
         assertEquals("10:15", display.highlight)
     }
 

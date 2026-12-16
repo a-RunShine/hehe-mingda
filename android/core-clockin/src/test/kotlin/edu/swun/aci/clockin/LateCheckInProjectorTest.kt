@@ -136,7 +136,7 @@ class LateCheckInProjectorTest {
             pollingActive = true,
         )
         assertEquals(LateCheckInUiState.READY, card.state)
-        assertEquals("正在轮询打卡…", card.subtitle)
+        assertEquals("正在自动打卡…", card.subtitle)
         // 轮询中仍可手动打卡：入口保留。
         assertEquals("立即打卡", card.actionLabel)
     }

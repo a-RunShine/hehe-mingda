@@ -32,7 +32,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="民大,Hehe"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.SwunAci">
@@ -62,7 +62,7 @@
             android:targetActivity=".MainActivity"
             android:exported="true"
             android:enabled="@bool/pickup_share_enabled"
-            android:label="民大,Hehe">
+            android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

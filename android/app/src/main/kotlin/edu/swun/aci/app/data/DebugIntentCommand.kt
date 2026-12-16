@@ -31,10 +31,13 @@ sealed interface DebugIntentCommand {
  *
  * 用法：
  * ```
- * adb shell am start -n com.hehe.mingda/edu.swun.aci.app.MainActivity \
+ * adb shell am start -n com.hehe.mingda.debug/edu.swun.aci.app.MainActivity \
  *   --es edu.swun.aci.app.extra.DEBUG_ACTION inject \
  *   --es edu.swun.aci.app.extra.DEBUG_REASON OUT_OF_SCOPE
  * ```
+ *
+ * 调试包 applicationId 带 `.debug` 后缀（与正式包同机共存），所以组件名前缀是
+ * `com.hehe.mingda.debug`；Kotlin 包名仍是 `edu.swun.aci.app`。
  *
  * 解析不碰 Android、不读写状态，因此未知动作、缺原因与非 debug 构建都能在 JVM
  * 单测里断言。[debugBuild] 由调用方传 `BuildConfig.DEBUG`；纯函数本身不认识

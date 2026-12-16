@@ -8,7 +8,7 @@ package edu.swun.aci.app
  * 不再各写一处。`AndroidManifest.xml` 的 `android:label` 与资源文件里的读屏文案
  * 没法引用 Kotlin 常量，由 `tests/test_android_app_identity.py` 交叉比对。
  *
- * 注意：`applicationId`（`com.hehe.mingda`）只在 `build.gradle.kts` 里定义；
+ * 注意：`applicationId`（正式包 `com.hehe.mingda`，调试包加 `.debug` 后缀）只在 `build.gradle.kts` 里定义；
  * `namespace` 与 Kotlin 包名仍是 `edu.swun.aci.*`，不跟着显示名改。
  */
 object AppIdentity {

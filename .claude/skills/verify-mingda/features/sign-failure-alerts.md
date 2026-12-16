@@ -14,7 +14,7 @@ When an automatic sign attempt fails, the app records an open failure fact, surf
 
 ## How to get to it (user POV)
 
-- In the debug APK from adb: `adb shell am start -n com.hehe.mingda/edu.swun.aci.app.MainActivity --es edu.swun.aci.app.extra.DEBUG_ACTION inject --es edu.swun.aci.app.extra.DEBUG_REASON OUT_OF_SCOPE` (wrapped by `control-mingda debug-intent`).
+- In the debug APK from adb: `adb shell am start -n com.hehe.mingda.debug/edu.swun.aci.app.MainActivity --es edu.swun.aci.app.extra.DEBUG_ACTION inject --es edu.swun.aci.app.extra.DEBUG_REASON OUT_OF_SCOPE` (wrapped by `control-mingda debug-intent`).
 - In the app after login: bottom tab `我的` → `测试模拟` → section `签到失败注入（仅 debug）` with rows `注入失败 · 位置不在范围`, `注入失败 · 教务没说原因`, `模拟补签成功`, `模拟活动过期`, `清除注入的失败`.
 - From a sign-failure system notification or the home `去处理 ›` entry after login: opens the same failure popup (source `notification` / `auto`).
 

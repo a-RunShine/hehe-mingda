@@ -35,7 +35,7 @@ Preconditions:
 ## Gotchas
 
 - The agreement checkbox has no text or content-desc of its own; tap it by `--class android.widget.CheckBox`, not by the agreement sentence.
-- The fresh-install gate means a new emulator install always shows `欢迎使用`, not the home screen. `launch` runs `pm clear com.hehe.mingda` each time.
+- The fresh-install gate means a new emulator install always shows `欢迎使用`, not the home screen. `launch` runs `pm clear com.hehe.mingda.debug` each time.
 - Real login talks to the school's CAS/教务 systems. Never commit credentials or assert success against a real account in automated proof; use only validation copy or a locally provided test account.
 - After typing, the software keyboard can cover `登录`; run `control-mingda back` first to dismiss it, then tap `登录`. Pressing back on the keyboard closes the keyboard rather than leaving the app.
 - `登录` exists only once as an exact text on the idle login page; always pass `--exact` so other copy containing `登录` is not matched.

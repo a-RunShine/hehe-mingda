@@ -1,12 +1,12 @@
 ---
 name: verify-mingda
-description: "Drive the 民大,Hehe Android app (com.hehe.mingda debug APK) on a dedicated Android emulator through adb, uiautomator and the debug acceptance intents. Use when verifying a change to this repo's real app behavior, onboarding/login, home duty, late check-in, campus read-only pages, settings, or the debug sign-failure acceptance chain."
+description: "Drive the 民大,Hehe Android app (com.hehe.mingda.debug debug APK) on a dedicated Android emulator through adb, uiautomator and the debug acceptance intents. Use when verifying a change to this repo's real app behavior, onboarding/login, home duty, late check-in, campus read-only pages, settings, or the debug sign-failure acceptance chain."
 disable-model-invocation: false
 ---
 
 # Verify 民大,Hehe
 
-This repo is an Android Jetpack Compose app (`android/app`, applicationId `com.hehe.mingda`, Kotlin package `edu.swun.aci.*`). The primary verification surface is the **debug APK running on an Android emulator**, driven the way a user drives it: taps, typing, back, screenshots and UI hierarchy dumps. The repo also ships a zero-network prototype (`prototype/yikatong/index.html`), JVM tests and instrumentation parity tests; they are secondary and do not replace driving the app.
+This repo is an Android Jetpack Compose app (`android/app`, applicationId `com.hehe.mingda` (debug APK `com.hehe.mingda.debug`), Kotlin package `edu.swun.aci.*`). The primary verification surface is the **debug APK running on an Android emulator**, driven the way a user drives it: taps, typing, back, screenshots and UI hierarchy dumps. The repo also ships a zero-network prototype (`prototype/yikatong/index.html`), JVM tests and instrumentation parity tests; they are secondary and do not replace driving the app.
 
 `control-mingda` is the helper that wraps all of this. Its invocation is:
 
@@ -25,7 +25,7 @@ export RUN_ID="$(date +%Y%m%d-%H%M%S)-verify"
 ./.claude/skills/verify-mingda/scripts/control-mingda launch --run-id "$RUN_ID"
 ```
 
-`launch` runs `gradle -p android :app:assembleDebug`, starts the AVD `Pixel_8_API_35` on port `5580` (`emulator-5580`), installs `android/app/build/outputs/apk/debug/app-debug.apk`, runs `pm clear com.hehe.mingda` so the app starts from an empty data directory, starts `com.hehe.mingda/edu.swun.aci.app.MainActivity`, and waits until a real first screen appears (`欢迎使用`, `欢迎回来` or `首页`). It prints `READY com.hehe.mingda on emulator-5580` and the evidence directory. The same run re-checks `pm clear` on every launch, so onboarding is shown again.
+`launch` runs `gradle -p android :app:assembleDebug`, starts the AVD `Pixel_8_API_35` on port `5580` (`emulator-5580`), installs `android/app/build/outputs/apk/debug/app-debug.apk`, runs `pm clear com.hehe.mingda.debug` so the app starts from an empty data directory, starts `com.hehe.mingda.debug/edu.swun.aci.app.MainActivity`, and waits until a real first screen appears (`欢迎使用`, `欢迎回来` or `首页`). It prints `READY com.hehe.mingda.debug on emulator-5580` and the evidence directory. The same run re-checks `pm clear` on every launch, so onboarding is shown again.
 
 Isolation: the helper refuses to start if `emulator-5580` is already running (there is one AVD, so two runs cannot safely share it). Never attach to or mutate an emulator you did not launch through this helper. Use a different `--port` only when you accept that the AVD instance is separate; `cleanup` only kills the serial recorded in that run's instance file.
 
@@ -43,7 +43,7 @@ Run this first whenever anything looks off, and after `launch` when you need to 
 ./.claude/skills/verify-mingda/scripts/control-mingda doctor --run-id "$RUN_ID"
 ```
 
-It is read-only and checks: `emulator-5580` is online, `ro.boot.qemu.avd_name` is `Pixel_8_API_35`, `sys.boot_completed` is `1`, `com.hehe.mingda` is installed, the installed `versionName`/`versionCode` match `android/app/build.gradle.kts` (`0.1.5` / `6` at the time of writing), the current UI hierarchy contains app nodes, and the evidence directory exists. Proceed only when every line prints `[OK]` and the exit code is `0`. If it fails, run `cleanup` and `launch` a new run.
+It is read-only and checks: `emulator-5580` is online, `ro.boot.qemu.avd_name` is `Pixel_8_API_35`, `sys.boot_completed` is `1`, `com.hehe.mingda.debug` is installed, the installed `versionName`/`versionCode` match `android/app/build.gradle.kts` (`0.1.5` / `6` at the time of writing), the current UI hierarchy contains app nodes, and the evidence directory exists. Proceed only when every line prints `[OK]` and the exit code is `0`. If it fails, run `cleanup` and `launch` a new run.
 
 ## Drive
 
@@ -127,7 +127,7 @@ The only helper is the executable script:
 .claude/skills/verify-mingda/scripts/control-mingda
 ```
 
-Invoke it from the repo root as `./.claude/skills/verify-mingda/scripts/control-mingda <command> ...`; run `--help` for the full command list. It uses the real repo constants (`com.hehe.mingda`, `edu.swun.aci.app.MainActivity`, `android/app/build.gradle.kts`, `Pixel_8_API_35`, port `5580`, `SWUN_ACCEPT`) and writes proof only under `artifacts/verify-mingda/<run-id>/`.
+Invoke it from the repo root as `./.claude/skills/verify-mingda/scripts/control-mingda <command> ...`; run `--help` for the full command list. It uses the real repo constants (`com.hehe.mingda.debug`, `edu.swun.aci.app.MainActivity`, `android/app/build.gradle.kts`, `Pixel_8_API_35`, port `5580`, `SWUN_ACCEPT`) and writes proof only under `artifacts/verify-mingda/<run-id>/`.
 
 Other repo checks for regressions outside the app UI (use after a UI proof, not instead of it):
 

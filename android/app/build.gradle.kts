@@ -82,9 +82,14 @@ android {
         debug {
             // Slice 0 只有 debug 包：它是真机验证用的 APK，不上架。
             isMinifyEnabled = false
+            // 调试包与正式包同机共存：包名加 .debug，数据目录、FileProvider 与通知互不干扰。
+            applicationIdSuffix = ".debug"
+            // 同一部手机上桌面图标会同时出现两个，调试包加后缀方便辨认。
+            resValue("string", "app_name", "民大,Hehe 调试")
         }
         release {
             isMinifyEnabled = false
+            resValue("string", "app_name", "民大,Hehe")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -104,6 +109,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     testOptions {
@@ -173,5 +179,3 @@ tasks.withType<Test>().configureEach {
         events("passed", "skipped", "failed")
     }
 }
-
-

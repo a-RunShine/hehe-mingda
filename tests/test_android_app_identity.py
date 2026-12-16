@@ -10,9 +10,11 @@
 
 守什么
     1. `applicationId` 恰好是 `com.hehe.mingda`，`namespace` 仍是 `edu.swun.aci.*`，
-       且没有 `applicationIdSuffix` 把 debug 包改回旧标识；
+       且 `applicationIdSuffix = ".debug"` 只加在 `buildTypes.debug` 里（调试包与正式包同机共存），
+       `defaultConfig` 与 release 不加后缀；
     2. 显示名「民大,Hehe」在四处一致：桌面图标名、通知（常驻标题 / 渠道显示名 /
-       兜底标题）、桌面小组件、关于页；
+       兜底标题）、桌面小组件、关于页；其中桌面图标名走 `@string/app_name`：
+       debug 资源值是「民大,Hehe 调试」，release 是「民大,Hehe」；
     3. 用户可见文案里没有旧品牌名残留；
     4. release 签名四个入口都从环境变量读，且未配置时 debug 与测试不受影响；
     5. `.gitignore` 覆盖安装包 / 压缩包 / 数据库 / 证书私钥 / 抓包产物 / 历史原型目录。
@@ -43,7 +45,9 @@ ME_SUB_PAGE = APP_MAIN / "kotlin" / "edu" / "swun" / "aci" / "app" / "ui" / "app
 GITIGNORE = REPO / ".gitignore"
 
 EXPECTED_DISPLAY_NAME = "民大,Hehe"
+EXPECTED_DEBUG_DISPLAY_NAME = "民大,Hehe 调试"
 EXPECTED_APPLICATION_ID = "com.hehe.mingda"
+EXPECTED_DEBUG_SUFFIX = ".debug"
 NAMESPACE_PREFIX = "edu.swun.aci."
 
 # O3 的公开 CI 工作流要用同一组名字注入 Secrets；改名等于让构建静默回退到未签名包。
@@ -103,11 +107,49 @@ def _namespace_problems(gradle_source: str) -> list[str]:
     ]
 
 
+def _brace_block(code: str, header: str) -> str:
+    """取 `header` 之后第一个配对花括号的内容（已剥注释）。找不到返回空串。"""
+    idx = code.find(header)
+    if idx < 0:
+        return ""
+    brace = code.find("{", idx + len(header) - 1 if header.endswith("{") else idx)
+    if brace < 0:
+        return ""
+    depth = 0
+    for i in range(brace, len(code)):
+        if code[i] == "{":
+            depth += 1
+        elif code[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[brace + 1:i]
+    return ""
+
+
 def _application_id_suffix_problems(gradle_source: str) -> list[str]:
+    """`.debug` 后缀只加在 buildTypes.debug，defaultConfig 与 release 不加。
+
+    调试包与正式包同机共存靠的就是这个后缀：漏掉它，两个包是同一个
+    applicationId，装第二个会把第一个顶掉；错加到 defaultConfig，正式包
+    也会变成 `.debug`，用户升级直接变成另一个 App。
+    """
     code = strip_comments(gradle_source)
-    if "applicationIdSuffix" not in code:
-        return []
-    return ["出现了 applicationIdSuffix：debug 包会退回旧标识，新版与旧版就不是两个 App 了"]
+    debug_suffix = _brace_block(code, "debug {")
+    release_suffix = _brace_block(code, "release {")
+    default_suffix = _brace_block(code, "defaultConfig {")
+    suffix_token = 'applicationIdSuffix = "%s"' % EXPECTED_DEBUG_SUFFIX
+    problems: list[str] = []
+    suffixes = re.findall(r'applicationIdSuffix\s*=\s*"([^"]*)"', code)
+    if suffixes != [EXPECTED_DEBUG_SUFFIX]:
+        problems.append(
+            "applicationIdSuffix 应当恰好是一次 %r，实际 %r"
+            % (EXPECTED_DEBUG_SUFFIX, suffixes)
+        )
+    if suffix_token not in debug_suffix:
+        problems.append("applicationIdSuffix 没有加在 buildTypes.debug 里：调试包与正式包无法同机共存")
+    if "applicationIdSuffix" in release_suffix or "applicationIdSuffix" in default_suffix:
+        problems.append("release / defaultConfig 不能带 applicationIdSuffix：正式包会被改包名")
+    return problems
 
 
 def _gradle_with(replacements: tuple[tuple[str, str], ...]) -> str:
@@ -134,11 +176,17 @@ IDENTITY_RULES = [
         expected="namespace",
     ),
     GuardRule(
-        name="没有 applicationIdSuffix",
+        name="applicationIdSuffix 只在 debug",
+        check=_application_id_suffix_problems,
+        bad_sample=lambda: _gradle_with((('            applicationIdSuffix = ".debug"\n', ''),)),
+        expected="applicationIdSuffix",
+    ),
+    GuardRule(
+        name="defaultConfig 不加 applicationIdSuffix",
         check=_application_id_suffix_problems,
         bad_sample=lambda: _gradle_with((("defaultConfig {",
                                           'defaultConfig {\n        applicationIdSuffix = ".debug"'),)),
-        expected="applicationIdSuffix",
+        expected="defaultConfig",
     ),
 ]
 
@@ -166,17 +214,48 @@ def _display_name_source_problem(files: dict) -> list[str]:
 
 
 def _manifest_label_problem(files: dict) -> list[str]:
-    name = _identity_display_name(files)
+    """清单的桌面图标名必须走 `@string/app_name`，由构建类型注入资源值。
+
+    直接把字面量写在清单里，debug 与 release 就只能是同一个名字；写死成
+    `android:label="民大,Hehe"` 会让调试包在桌面和正式包撞名。
+    """
     manifest = files.get("AndroidManifest.xml", "")
     label = re.search(
         r"<application\b[^>]*\bandroid:label\s*=\s*\"([^\"]*)\"", manifest, re.S
     )
     if label is None:
         return ["AndroidManifest.xml 的 <application> 没有 android:label"]
-    if label.group(1) != name:
+    if label.group(1) != "@string/app_name":
         return ["桌面图标名与 AppIdentity.DISPLAY_NAME 不一致：%r != %r"
-                % (label.group(1), name)]
+                % (label.group(1), "@string/app_name")]
     return []
+
+
+def _app_name_resources_problem(files: dict) -> list[str]:
+    """`app_name` 资源值：release 是 `民大,Hehe`，debug 是 `民大,Hehe 调试`。"""
+    gradle = strip_comments(files.get("build.gradle.kts", ""))
+    name = _identity_display_name(files)
+    problems: list[str] = []
+    values = re.findall(
+        r'resValue\(\s*"string"\s*,\s*"app_name"\s*,\s*"([^"]*)"\s*\)', gradle
+    )
+    if name and EXPECTED_DEBUG_DISPLAY_NAME != name + " 调试":
+        problems.append("调试包桌面名口径与显示名不一致")
+    if EXPECTED_DEBUG_DISPLAY_NAME not in values:
+        problems.append("build.gradle.kts 缺少调试包桌面名 %r（resValue app_name）" % EXPECTED_DEBUG_DISPLAY_NAME)
+    if name and name not in values:
+        problems.append("build.gradle.kts 缺少正式包桌面名 %r（resValue app_name）" % name)
+    debug_name = re.search(
+        r'resValue\(\s*"string"\s*,\s*"app_name"\s*,\s*"([^"]*)"\s*\)', _brace_block(gradle, "debug {")
+    )
+    if debug_name is None or debug_name.group(1) != EXPECTED_DEBUG_DISPLAY_NAME:
+        problems.append("debug 构建类型的 resValue app_name 必须是 %r" % EXPECTED_DEBUG_DISPLAY_NAME)
+    release_name = re.search(
+        r'resValue\(\s*"string"\s*,\s*"app_name"\s*,\s*"([^"]*)"\s*\)', _brace_block(gradle, "release {")
+    )
+    if release_name is None or release_name.group(1) != name:
+        problems.append("release 构建类型的 resValue app_name 必须是 %r" % name)
+    return problems
 
 
 def _helper_foreground_title_problem(files: dict) -> list[str]:
@@ -261,14 +340,25 @@ DISPLAY_RULES = [
         expected="AppIdentity.DISPLAY_NAME",
     ),
     GuardRule(
-        name="桌面图标名与显示名一致",
+        name="桌面图标名走 app_name 资源",
         check=_manifest_label_problem,
         bad_sample=lambda: _display_bad(
             lambda f: f.__setitem__(
                 "AndroidManifest.xml",
                 f["AndroidManifest.xml"].replace(
-                    'android:label="民大,Hehe"', 'android:label="SWUN 签到验证"', 1))),
+                    'android:label="@string/app_name"', 'android:label="SWUN 签到验证"', 1))),
         expected="桌面图标名",
+    ),
+    GuardRule(
+        name="调试与正式桌面名分开注入",
+        check=_app_name_resources_problem,
+        bad_sample=lambda: _display_bad(
+            lambda f: f.__setitem__(
+                "build.gradle.kts",
+                f["build.gradle.kts"].replace(
+                    'resValue("string", "app_name", "民大,Hehe 调试")',
+                    'resValue("string", "app_name", "民大,Hehe")', 1))),
+        expected="app_name",
     ),
     GuardRule(
         name="常驻标题绑定显示名",
@@ -563,6 +653,7 @@ def _display_files() -> dict:
         "strings_widget.xml": _read(WIDGET_STRINGS),
         "MeWidgetSheet.kt": _read(WIDGET_SHEET),
         "MeSubPage.kt": _read(ME_SUB_PAGE),
+        "build.gradle.kts": _read(GRADLE),
     }
 
 
@@ -662,7 +753,15 @@ def test_守门能抓到namespace跟着改成com_hehe():
     assert any("namespace" in p for p in problems), problems
 
 
-def test_守门能抓到debug包加applicationIdSuffix():
+def test_守门能抓到debug包漏加applicationIdSuffix():
+    source = _read(GRADLE)
+    drifted = source.replace('            applicationIdSuffix = ".debug"\n', '', 1)
+    assert drifted != source, "坏样本没有改到任何字符，红证明本身失效"
+    problems = identity_problems(drifted)
+    assert any("applicationIdSuffix" in p for p in problems), problems
+
+
+def test_守门能抓到defaultConfig也加了applicationIdSuffix():
     source = _read(GRADLE)
     drifted = source.replace(
         "defaultConfig {",
@@ -671,16 +770,27 @@ def test_守门能抓到debug包加applicationIdSuffix():
     )
     assert drifted != source
     problems = identity_problems(drifted)
-    assert any("applicationIdSuffix" in p for p in problems), problems
+    assert any("defaultConfig" in p for p in problems), problems
 
 
 def test_显示名守门能抓到清单退回旧名():
     files = _display_files()
     files["AndroidManifest.xml"] = files["AndroidManifest.xml"].replace(
-        'android:label="民大,Hehe"', 'android:label="SWUN 签到验证"', 1
+        'android:label="@string/app_name"', 'android:label="SWUN 签到验证"', 1
     )
     problems = display_name_problems(files)
     assert any("桌面图标名" in p for p in problems), problems
+
+
+def test_显示名守门能抓到调试包桌面名没加调试后缀():
+    files = _display_files()
+    files["build.gradle.kts"] = files["build.gradle.kts"].replace(
+        'resValue("string", "app_name", "民大,Hehe 调试")',
+        'resValue("string", "app_name", "民大,Hehe")',
+        1,
+    )
+    problems = display_name_problems(files)
+    assert any("app_name" in p for p in problems), problems
 
 
 def test_显示名守门能抓到通知标题没带应用名():

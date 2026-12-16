@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -825,7 +826,8 @@ fun AppRoot(
                 }
 
                 // 二级页：统一水平 Shared Axis 转场（返回镜像），并接预测性返回（Spec #41）。
-                val backGesture = remember { BackGestureState() }
+                val backMotion = remember { SecondaryBackMotion() }
+                var backSnapshot by remember { mutableStateOf(backMotion.snapshot) }
                 val secondaryReducedMotion = rememberReducedMotion()
                 val popSub: () -> Unit = {
                     if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
@@ -835,17 +837,66 @@ fun AppRoot(
                 } else {
                     null
                 }
+                val popSubFromButton: () -> Unit = {
+                    val current = secondaryFrame
+                    if (current != null && !secondaryReducedMotion) {
+                        backMotion.commit(current)
+                        backSnapshot = backMotion.snapshot
+                    }
+                    popSub()
+                }
+                // 目标帧变化时同步状态机；提交产生的回退保留退场进度，同一帧重新进入才清掉。
+                LaunchedEffect(secondaryFrame) {
+                    backMotion.onTargetFrame(secondaryFrame)
+                    backSnapshot = backMotion.snapshot
+                }
+                // 取消手势时按帧平滑回弹到 0；提交后的退场由转场动画从当前进度继续。
+                LaunchedEffect(backSnapshot.phase, backSnapshot.frame) {
+                    if (backSnapshot.phase != SecondaryBackPhase.CANCELLING) return@LaunchedEffect
+                    var last = withFrameNanos { it }
+                    while (backMotion.snapshot.phase == SecondaryBackPhase.CANCELLING) {
+                        val now = withFrameNanos { it }
+                        val dt = ((now - last) / 1_000_000f).coerceAtMost(64f)
+                        last = now
+                        backMotion.advance(dt)
+                        backSnapshot = backMotion.snapshot
+                    }
+                }
+                // 退出转场完全结束后再清掉退场进度，避免退场层被回收前闪回原位 / 全不透明。
+                LaunchedEffect(backSnapshot.exitingFrame) {
+                    val exiting = backSnapshot.exitingFrame ?: return@LaunchedEffect
+                    val start = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        if (now - start >= (NavMotionTokens.SubPageExitMs + 80L) * 1_000_000L) break
+                    }
+                    backMotion.retireExiting(exiting)
+                    backSnapshot = backMotion.snapshot
+                }
                 if (secondaryFrame != null) {
-                    // 预测性返回：手势进度驱动当前二级页横向回退；取消时归零，松手后执行返回。
+                    val gestureFrame = secondaryFrame
+                    // 预测性返回：手势进度驱动当前二级页横向回退；取消平滑归零，松手提交退出。
                     PredictiveBackHandler(enabled = true) { flow ->
+                        if (secondaryReducedMotion) {
+                            flow.collect { }
+                            popSub()
+                            return@PredictiveBackHandler
+                        }
+                        var committed = false
                         try {
                             flow.collect { event ->
-                                backGesture.update(event.progress)
+                                backMotion.updateDrag(gestureFrame, event.progress)
+                                backSnapshot = backMotion.snapshot
                             }
-                            backGesture.reset()
+                            committed = true
+                            backMotion.commit(gestureFrame)
+                            backSnapshot = backMotion.snapshot
                             popSub()
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            backGesture.reset()
+                        } catch (cancelled: CancellationException) {
+                            if (!committed) {
+                                backMotion.cancelDrag(gestureFrame)
+                                backSnapshot = backMotion.snapshot
+                            }
                             throw cancelled
                         }
                     }
@@ -853,7 +904,7 @@ fun AppRoot(
                 SecondaryPageHost(
                     frame = secondaryFrame,
                     reducedMotion = secondaryReducedMotion,
-                    backProgress = if (secondaryReducedMotion) 0f else backGesture.progress,
+                    backSnapshot = backSnapshot,
                     modifier = Modifier.fillMaxSize(),
                 ) { sub ->
                     val parent = meSubStack.getOrNull(meSubStack.size - 2)
@@ -862,7 +913,7 @@ fun AppRoot(
                         // 校车从首页图标坞进入，返回目标就是首页；其余二级页仍回「我的」。
                         backLabel = parent?.title
                             ?: if (sub == MeSub.BUS) "首页" else "我的",
-                        onBack = popSub,
+                        onBack = popSubFromButton,
                         content = { meSubContent(sub, { next -> meSubStack.add(next) }, {
                             meSubStack.clear()
                             actions.onSelectTab(MainTab.HOME)

@@ -87,6 +87,12 @@ class FileScoreCache(
         fileFor(term).writeText(json.encodeToString(dto), Charsets.UTF_8)
     }
 
+    /** 清空全部学期的成绩缓存（退出登录 / 切换账号时调用，避免看到上一账号的成绩）。 */
+    fun clearAll() = synchronized(lock) {
+        if (!cacheDir.exists()) return@synchronized
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
     private fun fileFor(term: ScoreTerm): File {
         val safeId = term.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
         return File(cacheDir, "$safeId.json")

@@ -105,6 +105,15 @@ class UiPreferences(context: Context) {
         get() = prefs.getString(KEY_COURSE_OVERRIDES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_COURSE_OVERRIDES, value).apply()
 
+    /**
+     * 「出分后提醒我」关注的学期 id；空串 = 没关注。
+     *
+     * App 没有后台出分轮询，只持久化这一项，下次打开成绩页取到已公布成绩时提示一次。
+     */
+    var scoreReminderTermId: String
+        get() = prefs.getString(KEY_SCORE_REMINDER_TERM_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_SCORE_REMINDER_TERM_ID, value).apply()
+
     // 检查更新（#361）
     // 只影响「有没有新版本提示」，丢了最多多查一次，不影响签到；所以与业务状态分文件。
 
@@ -162,6 +171,7 @@ class UiPreferences(context: Context) {
         private const val KEY_TERM_ALIAS = "term_alias"
         private const val KEY_INSIGHT_DAYS = "insight_days"
         private const val KEY_COURSE_OVERRIDES = "course_overrides"
+        private const val KEY_SCORE_REMINDER_TERM_ID = "score_reminder_term_id"
         private const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
         private const val KEY_UPDATE_SNOOZED_VERSION_CODE = "update_snoozed_version_code"
         private const val KEY_UPDATE_SNOOZED_AT = "update_snoozed_at"

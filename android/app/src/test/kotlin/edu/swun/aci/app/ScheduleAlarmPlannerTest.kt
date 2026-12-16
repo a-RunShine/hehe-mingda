@@ -62,6 +62,34 @@ class ScheduleAlarmPlannerTest {
     }
 
     @Test
+    fun `课堂窗口值守运行中重排本地闹钟要保留看门狗`() {
+        assertTrue(
+            ScheduleAlarmPlanner.preserveActiveWatchdog(
+                isRunningInProcess = true,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_COURSE_WINDOW,
+            ),
+        )
+        assertFalse(
+            ScheduleAlarmPlanner.preserveActiveWatchdog(
+                isRunningInProcess = false,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_COURSE_WINDOW,
+            ),
+        )
+        assertFalse(
+            ScheduleAlarmPlanner.preserveActiveWatchdog(
+                isRunningInProcess = true,
+                activeServiceMode = ScheduleAlarmPlanner.MODE_MORNING_SYNC,
+            ),
+        )
+        assertFalse(
+            ScheduleAlarmPlanner.preserveActiveWatchdog(
+                isRunningInProcess = true,
+                activeServiceMode = null,
+            ),
+        )
+    }
+
+    @Test
     fun `每条窗口闹钟的 requestCode 与 data URI 都唯一`() {
         val codes = (0 until ScheduleAlarmPlanner.MAX_WINDOW_ALARMS)
             .map { ScheduleAlarmPlanner.requestCodeForWindow(it) }

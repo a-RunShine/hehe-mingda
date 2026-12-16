@@ -248,6 +248,8 @@ fun HomeScreen(
     onOpenSignFailures: (PopupTrigger) -> Unit = {},
     /** 晚打卡半卡总开关（#355）：只切换晚打卡，不碰课堂值守。 */
     onToggleClockIn: (Boolean) -> Unit = {},
+    /** 晚打卡详情弹层关闭后重读首页右半卡：弹层里切值守 / 换点 / 手动打卡都可能改了状态。 */
+    onRefreshClockInHome: () -> Unit = {},
     /** 晚打卡半卡「去验证」：走一次人工登录。 */
     onOpenClockInVerify: () -> Unit = {},
     /** 五图标坞前四项：进入对应二级页。 */
@@ -335,7 +337,12 @@ fun HomeScreen(
                 // 晚打卡半卡：五种状态都落到同一张详情弹层（#356），
                 // 那里才有时段、立即打卡、地图换点与官方入口说明。
                 if (card.id == "clockIn") {
-                    popups.show(lateCheckInSheetRequest(onVerify = onOpenClockInVerify))
+                    popups.show(
+                        lateCheckInSheetRequest(
+                            onVerify = onOpenClockInVerify,
+                            onDismiss = onRefreshClockInHome,
+                        ),
+                    )
                 } else {
                 // 课堂半卡：打开对应详情弹层；异常时这里带可执行动作。
                 val objectId = "home.duty." + card.id

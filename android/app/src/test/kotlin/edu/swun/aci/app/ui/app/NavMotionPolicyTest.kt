@@ -71,6 +71,18 @@ class NavMotionPolicyTest {
     }
 
     @Test
+    fun `掉帧时大帧间隔不会把弹簧积分发散成 NaN`() {
+        val spring = PillSpring(0f)
+        spring.retarget(1f)
+        // 慢设备 / 卡顿帧：runPillFrames 把 dt 上限钳到 0.05 秒。
+        repeat(600) { spring.step(0.05f) }
+        assertFalse("位置不应是 NaN", spring.position.isNaN())
+        assertFalse("速度不应是 NaN", spring.velocity.isNaN())
+        assertTrue(spring.settled())
+        assertEquals(1f, spring.position, 0.01f)
+    }
+
+    @Test
     fun `快速连续点击时目标可无缝改写且位置速度连续`() {
         val spring = PillSpring(0f)
         spring.retarget(2f)

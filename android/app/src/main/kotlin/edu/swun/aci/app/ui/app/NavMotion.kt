@@ -161,10 +161,22 @@ class PillSpring(initial: Float = 0f) {
 
     fun step(dt: Float) {
         if (dragging) return
-        val accel = NavMotionTokens.PillStiffness * (target - position) -
-            NavMotionTokens.PillDamping * velocity
-        velocity += accel * dt
-        position += velocity * dt
+        // 固定小步长积分：半隐式欧拉在帧间隔偏大（掉帧 / 慢设备）时会发散成 NaN，
+        // 把胶囊偏移直接打崩；弹簧参数不变，只把一帧拆成若干稳定子步。
+        var remaining = dt
+        while (remaining > 0f) {
+            val h = minOf(remaining, MAX_STEP)
+            val accel = NavMotionTokens.PillStiffness * (target - position) -
+                NavMotionTokens.PillDamping * velocity
+            velocity += accel * h
+            position += velocity * h
+            remaining -= h
+        }
+    }
+
+    private companion object {
+        /** 子步上限：c/k 与稳定性条件都在这以内（1/240 秒远小于临界值）。 */
+        const val MAX_STEP: Float = 1f / 240f
     }
 
     fun settled(): Boolean =

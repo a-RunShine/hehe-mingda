@@ -160,7 +160,7 @@ object ServiceRuntimeLogic {
         }
         return where + "：窗口闹钟 " + windowAlarmCount + " 条里有 " + failedWindowAlarms +
             " 条被系统拒绝，" + morningText +
-            "这些时段不会被唤醒，请允许「闹钟和提醒」后回应用手动同步一次。"
+            "这些时段不会被唤醒，请允许「闹钟和提醒」后回到应用手动同步一次。"
     }
 
     /**

@@ -112,7 +112,7 @@ object RuntimeNotifications {
                 appContext,
                 title = "早间同步闹钟没排上",
                 body = "系统拒绝了这一次精确闹钟（" + syncTimeText + "）。" +
-                    "请在「权限体检」里允许「闹钟和提醒」，然后回应用手动同步一次。",
+                    "请在「权限体检」里允许「闹钟和提醒」，然后回到应用手动同步一次。",
             )
         }
         return ok

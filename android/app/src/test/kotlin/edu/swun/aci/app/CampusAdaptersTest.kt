@@ -196,4 +196,28 @@ class CampusAdaptersTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `score cache clearAll removes every term file and tolerates missing directory`() = runBlocking {
+        val dir = createTempDirectory("score-cache-clear-test").toFile()
+        try {
+            val term = ScoreTerm("2026-2027-1", "2026-2027学年第一学期")
+            val board = ScoreBoard.of(
+                term = term,
+                published = true,
+                courses = listOf(ScoreCourse("高等数学", "必修", 4.0, 92.0)),
+            )
+            FileScoreCache(dir).save(term, CachedScores(board, 2000L))
+            assertNotNull(FileScoreCache(dir).load(term))
+
+            FileScoreCache(dir).clearAll()
+            assertEquals(0, dir.listFiles()?.size ?: 0)
+            assertEquals(null, FileScoreCache(dir).load(term))
+
+            // 目录本来就不存在时也不能崩
+            FileScoreCache(File(dir, "missing")).clearAll()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -35,6 +35,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,6 +105,7 @@ import edu.swun.aci.campus.rooms.EmptyRoomQuery
 import edu.swun.aci.app.ui.PioneerTab
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
 import edu.swun.aci.app.ui.app.popup.FullScreenRequest
+import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.PopupController
 import edu.swun.aci.app.ui.app.popup.PopupEntry
@@ -125,6 +127,8 @@ import edu.swun.aci.signer.SemesterSchedule
 import java.time.Instant
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 enum class MainTab(val label: String) {
@@ -206,6 +210,12 @@ interface AppActions {
 
     /** 首页晚打卡半卡的独立开关（#355 / #356）：只切换晚打卡，不碰课堂值守。 */
     fun onToggleClockIn(enabled: Boolean) {}
+
+    /** 晚打卡详情弹层关闭后重读首页右半卡（切换值守 / 换点 / 手动打卡都可能改了状态）。 */
+    fun onRefreshClockInHome() {}
+
+    /** 「出分后提醒我」：持久化关注的学期 id（没有后台轮询，不承诺系统通知）。 */
+    fun onSetScoreReminder(termId: String) {}
 
     /** 晚打卡详情已经由根部打开：调用方清掉 [AppUiState.lateCheckInOpen]，避免重复弹。 */
     fun onLateCheckInOpened() {}
@@ -344,6 +354,10 @@ fun AppRoot(
     scoreTermsLoader: (suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm>)? = null,
     calendarBuildAsync: (suspend (edu.swun.aci.campus.calendar.CalendarQuery) ->
         Readout<edu.swun.aci.campus.calendar.CalendarBoard>)? = null,
+    /** 「出分后提醒我」持久化的关注学期 id；空串 = 未关注。 */
+    scoreReminderTermId: String = "",
+    /** 登录事务真正提交成功的次数；空教室「去验证」等它变化来判断验证是否完成。 */
+    loginCommittedCount: Int = 0,
 ) {
     // 「我的」的二级页：整屏滑入，盖住底栏（原型 subpage z-index 25 > pillnav 20）。
     // 叠成栈是为了「课表配置 → 洞察配置」这层三级页（原型 .subpage2 z-index 26）。
@@ -444,6 +458,9 @@ fun AppRoot(
     }
     val popups = remember { popupController ?: PopupController() }
     val snackbars = remember { snackbarController ?: SnackbarController() }
+    // 「去验证」跳登录页后要等真实结果：提交成功计数变化 = 验证完成；登录页关掉 = 用户取消。
+    val latestLoginCommitted = rememberUpdatedState(loginCommittedCount)
+    val latestOverlay = rememberUpdatedState(overlay)
     // 功能引导的锚点表：页面只挂 Modifier.guideAnchor，聚光灯层按步骤读窗口坐标。
     val guideAnchors = remember { GuideAnchorRegistry() }
     // 功能引导的存储与会话：正式实例由 MainActivity 注入，预览 / 截图用内存实现。
@@ -647,9 +664,15 @@ fun AppRoot(
     }
 
     // 通知点击 / 「去验证」动作：落点必须是同一张晚打卡详情弹层，而不是只打开 App 当前页。
+    val lateCheckInRequest: () -> BottomSheetRequest = {
+        lateCheckInSheetRequest(
+            onVerify = actions::onOpenLogin,
+            onDismiss = actions::onRefreshClockInHome,
+        )
+    }
     LaunchedEffect(state.lateCheckInOpen) {
         if (!state.lateCheckInOpen) return@LaunchedEffect
-        popups.show(lateCheckInSheetRequest(onVerify = actions::onOpenLogin))
+        popups.show(lateCheckInRequest())
         actions.onLateCheckInOpened()
     }
 
@@ -698,6 +721,7 @@ fun AppRoot(
                                     onWarningSheetChange = { homeWarningSheetOpen = it },
                                     onOpenSignFailures = showSignFailures,
                                     onToggleClockIn = actions::onToggleClockIn,
+                                    onRefreshClockInHome = actions::onRefreshClockInHome,
                                     onOpenClockInVerify = actions::onOpenLogin,
                                     onOpenBus = { meSubStack.clear(); meSubStack.add(MeSub.BUS) },
                                     onOpenEmptyRooms = { roomsOpen = true },
@@ -822,8 +846,17 @@ fun AppRoot(
                             onBack = { roomsOpen = false },
                             snackbars = snackbars,
                             onVerify = {
+                                val committedBefore = latestLoginCommitted.value
                                 actions.onOpenLogin()
-                                false
+                                // 先等登录页真的出现，再等它出结果；跳转瞬间不能立刻返回 false
+                                // 让页面误弹「验证还没完成」。
+                                snapshotFlow { latestOverlay.value }
+                                    .first { it == Overlay.LOGIN }
+                                snapshotFlow {
+                                    (latestLoginCommitted.value != committedBefore) to latestOverlay.value
+                                }
+                                    .first { (committed, current) -> committed || current != Overlay.LOGIN }
+                                    .let { (committed, _) -> committed }
                             },
                         )
                     }
@@ -835,13 +868,41 @@ fun AppRoot(
                     var selectedTermId by remember { mutableStateOf("") }
                     LaunchedEffect(scoresOpen, scoresReloadSignal, scoreTermsLoader) {
                         if (scoreTermsLoader != null) {
-                            val loaded = scoreTermsLoader()
+                            val loaded = try {
+                                scoreTermsLoader()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
                             if (loaded.isNotEmpty()) {
                                 scoreTerms = loaded
                                 if (selectedTermId.isBlank() || loaded.none { it.id == selectedTermId }) {
                                     selectedTermId = loaded.first().id
                                 }
                             }
+                        }
+                    }
+                    // 「出分后提醒我」没有后台轮询：打开成绩页时重查关注的学期，真的出分了才提示并清掉。
+                    LaunchedEffect(scoresOpen, scoreReminderTermId, scoresLoaderAsync) {
+                        if (!scoresOpen || scoreReminderTermId.isBlank() || scoresLoaderAsync == null) {
+                            return@LaunchedEffect
+                        }
+                        val readout = try {
+                            scoresLoaderAsync(scoreReminderTermId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val notice = edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.notice(
+                            remindedTermId = scoreReminderTermId,
+                            loadedTermId = scoreReminderTermId,
+                            readout = readout,
+                        )
+                        if (notice != null) {
+                            snackbars.show(notice)
+                            actions.onSetScoreReminder("")
                         }
                     }
                     ScoresScreen(
@@ -859,8 +920,12 @@ fun AppRoot(
                                 edu.swun.aci.app.ui.campus.scores.ScoresActionKind.SYNC,
                                 edu.swun.aci.app.ui.campus.scores.ScoresActionKind.RETRY ->
                                     scoresReloadSignal++
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REMIND ->
-                                    snackbars.show("已记录出分提醒，后续更新后会提示查看")
+                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REMIND -> {
+                                    actions.onSetScoreReminder(selectedTermId)
+                                    snackbars.show(
+                                        edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.SUBSCRIBED_MESSAGE,
+                                    )
+                                }
                             }
                         },
                         onBack = { scoresOpen = false },

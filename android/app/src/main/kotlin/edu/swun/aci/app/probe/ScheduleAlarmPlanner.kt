@@ -78,6 +78,14 @@ object ScheduleAlarmPlanner {
 
     /** 早间同步：拉课表、落盘当日快照、再注册窗口闹钟。 */
     const val MODE_MORNING_SYNC = "morning_sync"
+
+    /**
+     * 重排本地闹钟时是否保留正在生效的课堂窗口看门狗。
+     *
+     * 只在前台服务正以课堂窗口模式运行时保留；其余情况（服务没跑 / 其它模式）一律重排。
+     */
+    fun preserveActiveWatchdog(isRunningInProcess: Boolean, activeServiceMode: String?): Boolean =
+        isRunningInProcess && activeServiceMode == MODE_COURSE_WINDOW
     const val REQUEST_CODE_MORNING_SYNC = 2100
     const val URI_MORNING_SYNC = "swun-aci://schedule-alarm/morning-sync"
 

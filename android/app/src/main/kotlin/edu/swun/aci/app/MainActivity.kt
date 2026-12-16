@@ -487,6 +487,8 @@ class MainActivity : ComponentActivity() {
     private var showWeekendState by mutableStateOf(true)
     /** 课表配置 · 学期名别名（空串 = 用教务原名）。 */
     private var termAliasState by mutableStateOf("")
+    /** 「恢复默认」时加一，让学期名编辑草稿重新跟随已保存别名。 */
+    private var termDraftRevision by mutableIntStateOf(0)
     /** 洞察配置 · 统计天数（5 / 7，原型 `TCFG.days`）。 */
     private var insightDaysState by mutableStateOf(7)
     /** 通知点击 / 「去验证」要求打开晚打卡详情；根部弹层打开后清掉。 */
@@ -498,6 +500,12 @@ class MainActivity : ComponentActivity() {
             status = edu.swun.aci.clockin.home.ClockInStatus.NOT_YET,
         ),
     )
+
+    /** 「出分后提醒我」关注的学期 id；空串 = 未关注。 */
+    private var scoreReminderTermIdState by mutableStateOf("")
+
+    /** 登录真正提交成功的次数：AppRoot 用它判断「去验证」跳登录后是否真的验证完成。 */
+    private var loginCommittedCountState by mutableStateOf(0)
     /** 洞察配置 · 单门课的类型 / 学分 / 水课覆盖（原型 `TCFG.overrides`）。 */
     private var courseOverridesState by mutableStateOf<Map<String, InsightEngine.CourseLabelOverride>>(emptyMap())
     /** 正在改类型的课程名（null = 没弹框）。 */
@@ -683,6 +691,7 @@ class MainActivity : ComponentActivity() {
         studentClassState = uiPrefs.studentClass
         showWeekendState = uiPrefs.showWeekend
         termAliasState = uiPrefs.termAlias
+        scoreReminderTermIdState = uiPrefs.scoreReminderTermId
         insightDaysState = uiPrefs.insightDays.takeIf { it == 5 || it == 7 } ?: 7
         courseOverridesState = parseCourseOverrides(uiPrefs.courseOverrides)
         reloadSemesterCache()
@@ -921,6 +930,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** 晚打卡详情弹层关闭后重读首页右半卡，避免还显示旧状态。 */
+        override fun onRefreshClockInHome() {
+            scope.launch { refreshClockInHome() }
+        }
+
+        /** 「出分后提醒我」：只持久化关注学期；没有后台轮询，不承诺系统通知。 */
+        override fun onSetScoreReminder(termId: String) {
+            scoreReminderTermIdState = termId
+            uiPrefs.scoreReminderTermId = termId
+        }
+
         /** 晚打卡详情已由根部打开：清掉一次性标记。 */
         override fun onLateCheckInOpened() {
             lateCheckInOpenRequested = false
@@ -1055,6 +1075,7 @@ class MainActivity : ComponentActivity() {
             applySessionHygiene(edu.swun.aci.signer.SessionHygiene.Reason.LOGOUT)
             // 原生网关 token 与教务 Cookie 是两条会话：退出登录时一并清掉，避免残留可继续调用网关。
             withContext(Dispatchers.IO) {
+                edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
                 applicationContext
                     .getSharedPreferences(
                         edu.swun.aci.app.web.NativeGatewayCampusSession.PREFS_NAME,
@@ -1180,7 +1201,10 @@ class MainActivity : ComponentActivity() {
                     commitHook = edu.swun.aci.signer.LoginCommitHook {
                         if (mode == edu.swun.aci.signer.SubmitMode.SWITCH_ACCOUNT) {
                             withContext(Dispatchers.IO) { courseMetaStore.clear() }
+                            clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
+                            scoreReminderTermIdState = ""
+                            uiPrefs.scoreReminderTermId = ""
                             studentNameState = ""
                             studentClassState = ""
                             creditsByNameState = emptyMap()
@@ -1212,6 +1236,26 @@ class MainActivity : ComponentActivity() {
                 probe.destroy()
                 foregroundProbe = null
             }
+        }
+    }
+
+    /**
+     * 换号时清掉属于上一个账号的个人成绩缓存与原生网关会话。
+     *
+     * 原生网关 token 是账号级会话，不清会继续用旧 token 调接口；
+     * 成绩缓存不清会让新账号看到旧账号的成绩。
+     */
+    private suspend fun clearScoreAndNativeSessionForAccountChange() {
+        withContext(Dispatchers.IO) {
+            edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
+            applicationContext
+                .getSharedPreferences(
+                    edu.swun.aci.app.web.NativeGatewayCampusSession.PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                )
+                .edit()
+                .clear()
+                .apply()
         }
     }
 
@@ -1261,6 +1305,7 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.IO) {
                 semesterCache.clear()
                 courseMetaStore.clear()
+                edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
                 stateStore.clearTodaySnapshot()
             }
             semesterState = null
@@ -1273,6 +1318,8 @@ class MainActivity : ComponentActivity() {
             uiPrefs.clearIdentity()
             studentNameState = ""
             studentClassState = ""
+            scoreReminderTermIdState = ""
+            uiPrefs.scoreReminderTermId = ""
             WidgetUpdater.requestImmediate(applicationContext, WidgetRefreshSignals.SESSION_CLEARED)
         }
         if (plan.clearStoredCredential) {
@@ -1345,6 +1392,7 @@ class MainActivity : ComponentActivity() {
         }
         pendingVerification = false
         loggedIn = edu.swun.aci.signer.LoginPolicy.admitsHome(uiPrefs.loginVerified)
+        loginCommittedCountState++
         overlay = edu.swun.aci.app.ui.app.Overlay.NONE
         mainTab = edu.swun.aci.app.ui.app.MainTab.HOME
         syncing = false
@@ -1812,6 +1860,59 @@ class MainActivity : ComponentActivity() {
                     ?: edu.swun.aci.app.ui.app.MeRoomsFact.Unknown,
                 pickupSharedText = pickupSharedText,
             )
+        // 成绩 / 校历加载器在宿主重组之间保持同一引用：否则 ScoresScreen / CalendarScreen
+        // 的 remember(loadAsync) 会把 asyncReadout 清回 null，闪回「暂未同步」并重发请求。
+        val scoreTermsLoader: suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm> =
+            remember(applicationContext) {
+            val loader: suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm> = {
+                val source = edu.swun.aci.app.data.GatewayScoreSource(
+                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                )
+                withContext(Dispatchers.IO) {
+                    source.fetchTerms()
+                }
+            }
+            loader
+        }
+        val scoresLoaderAsync: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> =
+            remember(applicationContext) {
+            val loader: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> = { termId ->
+                val effectiveTermId = termId.ifBlank { displayTermName() }
+                val termName = effectiveTermId.ifBlank { "当前学期" }
+                val term = edu.swun.aci.campus.scores.ScoreTerm(
+                    id = effectiveTermId,
+                    name = termName,
+                )
+                val readout = edu.swun.aci.campus.scores.ScoresReadout(
+                    source = edu.swun.aci.app.data.GatewayScoreSource(
+                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                    ),
+                    cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
+                )
+                withContext(Dispatchers.IO) {
+                    readout.scores(
+                        edu.swun.aci.campus.scores.ScoreQuery(
+                            term = term,
+                            nowEpochMillis = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+            }
+            loader
+        }
+        val calendarBuildAsync: suspend (edu.swun.aci.campus.calendar.CalendarQuery) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.calendar.CalendarBoard> =
+            remember(applicationContext) {
+            val loader: suspend (edu.swun.aci.campus.calendar.CalendarQuery) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.calendar.CalendarBoard> = { query ->
+                val readout = edu.swun.aci.app.data.GatewayCalendarReadout(
+                    context = applicationContext,
+                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                )
+                withContext(Dispatchers.IO) {
+                    readout.calendar(query, System.currentTimeMillis())
+                }
+            }
+            loader
+        }
         edu.swun.aci.app.ui.app.AppRoot(
             state = ui,
             tab = mainTab,
@@ -1892,45 +1993,13 @@ class MainActivity : ComponentActivity() {
                     readout.emptyRooms(query, now)
                 }
             },
-            scoreTermsLoader = {
-                val source = edu.swun.aci.app.data.GatewayScoreSource(
-                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                )
-                withContext(Dispatchers.IO) {
-                    source.fetchTerms()
-                }
-            },
-            scoresLoaderAsync = { termId ->
-                val effectiveTermId = termId.ifBlank { displayTermName() }
-                val termName = effectiveTermId.ifBlank { "当前学期" }
-                val term = edu.swun.aci.campus.scores.ScoreTerm(
-                    id = effectiveTermId,
-                    name = termName,
-                )
-                val readout = edu.swun.aci.campus.scores.ScoresReadout(
-                    source = edu.swun.aci.app.data.GatewayScoreSource(
-                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                    ),
-                    cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
-                )
-                withContext(Dispatchers.IO) {
-                    readout.scores(
-                        edu.swun.aci.campus.scores.ScoreQuery(
-                            term = term,
-                            nowEpochMillis = System.currentTimeMillis(),
-                        ),
-                    )
-                }
-            },
-            calendarBuildAsync = { query ->
-                val readout = edu.swun.aci.app.data.GatewayCalendarReadout(
-                    context = applicationContext,
-                    session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                )
-                withContext(Dispatchers.IO) {
-                    readout.calendar(query, System.currentTimeMillis())
-                }
-            },
+            // 加载器引用必须稳定：宿主每次重组都新建 lambda 会让 ScoresScreen / CalendarScreen
+            // 重置 asyncReadout，闪回「暂未同步」并重发请求。
+            scoreTermsLoader = scoreTermsLoader,
+            scoresLoaderAsync = scoresLoaderAsync,
+            calendarBuildAsync = calendarBuildAsync,
+            scoreReminderTermId = scoreReminderTermIdState,
+            loginCommittedCount = loginCommittedCountState,
         )
         // 「课程标签与学分」改类型：一项一行的选择框，当前项标「当前」。
         // pendingCourseType 是唯一的状态源：它变化时把请求交给控制器，选值、
@@ -3504,6 +3573,7 @@ class MainActivity : ComponentActivity() {
                 uiPrefs.showWeekend = true
                 termAliasState = ""
                 uiPrefs.termAlias = ""
+                termDraftRevision++
             }
         }
         SubCard {
@@ -3525,12 +3595,19 @@ class MainActivity : ComponentActivity() {
                 SubRow("登录后同步", "学期名由教务带回，之后可以改成自己的叫法")
             } else {
                 // 原型这里就是一枚可直接编辑的输入框（`.srow.termone`），敲一个字即生效。
+                // 编辑态保留原文（允许空格与暂空），只在提交时 trim 归一。
+                var termDraft by remember(termDraftRevision) { mutableStateOf<String?>(null) }
                 SubInputRow(
                     title = "",
-                    value = termAliasState.ifBlank { termNameState },
+                    value = edu.swun.aci.app.ui.app.TermAliasInput.display(
+                        draft = termDraft,
+                        savedAlias = termAliasState,
+                        termName = termNameState,
+                    ),
                     focusRequester = termFocus,
                 ) { text ->
-                    val alias = if (text.trim() == termNameState.trim()) "" else text.trim()
+                    termDraft = text
+                    val alias = edu.swun.aci.app.ui.app.TermAliasInput.normalized(text, termNameState)
                     termAliasState = alias
                     uiPrefs.termAlias = alias
                 }
@@ -3575,15 +3652,21 @@ class MainActivity : ComponentActivity() {
 
         SubSection("统计口径")
         SubCard {
+            // 编辑态文本缓冲：允许删空最后一位，只有合法非负整数才写回偏好。
+            var feeDraft by remember(annualFeeState) { mutableStateOf(annualFeeState.toString()) }
             SubInputRow(
                 title = "年学费",
                 subtitle = "学费换算卡按它折算每节价值（0–100000）",
-                value = annualFeeState.toString(),
+                value = feeDraft,
                 numeric = true,
-            ) { text -> text.toIntOrNull()?.takeIf { it in 0..100000 }?.let { v ->
-                annualFeeState = v
-                uiPrefs.annualFee = v
-            } }
+            ) { text ->
+                if (!edu.swun.aci.app.ui.app.AnnualFeeInput.accepts(text)) return@SubInputRow
+                feeDraft = text
+                edu.swun.aci.app.ui.app.AnnualFeeInput.parsed(text)?.let { v ->
+                    annualFeeState = v
+                    uiPrefs.annualFee = v
+                }
+            }
             SubPickRow(
                 label = "统计天数",
                 value = "$insightDaysState 天",
@@ -3970,6 +4053,10 @@ class MainActivity : ComponentActivity() {
             now,
             ZoneId.systemDefault(),
             maxWeek = maxWeekState,
+            preserveActiveWatchdog = ScheduleAlarmPlanner.preserveActiveWatchdog(
+                isRunningInProcess = ProbeForegroundService.isRunningInProcess,
+                activeServiceMode = ProbeForegroundService.activeServiceMode,
+            ),
         )
         val ok = RuntimeNotifications.reportScheduleSync(this, sync, where)
         statusText = if (ok) {

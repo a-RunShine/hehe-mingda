@@ -1,0 +1,730 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Drive the 民大,Hehe debug APK on a dedicated Android emulator.
+
+All paths and constants are grounded in this repository. Run with --help for the
+command list. Evidence lives under artifacts/verify-mingda/<run-id>/ and is never
+deleted by cleanup; scratch state lives under <tmp>/verify-mingda/<run-id>/.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[4]
+ANDROID_DIR = REPO / "android"
+APK = ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+PACKAGE = "com.hehe.mingda"
+ACTIVITY = "com.hehe.mingda/edu.swun.aci.app.MainActivity"
+DEFAULT_AVD = "Pixel_8_API_35"
+DEFAULT_PORT = 5580
+ARTIFACTS_ROOT = REPO / "artifacts" / "verify-mingda"
+EXTRA_ACTION = "edu.swun.aci.app.extra.DEBUG_ACTION"
+EXTRA_REASON = "edu.swun.aci.app.extra.DEBUG_REASON"
+
+
+def sdk_dir() -> Path:
+    for env in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        value = os.environ.get(env)
+        if value and Path(value).is_dir():
+            return Path(value)
+    for candidate in (
+        Path.home() / "Library" / "Android" / "sdk",
+        Path.home() / "Android" / "Sdk",
+    ):
+        if candidate.is_dir():
+            return candidate
+    raise SystemExit("ERROR: Android SDK not found. Set ANDROID_HOME.")
+
+
+def adb_bin() -> str:
+    local = sdk_dir() / "platform-tools" / "adb"
+    if local.is_file():
+        return str(local)
+    found = shutil.which("adb")
+    if found:
+        return found
+    raise SystemExit("ERROR: adb not found under ANDROID_HOME or PATH.")
+
+
+def emulator_bin() -> str:
+    local = sdk_dir() / "emulator" / "emulator"
+    if local.is_file():
+        return str(local)
+    found = shutil.which("emulator")
+    if found:
+        return found
+    raise SystemExit("ERROR: Android emulator not found. Install the emulator package.")
+
+
+def check_run_id(run_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+        raise SystemExit("ERROR: --run-id must match [A-Za-z0-9._-]+")
+    return run_id
+
+
+def artifact_dir(run_id: str) -> Path:
+    return ARTIFACTS_ROOT / check_run_id(run_id)
+
+
+def scratch_dir(run_id: str) -> Path:
+    return Path(tempfile.gettempdir()) / "verify-mingda" / check_run_id(run_id)
+
+
+def instance_path(run_id: str) -> Path:
+    return scratch_dir(run_id) / "instance.json"
+
+
+def read_instance(run_id: str):
+    path = instance_path(run_id)
+    if not path.is_file():
+        raise SystemExit(
+            "ERROR: no active verification instance for run '%s' (missing %s). "
+            "Run control-mingda launch first." % (run_id, path)
+        )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def serial_of(inst) -> str:
+    return "emulator-%s" % inst["port"]
+
+
+def adb(inst, *args, capture=True):
+    cmd = [adb_bin(), "-s", serial_of(inst)] + [str(a) for a in args]
+    if capture:
+        return subprocess.run(cmd, capture_output=True, text=True)
+    return subprocess.run(cmd)
+
+
+def shell(inst, *args, capture=True):
+    return adb(inst, "shell", *args, capture=capture)
+
+
+def adb_devices():
+    proc = subprocess.run([adb_bin(), "devices"], capture_output=True, text=True)
+    return proc.stdout
+
+
+def wait_for_text(inst, needles, timeout=45.0, dump_path=None):
+    deadline = time.time() + timeout
+    last_error = ""
+    while time.time() < deadline:
+        try:
+            xml = dump_ui(inst)
+            if dump_path is not None:
+                Path(dump_path).write_text(xml, encoding="utf-8")
+            root = ET.fromstring(xml)
+            texts = [n.get("text") or "" for n in root.iter("node")]
+            for needle in needles:
+                if any(needle in t for t in texts):
+                    return True, xml, needle
+        except Exception as exc:  # noqa: BLE001 - retry until timeout
+            last_error = str(exc)
+        time.sleep(0.6)
+    return False, "", last_error
+
+
+def dump_ui(inst) -> str:
+    last = ""
+    for _ in range(5):
+        last = ""
+        try:
+            shell(inst, "uiautomator", "dump", "/sdcard/verify-window.xml")
+            xml = adb(inst, "exec-out", "cat", "/sdcard/verify-window.xml").stdout
+            if xml.lstrip().startswith("<?xml") or "<hierarchy" in xml:
+                return xml
+        except Exception as exc:  # noqa: BLE001
+            last = str(exc)
+        time.sleep(0.5)
+    raise SystemExit("ERROR: could not dump UI hierarchy%s" % (": " + last if last else ""))
+
+
+def bounds_of(node):
+    m = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds") or "")
+    if not m:
+        return None
+    x1, y1, x2, y2 = map(int, m.groups())
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return x1, y1, x2, y2
+
+
+def find_node(inst, text=None, exact=False, class_name=None, index=0):
+    root = ET.fromstring(dump_ui(inst))
+    matches = []
+    for node in root.iter("node"):
+        b = bounds_of(node)
+        if not b:
+            continue
+        node_text = node.get("text") or ""
+        if text is not None:
+            if exact:
+                if node_text != text:
+                    continue
+            elif text not in node_text:
+                continue
+        if class_name is not None:
+            node_class = node.get("class") or ""
+            if not (node_class == class_name or node_class.endswith("." + class_name)):
+                continue
+        matches.append((node, b))
+    if len(matches) <= index:
+        raise SystemExit(
+            "ERROR: UI node not found (text=%r exact=%s class=%r index=%d). "
+            "Dump the UI to inspect current screen." % (text, exact, class_name, index)
+        )
+    node, b = matches[index]
+    return node, b
+
+
+def lock_screen_off(inst):
+    # Keep the screen awake during long drives; this is device scratch state only.
+    shell(inst, "svc", "power", "stayon", "true")
+
+
+def cmd_launch(args) -> int:
+    run_id = check_run_id(args.run_id)
+    port = int(args.port or os.environ.get("VERIFY_MINGDA_PORT", DEFAULT_PORT))
+    avd = args.avd or os.environ.get("VERIFY_MINGDA_AVD", DEFAULT_AVD)
+    serial = "emulator-%d" % port
+    art = artifact_dir(run_id)
+    scratch = scratch_dir(run_id)
+    art.mkdir(parents=True, exist_ok=True)
+    scratch.mkdir(parents=True, exist_ok=True)
+    log_path = art / "launch.log"
+
+    devices = adb_devices()
+    if serial in devices:
+        print(
+            "ERROR: %s is already running. Refusing to double-drive a shared emulator; "
+            "run cleanup for the owning run or choose another --port." % serial,
+            file=sys.stderr,
+        )
+        return 1
+
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write("\n=== launch %s (avd=%s port=%d) ===\n" % (run_id, avd, port))
+        if not args.skip_build:
+            env = dict(os.environ)
+            java_home = env.get("JAVA_HOME", "")
+            need_jdk = not java_home
+            if java_home:
+                m = re.search(r"(?:jdk|temurin|zulu|openjdk)[@-]?(\d+)", java_home, re.IGNORECASE)
+                if m and int(m.group(1)) >= 25:
+                    need_jdk = True
+            if need_jdk and Path("/usr/libexec/java_home").exists():
+                for ver in ("17", "21"):
+                    probe = subprocess.run(
+                        ["/usr/libexec/java_home", "-v", ver],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if probe.returncode == 0 and probe.stdout.strip():
+                        env["JAVA_HOME"] = probe.stdout.strip()
+                        break
+            env.setdefault("ANDROID_HOME", str(sdk_dir()))
+            log.write("JAVA_HOME=%s ANDROID_HOME=%s\n" % (env.get("JAVA_HOME", ""), env["ANDROID_HOME"]))
+            log.flush()
+            proc = subprocess.run(
+                ["gradle", "-p", str(ANDROID_DIR), ":app:assembleDebug", "--console=plain"],
+                cwd=str(REPO),
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            if proc.returncode != 0 or not APK.is_file():
+                print("ERROR: gradle :app:assembleDebug failed; see %s" % log_path, file=sys.stderr)
+                return 1
+        elif not APK.is_file():
+            print("ERROR: --skip-build given but %s does not exist." % APK, file=sys.stderr)
+            return 1
+
+        emu_log = scratch / "emulator.log"
+        with emu_log.open("w", encoding="utf-8") as emu_out:
+            emulator = subprocess.Popen(
+                [
+                    emulator_bin(),
+                    "-avd",
+                    avd,
+                    "-no-window",
+                    "-no-audio",
+                    "-no-snapshot",
+                    "-no-boot-anim",
+                    "-port",
+                    str(port),
+                ],
+                stdout=emu_out,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "ANDROID_HOME": str(sdk_dir())},
+                start_new_session=True,
+            )
+        inst = {
+            "run_id": run_id,
+            "port": port,
+            "serial": serial,
+            "avd": avd,
+            "started_emulator": True,
+            "emulator_pid": emulator.pid,
+            "apk": str(APK),
+        }
+        instance_path(run_id).write_text(json.dumps(inst, indent=2), encoding="utf-8")
+
+        # Wait for adb device + full boot.
+        deadline = time.time() + 180
+        booted = False
+        while time.time() < deadline:
+            if serial in adb_devices():
+                state = subprocess.run(
+                    [adb_bin(), "-s", serial, "shell", "getprop", "sys.boot_completed"],
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if state == "1":
+                    booted = True
+                    break
+            time.sleep(1.0)
+        if not booted:
+            print(
+                "ERROR: emulator %s did not finish booting in 180s; see %s. "
+                "Run control-mingda cleanup --run-id %s before retrying."
+                % (serial, emu_log, run_id),
+                file=sys.stderr,
+            )
+            return 1
+
+        # Wait for package manager readiness.
+        pm_ready = False
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            out = subprocess.run(
+                [adb_bin(), "-s", serial, "shell", "pm", "path", "android"],
+                capture_output=True,
+                text=True,
+            )
+            if out.returncode == 0 and "package:" in out.stdout:
+                pm_ready = True
+                break
+            time.sleep(1.0)
+        if not pm_ready:
+            print("ERROR: package manager did not become ready on %s" % serial, file=sys.stderr)
+            return 1
+
+        install = subprocess.run(
+            [adb_bin(), "-s", serial, "install", "-r", str(APK)],
+            capture_output=True,
+            text=True,
+        )
+        log.write(install.stdout + install.stderr)
+        if install.returncode != 0:
+            print("ERROR: adb install failed: %s" % (install.stdout + install.stderr), file=sys.stderr)
+            return 1
+        clear = subprocess.run(
+            [adb_bin(), "-s", serial, "shell", "pm", "clear", PACKAGE],
+            capture_output=True,
+            text=True,
+        )
+        log.write(clear.stdout + clear.stderr)
+        if clear.returncode != 0 or "Success" not in clear.stdout:
+            print("ERROR: pm clear failed: %s" % (clear.stdout + clear.stderr), file=sys.stderr)
+            return 1
+        start = subprocess.run(
+            [adb_bin(), "-s", serial, "shell", "am", "start", "-W", "-n", ACTIVITY],
+            capture_output=True,
+            text=True,
+        )
+        log.write(start.stdout + start.stderr)
+        lock_screen_off(inst)
+        ok, xml, hit_or_error = wait_for_text(
+            inst,
+            ["欢迎使用", "欢迎回来", "首页"],
+            timeout=45.0,
+            dump_path=art / "launch-ui.xml",
+        )
+        if not ok:
+            print("ERROR: app launched but no known first screen appeared (%s)" % hit_or_error, file=sys.stderr)
+            return 1
+        log.write("READY: screen contains %s\n" % hit_or_error)
+    print("READY %s on %s (run=%s)" % (PACKAGE, serial, run_id))
+    print("Evidence directory: %s" % art)
+    return 0
+
+
+def expected_version():
+    text = (ANDROID_DIR / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    name = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+    code = re.search(r"versionCode\s*=\s*(\d+)", text)
+    return (name.group(1) if name else "?"), (code.group(1) if code else "?")
+
+
+def cmd_doctor(args) -> int:
+    inst = read_instance(args.run_id)
+    serial = serial_of(inst)
+    problems = []
+
+    def check(label, ok, detail=""):
+        print("[%s] %s%s" % ("OK" if ok else "FAIL", label, (": " + detail) if detail else ""))
+        if not ok:
+            problems.append(label)
+
+    devices = adb_devices()
+    check("device online", serial in devices and "device" in devices, devices.strip().replace("\n", " | "))
+    if serial not in devices:
+        print("Doctor failed: device %s is not attached." % serial)
+        return 1
+    avd = shell(inst, "getprop", "ro.boot.qemu.avd_name").stdout.strip()
+    check("dedicated AVD", avd == inst["avd"], "%s (expected %s)" % (avd, inst["avd"]))
+    boot = shell(inst, "getprop", "sys.boot_completed").stdout.strip()
+    check("boot completed", boot == "1", boot)
+    path_out = shell(inst, "pm", "path", PACKAGE).stdout.strip()
+    check("package installed", path_out.startswith("package:"), path_out or "missing")
+    pkg_dump = shell(inst, "dumpsys", "package", PACKAGE).stdout
+    m_name = re.search(r"versionName=([^\s]+)", pkg_dump)
+    m_code = re.search(r"versionCode=(\d+)", pkg_dump)
+    got_name = m_name.group(1) if m_name else "?"
+    got_code = m_code.group(1) if m_code else "?"
+    want_name, want_code = expected_version()
+    check(
+        "build version matches repo",
+        got_name == want_name and got_code == want_code,
+        "installed %s/%s, repo %s/%s" % (got_name, got_code, want_name, want_code),
+    )
+    try:
+        xml = dump_ui(inst)
+        root = ET.fromstring(xml)
+        pkg_nodes = [n for n in root.iter("node") if n.get("package") == PACKAGE]
+        preview = []
+        for n in root.iter("node"):
+            t = (n.get("text") or "").strip()
+            if t and t not in preview:
+                preview.append(t)
+            if len(preview) >= 4:
+                break
+        check(
+            "app UI reachable",
+            bool(pkg_nodes),
+            "screen: " + " / ".join(preview) if preview else "no app nodes in hierarchy",
+        )
+    except SystemExit as exc:
+        check("app UI reachable", False, str(exc))
+    art = artifact_dir(args.run_id)
+    check("evidence directory present", art.is_dir(), str(art))
+    return 0 if not problems else 1
+
+
+def cmd_ui(args) -> int:
+    inst = read_instance(args.run_id)
+    xml = dump_ui(inst)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(xml, encoding="utf-8")
+        print("wrote %s" % out)
+    else:
+        print(xml)
+    return 0
+
+
+def cmd_wait(args) -> int:
+    inst = read_instance(args.run_id)
+    ok, xml, hit_or_error = wait_for_text(
+        inst,
+        [args.text],
+        timeout=args.timeout,
+        dump_path=Path(args.dump) if args.dump else None,
+    )
+    if args.dump and not ok:
+        Path(args.dump).write_text(xml, encoding="utf-8") if xml else None
+    if not ok:
+        print("ERROR: timed out after %.1fs waiting for text %r (%s)" % (args.timeout, args.text, hit_or_error), file=sys.stderr)
+        return 1
+    print("FOUND text containing %r" % hit_or_error)
+    return 0
+
+
+def cmd_find(args) -> int:
+    inst = read_instance(args.run_id)
+    node, b = find_node(inst, text=args.text, exact=args.exact, class_name=args.class_name, index=args.index)
+    print(
+        "class=%s text=%r bounds=%s"
+        % (node.get("class"), node.get("text") or "", node.get("bounds"))
+    )
+    return 0
+
+
+def cmd_tap(args) -> int:
+    inst = read_instance(args.run_id)
+    if args.xy:
+        parts = args.xy.split()
+        if len(parts) != 2:
+            raise SystemExit("ERROR: --xy expects 'X Y'")
+        x, y = int(parts[0]), int(parts[1])
+        label = "xy(%d,%d)" % (x, y)
+    else:
+        if args.text is None and args.class_name is None:
+            raise SystemExit("ERROR: tap needs --text, --class, or --xy")
+        node, b = find_node(inst, text=args.text, exact=args.exact, class_name=args.class_name, index=args.index)
+        x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        label = "%s text=%r" % (node.get("class"), node.get("text") or "")
+    shell(inst, "input", "tap", str(x), str(y))
+    print("TAPPED %s at (%d,%d)" % (label, x, y))
+    return 0
+
+
+def cmd_type(args) -> int:
+    inst = read_instance(args.run_id)
+    if args.label is None and args.class_name is None:
+        raise SystemExit("ERROR: type needs --label or --class to focus a field")
+    node, b = find_node(inst, text=args.label, exact=True, class_name=args.class_name, index=args.index)
+    x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+    shell(inst, "input", "tap", str(x), str(y))
+    time.sleep(0.4)
+    value = args.value.replace(" ", "%s")
+    shell(inst, "input", "text", value)
+    print("TYPED %r into %s at (%d,%d)" % (args.value, node.get("class"), x, y))
+    return 0
+
+
+def cmd_back(args) -> int:
+    inst = read_instance(args.run_id)
+    shell(inst, "input", "keyevent", "4")
+    print("PRESSED back")
+    return 0
+
+
+def cmd_screenshot(args) -> int:
+    inst = read_instance(args.run_id)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    data = subprocess.check_output([adb_bin(), "-s", serial_of(inst), "exec-out", "screencap", "-p"])
+    out.write_bytes(data)
+    print("wrote %s (%d bytes)" % (out, len(data)))
+    return 0
+
+
+def cmd_snapshot(args) -> int:
+    inst = read_instance(args.run_id)
+    art = artifact_dir(args.run_id)
+    art.mkdir(parents=True, exist_ok=True)
+    label = args.label
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
+        raise SystemExit("ERROR: --label must match [A-Za-z0-9._-]+")
+    xml_path = art / (label + ".xml")
+    png_path = art / (label + ".png")
+    xml_path.write_text(dump_ui(inst), encoding="utf-8")
+    data = subprocess.check_output([adb_bin(), "-s", serial_of(inst), "exec-out", "screencap", "-p"])
+    if len(data) < 100:
+        raise SystemExit("ERROR: screencap returned too few bytes")
+    png_path.write_bytes(data)
+    print("SNAPSHOT %s" % label)
+    print("  ui:         %s" % xml_path)
+    print("  screenshot: %s" % png_path)
+    return 0
+
+
+def cmd_debug_intent(args) -> int:
+    inst = read_instance(args.run_id)
+    action = args.action
+    if action not in ("inject", "resolve", "expire", "clear", "open_popup"):
+        raise SystemExit("ERROR: --action must be inject|resolve|expire|clear|open_popup")
+    cmd = [adb_bin(), "-s", serial_of(inst), "shell", "am", "start", "-W", "-n", ACTIVITY,
+           "--es", EXTRA_ACTION, action]
+    if action == "inject":
+        reason = args.reason or "OUT_OF_SCOPE"
+        if reason not in ("OUT_OF_SCOPE", "UNKNOWN_SERVER_REASON"):
+            raise SystemExit("ERROR: --reason must be OUT_OF_SCOPE or UNKNOWN_SERVER_REASON")
+        cmd += ["--es", EXTRA_REASON, reason]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    print(proc.stdout.strip())
+    if proc.returncode != 0:
+        print(proc.stderr.strip(), file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_logcat(args) -> int:
+    inst = read_instance(args.run_id)
+    proc = subprocess.run(
+        [adb_bin(), "-s", serial_of(inst), "logcat", "-d", "-s", args.tag],
+        capture_output=True,
+        text=True,
+    )
+    text = proc.stdout
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print("wrote %s" % out)
+    print(text.strip())
+    return 0
+
+
+def cmd_logcat_clear(args) -> int:
+    inst = read_instance(args.run_id)
+    subprocess.run(
+        [adb_bin(), "-s", serial_of(inst), "logcat", "-c"],
+        capture_output=True,
+        text=True,
+    )
+    print("cleared logcat buffer")
+    return 0
+
+
+def cmd_cleanup(args) -> int:
+    run_id = check_run_id(args.run_id)
+    art = artifact_dir(run_id)
+    path = instance_path(run_id)
+    if not path.is_file():
+        print("No active instance for run %s; nothing to stop." % run_id)
+        if art.is_dir():
+            print("Evidence preserved: %s" % art)
+        return 0
+    inst = json.loads(path.read_text(encoding="utf-8"))
+    serial = serial_of(inst)
+    if inst.get("started_emulator"):
+        subprocess.run(
+            [adb_bin(), "-s", serial, "emu", "kill"],
+            capture_output=True,
+            text=True,
+        )
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if serial not in adb_devices():
+                break
+            time.sleep(1.0)
+        if serial in adb_devices():
+            # Fallback only for the process this helper started.
+            pid = inst.get("emulator_pid")
+            if pid:
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except OSError:
+                    pass
+                time.sleep(3)
+                if serial in adb_devices():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except OSError:
+                        pass
+        if serial in adb_devices():
+            print("WARNING: %s still listed by adb after emu kill." % serial, file=sys.stderr)
+        else:
+            print("Stopped emulator %s (started by this run)." % serial)
+    scratch = scratch_dir(run_id)
+    shutil.rmtree(scratch, ignore_errors=True)
+    print("Removed scratch: %s" % scratch)
+    if art.is_dir():
+        files = sorted(p.relative_to(art).as_posix() for p in art.rglob("*") if p.is_file())
+        print("Evidence preserved at %s (%d files):" % (art, len(files)))
+        for item in files:
+            print("  " + item)
+    else:
+        print("No evidence directory existed at %s" % art)
+    return 0
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="Verify 民大,Hehe on a dedicated Android emulator")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("launch", help="build debug APK, boot emulator, install, clear data, open app")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--port", type=int, default=None)
+    p.add_argument("--avd", default=None)
+    p.add_argument("--skip-build", action="store_true")
+    p.set_defaults(func=cmd_launch)
+
+    p = sub.add_parser("doctor", help="read-only readiness check for a launched run")
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("ui", help="dump current UI hierarchy XML")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--out", default=None)
+    p.set_defaults(func=cmd_ui)
+
+    p = sub.add_parser("wait", help="wait until visible text contains a string")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--text", required=True)
+    p.add_argument("--timeout", type=float, default=20.0)
+    p.add_argument("--dump", default=None)
+    p.set_defaults(func=cmd_wait)
+
+    p = sub.add_parser("find", help="find a UI node and print its bounds")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--text", default=None)
+    p.add_argument("--exact", action="store_true")
+    p.add_argument("--class", dest="class_name", default=None)
+    p.add_argument("--index", type=int, default=0)
+    p.set_defaults(func=cmd_find)
+
+    p = sub.add_parser("tap", help="tap a UI node by text/class, or by explicit xy")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--text", default=None)
+    p.add_argument("--exact", action="store_true")
+    p.add_argument("--class", dest="class_name", default=None)
+    p.add_argument("--index", type=int, default=0)
+    p.add_argument("--xy", default=None)
+    p.set_defaults(func=cmd_tap)
+
+    p = sub.add_parser("type", help="focus a field by label text/class and type ASCII text")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--label", default=None)
+    p.add_argument("--class", dest="class_name", default=None)
+    p.add_argument("--index", type=int, default=0)
+    p.add_argument("--value", required=True)
+    p.set_defaults(func=cmd_type)
+
+    p = sub.add_parser("back", help="press the Android back key")
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(func=cmd_back)
+
+    p = sub.add_parser("screenshot", help="save a PNG screenshot to an explicit path")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_screenshot)
+
+    p = sub.add_parser("snapshot", help="save UI XML + PNG into the run's evidence directory")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--label", required=True)
+    p.set_defaults(func=cmd_snapshot)
+
+    p = sub.add_parser("debug-intent", help="send a debug-only acceptance command to MainActivity")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--action", required=True)
+    p.add_argument("--reason", default=None)
+    p.set_defaults(func=cmd_debug_intent)
+
+    p = sub.add_parser("logcat", help="dump SWUN_ACCEPT (or --tag) logcat lines")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--tag", default="SWUN_ACCEPT")
+    p.add_argument("--out", default=None)
+    p.set_defaults(func=cmd_logcat)
+
+    p = sub.add_parser("logcat-clear", help="clear logcat buffer before an acceptance action")
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(func=cmd_logcat_clear)
+
+    p = sub.add_parser("cleanup", help="stop the emulator this run started and delete scratch only")
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(func=cmd_cleanup)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

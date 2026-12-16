@@ -352,17 +352,19 @@ def notification_event_problems(sources: dict[str, str]) -> list[str]:
     return problems
 
 
-# applicationId 是 com.hehe.mingda，但 Activity 类名仍属于 Kotlin 包 edu.swun.aci.app。
+# 调试包 applicationId 是 com.hehe.mingda.debug（正式包 com.hehe.mingda），
+# 但 Activity 类名仍属于 Kotlin 包 edu.swun.aci.app。
 # 组件名必须写成「applicationId + 完整类名」；`<包名>/.MainActivity` 会解析到不存在的类。
-USAGE_COMPONENT = "com.hehe.mingda/edu.swun.aci.app.MainActivity"
+USAGE_COMPONENT = "com.hehe.mingda.debug/edu.swun.aci.app.MainActivity"
 USAGE_WRONG_COMPONENTS = (
     "edu.swun.aci.app/.MainActivity",
+    "com.hehe.mingda/edu.swun.aci.app.MainActivity",
     "com.hehe.mingda/.MainActivity",
 )
 
 
 def usage_component_problems(sources: dict[str, str]) -> list[str]:
-    """用法注释里的组件名必须是真实组件 `com.hehe.mingda/edu.swun.aci.app.MainActivity`。"""
+    """用法注释里的组件名必须是真实组件 `com.hehe.mingda.debug/edu.swun.aci.app.MainActivity`。"""
     contents = _all_kotlin_sources(sources)
     problems: list[str] = []
     if USAGE_COMPONENT not in contents.get(COMMANDS, ""):
@@ -628,7 +630,7 @@ RULES = [
         bad_sample=lambda: _with(
             _sources(),
             COMMANDS,
-            read(COMMANDS).replace(USAGE_COMPONENT, "com.hehe.mingda/.MainActivity", 1),
+            read(COMMANDS).replace(USAGE_COMPONENT, "com.hehe.mingda.debug/.MainActivity", 1),
         ),
         expected=USAGE_COMPONENT,
     ),

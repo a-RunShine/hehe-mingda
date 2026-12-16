@@ -5,7 +5,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Use the helper at `.claude/skills/verify-mingda/scripts/control-mingda` from the repo root.
-- Launch with a fresh run id: `control-mingda launch --run-id "$RUN_ID"`; it builds the debug APK, boots `Pixel_8_API_35` on `emulator-5580`, installs `com.hehe.mingda`, runs `pm clear`, starts `com.hehe.mingda/edu.swun.aci.app.MainActivity`, and waits for `欢迎使用` / `欢迎回来` / `首页`.
+- Launch with a fresh run id: `control-mingda launch --run-id "$RUN_ID"`; it builds the debug APK, boots `Pixel_8_API_35` on `emulator-5580`, installs `com.hehe.mingda.debug`, runs `pm clear`, starts `com.hehe.mingda.debug/edu.swun.aci.app.MainActivity`, and waits for `欢迎使用` / `欢迎回来` / `首页`.
 - Require `control-mingda doctor --run-id "$RUN_ID"` to print only `[OK]` before driving.
 - A cleared install starts on the onboarding notice page (`欢迎使用`). Features behind a verified school login need real test credentials or an already authenticated instance; do not fabricate a logged-in state with mocks.
 - Never drive or kill an emulator that this verification run did not launch; the helper refuses to double-drive `emulator-5580`.

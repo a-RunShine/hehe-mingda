@@ -251,7 +251,7 @@ class WindowSession(
             val pollingStart = WindowTiming.windowPollingStart(plan.wakeAt, config.wakeLeadMinutes)
             if (pollingStart != null && now.isBefore(pollingStart)) {
                 runLog.append("进入窗口预热期：预热就绪，等待正式轮询 " + ClockText.hhmm(pollingStart))
-                notifier.updateForegroundText("窗口预热：等待 " + ClockText.hhmm(pollingStart) + " 开始轮询")
+                notifier.updateForegroundText("准备中：等待 " + ClockText.hhmm(pollingStart) + " 开始自动签到")
                 val warm = warmUp.warmUp()
                 runLog.append(
                     "窗口预热 " + warm.state.wire + if (warm.detail.isBlank()) "" else " · " + warm.detail,

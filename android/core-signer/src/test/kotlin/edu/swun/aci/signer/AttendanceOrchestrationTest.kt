@@ -593,7 +593,7 @@ class AttendanceOrchestrationTest {
         assertEquals("activity_1", (step as DutyStep.Signed).activityId)
         assertTrue(harness.store.signed.containsKey("activity_1"), "签成功后必须落盘")
         val alert = harness.notifier.alerts(AlertKind.SIGN_SUCCESS).single()
-        assertTrue(alert.body.contains("GENERAL"), alert.body)
+        assertTrue(alert.body.contains("普通签到成功"), alert.body)
         assertTrue(alert.body.contains("BX-109"), alert.body)
 
         val submitted = harness.transport.callsTo(SignerEndpoints.SIGN).single()
@@ -606,6 +606,60 @@ class AttendanceOrchestrationTest {
         assertTrue(probe.path.contains("teachClassId=JXB-1"), probe.path)
         assertTrue(probe.path.contains("activityId=activity_1"), probe.path)
         assertTrue(probe.path.contains("latitude="), probe.path)
+    }
+
+    @Test
+    @DisplayName("签上后通知我关闭：不发签到成功，但异常告警照发")
+    fun notifyOnResultOffSuppressesSuccessOnly() = runBlocking {
+        val harness = Harness.classDay(
+            config = SignerConfig.builtIn().withRoomsConfirmed().copy(notifyOnResult = false),
+        )
+        harness.orchestrator.morningSync()
+        harness.respondSigning(activityId = "activity_quiet", signinType = "SCAN")
+
+        val duty = harness.orchestrator.beginWindow(13, emptyList())
+        val step = duty.step()
+
+        assertEquals("activity_quiet", (step as DutyStep.Signed).activityId)
+        assertTrue(
+            harness.notifier.alerts(AlertKind.SIGN_SUCCESS).isEmpty(),
+            "关闭「签上后通知我」后不应发签到成功通知",
+        )
+        // 异常 / 需要处理的通知不受该开关影响：另起一轮让落盘失败，PERSIST_FAILED 仍要发。
+        val failing = Harness.classDay(
+            config = SignerConfig.builtIn().withRoomsConfirmed().copy(notifyOnResult = false),
+        )
+        failing.store.failOnMarkSigned = true
+        failing.orchestrator.morningSync()
+        failing.respondSigning(activityId = "activity_persist_quiet", signinType = "SCAN")
+        failing.orchestrator.beginWindow(13, emptyList()).step()
+        assertTrue(
+            failing.notifier.alerts(AlertKind.PERSIST_FAILED).isNotEmpty(),
+            "异常与需处理提醒必须始终可发",
+        )
+    }
+
+    @Test
+    @DisplayName("签到成功文案写清课程、教室与签到方式（扫码签到成功）")
+    fun signSuccessCopyNamesCourseRoomAndMethod() = runBlocking {
+        val harness = Harness.classDay(
+            config = SignerConfig.builtIn().withRoomsConfirmed().copy(
+                acceptTypes = setOf("GENERAL", "NUMBER", "SCAN"),
+                notifyOnResult = true,
+            ),
+        )
+        harness.orchestrator.morningSync()
+        harness.respondSigning(activityId = "activity_scan", signinType = "SCAN")
+
+        val duty = harness.orchestrator.beginWindow(13, emptyList())
+        duty.step()
+
+        val alert = harness.notifier.alerts(AlertKind.SIGN_SUCCESS).single()
+        assertTrue(alert.body.contains("高等数学"), alert.body)
+        assertTrue(alert.body.contains("BX-109"), alert.body)
+        assertTrue(alert.body.contains("扫码签到成功"), alert.body)
+        assertFalse(alert.body.contains("SCAN"), alert.body)
+        assertFalse(alert.body.contains("考勤状态待同步"), alert.body)
     }
 
     @Test
@@ -1300,7 +1354,7 @@ class AttendanceOrchestrationTest {
         val duty = harness.orchestrator.beginWindow(13, emptyList())
 
         val entry = harness.notifier.summaries().last()
-        assertEquals("已进入可签时段", entry.title)
+        assertEquals("到时间了 · 开始自动签到", entry.title)
         assertFalse(entry.silent, "进窗摘要必须是 DEFAULT 档（silent=false）")
         assertNotNull(harness.notifier.foregroundStatus, "进窗要挂常驻条")
         assertTrue(harness.notifier.lastForegroundAt!!.matches(Regex("\\d{2}:\\d{2}:\\d{2}")), harness.notifier.lastForegroundAt!!)

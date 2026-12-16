@@ -133,10 +133,10 @@ class LateCheckInSheetActions(
             LateCheckInRuntime.SyncReport.Disabled -> "开关还没生效"
             is LateCheckInRuntime.SyncReport.Scheduled ->
                 if (report.exactAlarmGranted) {
-                    "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始轮询"
+                    "已排定 " + report.nextStartAt.toLocalTime() + " 自动开始打卡"
                 } else {
                     "已排定 " + report.nextStartAt.toLocalTime() +
-                        " 自动开始轮询，但未授精确闹钟权限，可能延迟"
+                        " 自动开始打卡，但未授精确闹钟权限，可能延迟"
                 }
             is LateCheckInRuntime.SyncReport.StartedNow ->
                 if (report.exactAlarmGranted) {

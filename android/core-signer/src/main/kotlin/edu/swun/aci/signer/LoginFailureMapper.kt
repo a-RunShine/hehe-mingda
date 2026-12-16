@@ -94,8 +94,8 @@ object LoginFailureMapper {
                 SessionLossReason.COOKIE_RESIDUAL -> LoginFailure(
                     kind = LoginFailureKind.COOKIE_RESIDUAL,
                     title = "旧票据未清干净",
-                    message = "业务会话没有清理干净，请重新登录一次",
-                    hint = "重新登录会清掉残留的业务会话票据，不会影响瑞数通行证。",
+                    message = "旧登录信息没有清理干净，请重新登录一次",
+                    hint = "重新登录会清掉残留的旧登录信息，不影响教务的安全验证。",
                     needsReentry = true,
                 )
                 SessionLossReason.AUTO_RELOGIN_OFF -> LoginFailure(

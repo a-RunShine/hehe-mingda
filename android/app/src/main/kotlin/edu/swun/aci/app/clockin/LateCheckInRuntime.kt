@@ -321,7 +321,7 @@ object LateCheckInRuntime {
             val window = planned?.window
                 ?: runCatching { store.cachedWindow(today) }.getOrNull()
             val deadline = LateCheckInPollingSession.resolveDeadline(window, today)
-            onProgress("晚打卡轮询中…")
+        onProgress("晚打卡进行中…")
             RecentRunLogStore.append(appContext, "晚打卡轮询开始（截止 $deadline）")
             val session = LateCheckInPollingSession(
                 duty = duty,
@@ -444,7 +444,7 @@ object LateCheckInRuntime {
             ClockInUnavailable.SESSION_UNAVAILABLE -> "会话不可用"
             ClockInUnavailable.UNKNOWN -> "状态未知"
         }
-        else -> "等待 21:30 开始轮询"
+        else -> "等待 21:30 开始打卡"
     }
 
     private const val TAG = "LateCheckInRuntime"

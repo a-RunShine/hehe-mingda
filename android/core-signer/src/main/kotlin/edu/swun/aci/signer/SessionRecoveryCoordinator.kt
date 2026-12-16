@@ -46,10 +46,10 @@ internal class SessionRecoveryCoordinator(
         notifier.publishNotifyContext(attempts = attempt)
         notifier.postHighPriorityAlert(
             kind = AlertKind.RUSHI_BLOCKED,
-            title = "瑞数校验未通过",
+            title = "教务安全校验没通过 · 自动值守已暂停",
             body = RedactedSummary.scrub(
-                "本轮已尝试 " + attempt + " 次预热仍未通过（" + health.detail +
-                    "）。请解锁手机打开应用一次以恢复值守。",
+                "本轮已尝试 " + attempt + " 次仍未通过（" + health.detail +
+                    "）。请解锁手机打开应用一次，恢复后会自动继续。",
             ),
             deepLink = DeepLinkTarget.Today,
         )
@@ -73,9 +73,9 @@ internal class SessionRecoveryCoordinator(
         if (!auto) {
             notifier.postHighPriorityAlert(
                 kind = AlertKind.SESSION_EXPIRED,
-                title = "业务会话已失效",
+                title = "登录已失效 · 需要重新登录",
                 body = RedactedSummary.scrub(
-                    "自动重登未启用。请打开应用手动登录一次以恢复值守。（" + health.detail + "）",
+                    "自动重登没有打开。请打开应用重新登录一次，登录后会自动继续值守。（" + health.detail + "）",
                 ),
                 deepLink = DeepLinkTarget.Settings("account"),
             )
@@ -85,8 +85,8 @@ internal class SessionRecoveryCoordinator(
             is CredentialLoad.Absent -> {
                 notifier.postHighPriorityAlert(
                     kind = AlertKind.SESSION_EXPIRED,
-                    title = "业务会话已失效",
-                    body = RedactedSummary.scrub("尚未保存凭据，自动重登无法执行。请先在设置里保存。"),
+                    title = "登录已失效 · 需要重新登录",
+                    body = RedactedSummary.scrub("本机还没有保存账号密码，没法自动重新登录。请先在设置里保存一次。"),
                     deepLink = DeepLinkTarget.Settings("account"),
                 )
                 return halted(SessionLossReason.NO_CREDENTIAL, health.detail)
@@ -123,9 +123,9 @@ internal class SessionRecoveryCoordinator(
             appendEvent("cookie_residual", "residual=" + names)
             notifier.postHighPriorityAlert(
                 kind = AlertKind.SESSION_EXPIRED,
-                title = "会话票据未清干净，已中止自动重登",
+                title = "旧登录信息没清干净，已停止自动重新登录",
                 body = RedactedSummary.scrub(
-                    "下列 Cookie 清不掉：" + names + "。本次不提交登录表单，请手动登录一次。",
+                    "下列登录信息清不掉：" + names + "。这次不再自动提交，请你手动登录一次。",
                 ),
                 deepLink = DeepLinkTarget.Settings("account"),
             )
@@ -152,11 +152,11 @@ internal class SessionRecoveryCoordinator(
         // 被拒 / 页面契约破裂 / 超时：保留本地加密凭据，只报一次可执行的高优告警。
         notifier.postHighPriorityAlert(
             kind = AlertKind.CRED_REJECTED,
-            title = "自动重登未成功（本地凭据已保留）",
+            title = "自动重新登录没成功（本机账号密码已保留）",
             body = RedactedSummary.scrub(
-                "CAS 拒绝了这次登录或需要人机校验（" + result.outcome.wire + "：" + result.detail + "）。" +
-                    "本地加密凭据**已保留**，本次只提交了 1 次登录表单（单轮限流挡住了紧循环重试）；" +
-                    "下一轮值守会重新尝试，若持续失败请打开应用确认密码或手动完成一次登录。",
+                "教务这次没有放行登录，或者需要人机校验（" + result.outcome.wire + "：" + result.detail + "）。" +
+                    "本机保存的账号密码已保留，本次只尝试了 1 次；" +
+                    "下一轮会自动再试，如果一直不行，请打开应用确认密码或手动登录一次。",
             ),
             deepLink = DeepLinkTarget.Settings("account"),
         )

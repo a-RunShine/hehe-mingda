@@ -133,9 +133,9 @@ class AndroidNotifierTest {
 
 
     @Test
-    fun `常驻条文本是课程_教室_最近轮询三段式`() {
+    fun `常驻条文本是课程_教室_最近检查三段式`() {
         assertEquals(
-            "高等数学 · BX · 最近轮询 08:30:05",
+            "高等数学 · BX · 最近检查 08:30:05",
             ForegroundStatusText.format("高等数学", "BX", "08:30:05"),
         )
     }

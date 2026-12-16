@@ -20,7 +20,7 @@ enum class NotifyChannel(
     RESIDENT(
         NotificationHelper.CHANNEL_FG_SERVICE_STATUS,
         "值守状态",
-        "锁屏探活值守期间的常驻提示，静默不打扰",
+        "自动值守与课表同步的进度，静默、不响不震，原地刷新同一条",
         NotificationHelper.IMPORTANCE_FG_SERVICE_STATUS,
         audible = false,
         vibrates = false,
@@ -28,7 +28,7 @@ enum class NotifyChannel(
     SIGN_RESULT(
         NotificationHelper.CHANNEL_SIGN_RESULT,
         "签到结果",
-        "已提交、正在回查、自动重试、网络不可用，只进通知栏",
+        "签到成功、正在确认、自动重试、网络不可用，只进通知栏",
         NotificationHelper.IMPORTANCE_SCHEDULE_SUMMARY,
         audible = false,
         vibrates = false,
@@ -36,7 +36,7 @@ enum class NotifyChannel(
     GUARD_ACTION(
         NotificationHelper.CHANNEL_SIGN_RESULT_ALERT,
         "签到结果与告警",
-        "漏签、业务会话失效、凭据被拒等需要立刻知道的结果",
+        "漏签、登录失效、密码被拒等需要立刻知道的结果",
         NotificationHelper.IMPORTANCE_SIGN_RESULT_ALERT,
         audible = true,
         vibrates = true,
@@ -171,14 +171,14 @@ object NotificationCatalog {
             id = "guard_signing",
             group = NotifyGroup.RESIDENT,
             title = "正在签 · {course}",
-            body = "{method} · {room} · 等教务回结果",
+            body = "{method} · {room} · 等教务确认",
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
             id = "guard_paused",
             group = NotifyGroup.RESIDENT,
-            title = "守候已暂停 · 教务连接失败",
-            body = "值守停在这儿，修好才会继续排可签时段",
+            title = "自动值守已暂停 · 连不上教务",
+            body = "重新登录或等网络恢复后，会自动继续",
             link = NotifyLink.CREDENTIALS,
         ),
     )
@@ -187,21 +187,21 @@ object NotificationCatalog {
         NotifySpec(
             id = "result_checking",
             group = NotifyGroup.RESULT,
-            title = "已提交 · 正在回查（180 秒）",
-            body = "{course} · {room} · 等服务端确认落地",
+            title = "已提交 · 正在确认（180 秒）",
+            body = "{course} · {room} · 等教务确认",
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
             id = "result_confirmed",
             group = NotifyGroup.RESULT,
-            title = "已签上 · 回查通过",
-            body = "{course} · 教务与服务端都确认了",
+            title = "已签上 · 教务已确认",
+            body = "{course} · 教务那边已经查到这条记录了",
         ),
         NotifySpec(
             id = "result_retrying",
             group = NotifyGroup.RESULT,
             title = "签到未成功 · 自动重试中（{retry}）",
-            body = "提交的{method}被驳回，活动有效期结束前会再试，先不用你动手",
+            body = "提交的{method}签到被驳回，签到结束前会再试，先不用你动手",
         ),
         NotifySpec(
             id = "result_offline",
@@ -213,7 +213,7 @@ object NotificationCatalog {
             id = "result_missed",
             group = NotifyGroup.RESULT,
             title = "漏签 · {course}",
-            body = "{time} 那节的可签时段已结束，没能签上。已记入记录日志",
+            body = "{time} 那节已经过了签到时间，没能自动签上。请到记录日志查看，必要时到教务手动补签",
             link = NotifyLink.TODAY,
         ),
     )
@@ -222,7 +222,7 @@ object NotificationCatalog {
         NotifySpec(
             id = "block_window_closing",
             group = NotifyGroup.BLOCK,
-            title = "活动有效期 2 分钟后关闭 · 请手动签",
+            title = "本次签到 2 分钟后结束 · 请手动签",
             body = "{course} 自动签了 {attempts} 次都没成功，现在只能你打开教务自己签",
             forcePush = true,
             link = NotifyLink.TODAY,
@@ -230,8 +230,8 @@ object NotificationCatalog {
         NotifySpec(
             id = "block_verify_failed",
             group = NotifyGroup.BLOCK,
-            title = "回查异常 · 签了但服务端没落地",
-            body = "本地记了这条签到，教务那边没查到。已重试一次，还是没落地",
+            title = "确认异常 · 签了但教务没查到",
+            body = "本地记了这条签到，教务那边没查到。已重试一次还是没查到，请打开教务核对",
             forcePush = true,
             link = NotifyLink.TODAY,
         ),
@@ -246,16 +246,16 @@ object NotificationCatalog {
         NotifySpec(
             id = "block_rushi_blocked",
             group = NotifyGroup.BLOCK,
-            title = "瑞数校验未通过 · 值守已暂停",
-            body = "本轮预热 {attempts} 次仍未放行。解锁手机、打开应用一次即可恢复",
+            title = "教务安全校验没通过 · 自动值守已暂停",
+            body = "本轮已尝试 {attempts} 次仍未放行。解锁手机、打开应用一次即可恢复",
             forcePush = true,
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
             id = "block_session_stolen",
             group = NotifyGroup.BLOCK,
-            title = "业务会话失效 · 值守已暂停",
-            body = "业务会话过期，或账号在别处登录把它顶掉了。重新登录一次即可继续；不是你操作的话，建议马上改密码",
+            title = "登录已失效 · 自动值守已暂停",
+            body = "登录过期了，或账号在别处登录把它顶掉了。重新登录一次即可继续；不是你操作的话，建议马上改密码",
             forcePush = true,
             link = NotifyLink.CREDENTIALS,
         ),
@@ -278,7 +278,7 @@ object NotificationCatalog {
         NotifySpec(
             id = "block_credential_rejected",
             group = NotifyGroup.BLOCK,
-            title = "教务连接失败 · 守候已暂停",
+            title = "教务连接失败 · 自动值守已暂停",
             body = "账号或密码不对（可能改过密码），重新登录才能继续",
             link = NotifyLink.CREDENTIALS,
         ),
@@ -327,7 +327,7 @@ object NotificationCatalog {
             id = "advice_schedule_weekly",
             group = NotifyGroup.ADVICE,
             title = "课表异动 · 第 {week} 周起改单双周",
-            body = "{day} {time} {course} 从下周起隔周上，守候按新周次算",
+            body = "{day} {time} {course} 从下周起隔周上，自动值守按新周次运行",
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
@@ -343,28 +343,28 @@ object NotificationCatalog {
         NotifySpec(
             id = "info_guard_started",
             group = NotifyGroup.INFO,
-            title = "值守已启动 · 今天 {count} 节",
-            body = "第 1 节 {time} {course} · 全天后台盯着",
+            title = "今天 {count} 节课 · 自动值守已开启",
+            body = "第 1 节 {time} {course} · 到点自动签到",
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
             id = "info_schedule_synced",
             group = NotifyGroup.INFO,
             title = "课表已同步 · {note}",
-            body = "共 {count} 个可签时段 · 明天 {time} 再同步",
+            body = "共 {count} 个签到时间 · 明天 {time} 再同步",
             link = NotifyLink.TODAY,
         ),
         NotifySpec(
             id = "info_relogin_ok",
             group = NotifyGroup.INFO,
-            title = "业务会话过期 · 已自动重登",
-            body = "业务会话到期后已经自动重登，值守没断",
+            title = "登录已过期 · 已自动重新登录",
+            body = "登录到期后已经自动重新登录，自动值守没断",
         ),
         NotifySpec(
             id = "info_daily_digest",
             group = NotifyGroup.INFO,
             title = "今天 {done}/{total} 全部签上",
-            body = "共 {count} 个可签时段 · 明细在记录日志",
+            body = "共 {count} 个签到时间 · 明细在记录日志",
             link = NotifyLink.TODAY,
         ),
     )
@@ -437,20 +437,45 @@ object NotificationCatalog {
 
     val ALL: List<NotifySpec> = resident + result + needAction + info + funBroadcast
 
+    /**
+     * 过程态条目：只更新那一条静默常驻状态条，不再各自独立发通知。
+     *
+     * 值守已启动、课表已同步、自动重新登录、常驻条三种正文都属于过程态；
+     * 结果与异常（SIGN_RESULT / GUARD_ACTION）保留各自的通知。
+     */
+    val PROCESS_STATE_IDS: Set<String> = setOf(
+        "guard_next",
+        "guard_signing",
+        "guard_paused",
+        "info_guard_started",
+        "info_schedule_synced",
+        "info_relogin_ok",
+    )
+
+    /** 过程态一律落在同一条常驻状态条上：固定 ID 与固定静默渠道。 */
+    const val STATUS_BAR_ID: Int = NotificationHelper.NOTIFICATION_ID_FG_SERVICE
+
     private val indexById: Map<String, NotifySpec> = ALL.associateBy { it.id }
 
     fun byId(id: String): NotifySpec? = indexById[id]
 
     fun of(group: NotifyGroup): List<NotifySpec> = ALL.filter { it.group == group }
 
-    /** 常驻三条不单独发通知，它们改的是同一条前台通知的正文。 */
-    fun postsIndependently(spec: NotifySpec): Boolean = spec.group != NotifyGroup.RESIDENT
+    fun isProcessState(spec: NotifySpec): Boolean = spec.id in PROCESS_STATE_IDS
+
+    /** 过程态不单独发通知，它们改的是同一条前台通知的正文。 */
+    fun postsIndependently(spec: NotifySpec): Boolean = !isProcessState(spec)
 
     fun notificationId(spec: NotifySpec): Int =
         STABLE_IDS[spec.id] ?: error("未登记的 notificationId：" + spec.id)
 
-    /** 漏签只走 B 组自己的静音渠道；会响的那一下只留给失败合并通知（ID 1005）。 */
-    fun postingChannel(spec: NotifySpec): NotifyChannel = spec.group.channel
+    /** 过程态固定走静默常驻渠道；结果与异常继续走各自分组渠道。 */
+    fun postingChannel(spec: NotifySpec): NotifyChannel =
+        if (isProcessState(spec)) NotifyChannel.RESIDENT else spec.group.channel
+
+    /** 真正投递时使用的通知 ID：过程态全部复用那一条常驻状态条的 ID。 */
+    fun postingNotificationId(spec: NotifySpec): Int =
+        if (isProcessState(spec)) STATUS_BAR_ID else notificationId(spec)
 
     fun rings(spec: NotifySpec): Boolean {
         val channel = postingChannel(spec)

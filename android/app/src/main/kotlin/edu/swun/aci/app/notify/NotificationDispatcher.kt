@@ -21,13 +21,21 @@ object NotificationDispatcher {
         roomForLink: String? = null,
     ): Boolean {
         val spec = NotificationCatalog.byId(id) ?: return false
-        if (!NotificationCatalog.postsIndependently(spec)) return false
         val rendered = NotificationCatalog.render(spec, vars) ?: return false
+        if (!NotificationCatalog.postsIndependently(spec)) {
+            // 过程态不再发独立通知：原地刷新同一条静默常驻状态条。
+            NotificationHelper.updateForegroundProgress(
+                context = context,
+                title = NotificationHelper.FOREGROUND_TITLE,
+                text = rendered.title + " · " + rendered.body,
+            )
+            return true
+        }
         val linkRoom = roomForLink ?: vars["room"]
         NotificationHelper.notify(
             context = context,
             channelId = NotificationCatalog.postingChannel(spec).channelId,
-            notificationId = NotificationCatalog.notificationId(spec),
+            notificationId = NotificationCatalog.postingNotificationId(spec),
             title = rendered.title,
             text = rendered.body,
             silent = !NotificationCatalog.rings(spec),

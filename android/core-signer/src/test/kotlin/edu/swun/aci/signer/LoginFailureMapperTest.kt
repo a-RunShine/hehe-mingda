@@ -120,7 +120,7 @@ class LoginFailureMapperTest {
     fun cookieResidualNamesTheBusinessSession() {
         val f = LoginFailureMapper.of(failed(HealthState.SESSION_EXPIRED, SessionLossReason.COOKIE_RESIDUAL))
         assertEquals(LoginFailureKind.COOKIE_RESIDUAL, f.kind)
-        assertEquals("业务会话没有清理干净，请重新登录一次", f.message)
+        assertEquals("旧登录信息没有清理干净，请重新登录一次", f.message)
     }
 
     @Test

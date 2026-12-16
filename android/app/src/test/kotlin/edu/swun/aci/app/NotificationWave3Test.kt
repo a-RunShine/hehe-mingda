@@ -5,6 +5,7 @@ import edu.swun.aci.app.notify.PermissionGap
 import edu.swun.aci.app.notify.RoomTodoPosts
 import edu.swun.aci.app.notify.CatalogCoverage
 import edu.swun.aci.app.notify.DigestPosts
+import edu.swun.aci.app.notify.ForegroundStatusText
 import edu.swun.aci.app.notify.FunBroadcasts
 import edu.swun.aci.app.notify.FunInput
 import edu.swun.aci.signer.MissedSignPolicy
@@ -65,13 +66,105 @@ class NotificationWave3Test {
     @Test
     fun `文案不含术语表禁用词`() {
         val blob = NotificationCatalog.ALL.joinToString("\n") { it.title + "\n" + it.body } +
-            "\n" + NotifyChannel.entries.joinToString("\n") { it.displayName + it.channelDescription }
+            "\n" + NotifyChannel.entries.joinToString("\n") { it.displayName + it.channelDescription } +
+            "\n" + NotificationHelper.FOREGROUND_TITLE + "\n" +
+            ForegroundStatusText.format("高数", "BS-355", "08:30:05")
         val bannedSession = "登" + "录态"
         val bannedWindow = "签到" + "窗" + "口"
         val bareRelogin = "重" + "登"
         assertFalse(blob.contains(bannedSession))
         assertFalse(blob.contains(bannedWindow))
         assertFalse(Regex("(?<!(?:自动|手动))" + bareRelogin).containsMatchIn(blob))
+    }
+
+    @Test
+    fun `过程态通知全部合并到同一条静默常驻状态条`() {
+        val processIds = listOf(
+            "guard_next",
+            "guard_signing",
+            "guard_paused",
+            "info_guard_started",
+            "info_schedule_synced",
+            "info_relogin_ok",
+        )
+        for (id in processIds) {
+            val spec = NotificationCatalog.byId(id)!!
+            assertTrue("$id 应属于过程态", NotificationCatalog.isProcessState(spec))
+            assertFalse("过程态 $id 不应独立发通知", NotificationCatalog.postsIndependently(spec))
+            assertEquals(
+                "过程态 $id 必须落到常驻状态条的固定 ID",
+                NotificationHelper.NOTIFICATION_ID_FG_SERVICE,
+                NotificationCatalog.postingNotificationId(spec),
+            )
+            val channel = NotificationCatalog.postingChannel(spec)
+            assertEquals("过程态 $id 必须走静默常驻渠道", NotifyChannel.RESIDENT, channel)
+            assertFalse(channel.audible)
+            assertFalse(channel.vibrates)
+            assertFalse("过程态 $id 不能响铃", NotificationCatalog.rings(spec))
+        }
+        // 结果与异常仍然各自独立发，不受过程态合并影响。
+        val independentIds = listOf(
+            "result_missed",
+            "result_confirmed",
+            "block_room_unconfirmed",
+            "block_rushi_blocked",
+            "advice_permissions",
+            "info_daily_digest",
+        )
+        for (id in independentIds) {
+            val spec = NotificationCatalog.byId(id)!!
+            assertTrue("$id 应独立发通知", NotificationCatalog.postsIndependently(spec))
+            assertTrue(
+                "$id 的投递 ID 不能占用常驻状态条 ID",
+                NotificationCatalog.postingNotificationId(spec) != NotificationHelper.NOTIFICATION_ID_FG_SERVICE,
+            )
+        }
+    }
+
+    @Test
+    fun `结果与异常通知按严重度决定响铃_签到成功受开关控制`() {
+        // 异常与需人工介入：始终单独提醒并响铃。
+        for (id in listOf("block_room_unconfirmed", "block_rushi_blocked", "block_session_stolen", "advice_permissions")) {
+            val spec = NotificationCatalog.byId(id)!!
+            assertTrue("$id 必须响铃提醒", NotificationCatalog.rings(spec))
+            assertEquals(NotifyChannel.GUARD_ACTION, NotificationCatalog.postingChannel(spec))
+        }
+        // 漏签走静音结果渠道，不响铃但独立成条。
+        val missed = NotificationCatalog.byId("result_missed")!!
+        assertFalse(NotificationCatalog.rings(missed))
+        assertEquals(NotifyChannel.SIGN_RESULT, NotificationCatalog.postingChannel(missed))
+        assertTrue(NotificationCatalog.postsIndependently(missed))
+        // 签到成功：静音结果渠道；是否发送由「签上后通知我」在生产者处控制（见 ActivitySignExecutor）。
+        val success = NotificationCatalog.byId("result_confirmed")!!
+        assertFalse(NotificationCatalog.rings(success))
+        assertEquals(NotifyChannel.SIGN_RESULT, NotificationCatalog.postingChannel(success))
+    }
+
+    @Test
+    fun `面向用户的通知文案不含工程黑话`() {
+        val userFacing = NotificationCatalog.ALL.joinToString("\n") { it.title + "\n" + it.body } +
+            "\n" + NotifyChannel.entries.joinToString("\n") { it.displayName + " " + it.channelDescription } +
+            "\n" + NotificationHelper.FOREGROUND_TITLE
+        val banned = listOf(
+            "SCAN",
+            "GENERAL",
+            "NUMBER",
+            "探活值守中",
+            "开始轮询",
+            "轮询",
+            "预热",
+            "考勤状态待同步",
+            "业务会话",
+            "可签时段",
+            "瑞数校验",
+            "瑞数",
+            "探活",
+            "CAS",
+            "Cookie",
+        )
+        for (word in banned) {
+            assertFalse("面向用户的文案仍含工程黑话「$word」：\n$userFacing", userFacing.contains(word))
+        }
     }
 
     @Test
@@ -541,7 +634,7 @@ class NotificationWave3Test {
         assertEquals("guard_signing", ResidentTrack.pick(Notifier.PHASE_SIGNING))
         assertEquals("guard_next", ResidentTrack.pick(Notifier.PHASE_NEXT))
         val paused = ResidentTrack.line(Notifier.PHASE_PAUSED, NotifyFacts(), "", null, "")
-        assertTrue(paused.contains("守候已暂停"))
+        assertTrue(paused.contains("自动值守已暂停"))
     }
 
     @Test

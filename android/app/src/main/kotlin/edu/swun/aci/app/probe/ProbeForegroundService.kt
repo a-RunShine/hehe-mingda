@@ -648,7 +648,7 @@ class ProbeForegroundService : Service() {
 
     /** 每 15 秒 1 轮、共 4 轮。第一轮之前先做一次同上下文预热。 */
     private suspend fun runProbeRounds() {
-        startInForeground("锁屏探活：正在创建离屏 WebView…")
+        startInForeground("网络检查：正在准备…")
         // 预热只回四态：它内部那次课表探针的结论属于「探活轮」那一行，避免同一件事写两遍。
         val warm = probe.createAndWarmUp()
         Log.i(TAG, "预热结果：${warm.state.wire} ${warm.detail}")
@@ -659,14 +659,15 @@ class ProbeForegroundService : Service() {
 
         // #72 §7：进入值守窗口要发一条 IMPORTANCE_DEFAULT 的唤醒摘要，
         // 让人知道「它开始跑了」而不是只有失败时才有声音。
-        notifyScheduleSummary("锁屏探活开始", "已进入值守窗口，正在按 15 秒节拍探测业务会话。")
+        // 过程态不再单独发通知：原地刷新同一条静默常驻状态条。
+        startInForeground("网络检查进行中：正在确认能不能连上教务")
 
         val rounds = mutableListOf<ProbeRound>()
         val started = System.currentTimeMillis()
         var sessionExpired = false
         for (index in 1..PlatformContracts.PROBE_ROUNDS) {
             if (index > 1) delay(PlatformContracts.PROBE_INTERVAL_MS)
-            startInForeground("锁屏探活：第 $index/${PlatformContracts.PROBE_ROUNDS} 轮")
+            startInForeground("网络检查：第 $index/${PlatformContracts.PROBE_ROUNDS} 步")
             val roundStart = System.currentTimeMillis()
             // 用 probeDetailed：课表探针的结论（本周 N 条 / qs 失败原因）必须能落进
             // 「最近运行日志」。全屏页「今天有课却空白」正是靠这一行定位的。
@@ -696,7 +697,7 @@ class ProbeForegroundService : Service() {
                 // 业务会话已经失效（而这不是瑞数拦截），后续轮次只会得到同样的结果：
                 // 继续跑等于给服务端制造无意义的 401。立刻收口，转入单次恢复。
                 Log.w(TAG, "业务会话失效，提前收口（不再继续后续轮次）")
-                RecentRunLogStore.append(this, "业务会话已失效，提前收口（不再继续后续轮次）")
+                RecentRunLogStore.append(this, "登录已失效，提前结束检查（不再继续后续步骤）")
                 sessionExpired = true
                 break
             }
@@ -719,12 +720,12 @@ class ProbeForegroundService : Service() {
         val firstAbnormal = rounds.firstOrNull { it.state != HealthState.OK }
         when {
             firstAbnormal == null ->
-                notifyScheduleSummary("锁屏探活完成：全部正常", summary)
+                startInForeground("网络检查完成：全部正常")
             // 恢复成功时不要冒充「有异常」：那会让人以为没救回来。
             recovery != null && recovery.state == HealthState.OK ->
-                notifyScheduleSummary("锁屏探活完成：会话曾过期，已自动重登恢复", summary)
+                startInForeground("网络检查完成：登录曾过期，已自动重新登录")
             else ->
-                alert("锁屏探活完成：有异常（${firstAbnormal.state.wire}）", summary)
+                alert("网络检查完成：发现了异常", summary)
         }
         resumeActiveWindowIfNeeded("锁屏探活")
     }
@@ -741,18 +742,18 @@ class ProbeForegroundService : Service() {
         // 不熔断不等于放开重试 —— RecoveryBudget 仍然把每轮提交压到 1 次。
         if (!isAutoReloginEnabled()) {
             recordReloginBlocker(
-                detail = "业务会话已失效，而自动重登开关是关的",
+                detail = "登录已失效，而自动重新登录开关是关的",
                 reason = "auto_relogin_off",
             )
             return HealthResult(
                 HealthState.SESSION_EXPIRED,
-                "业务会话已失效，且自动重登开关是关的：请打开开关或人工登录一次",
+                "登录已失效，且自动重新登录是关的：请打开开关或手动登录一次",
             )
         }
         if (!budget.tryConsume()) {
             return HealthResult(HealthState.SESSION_EXPIRED, "本次运行已用掉唯一一次自动重登预算")
         }
-        startInForeground("业务会话已失效：正在清业务 Cookie 并自动重登…")
+        startInForeground("登录已失效：正在自动重新登录…")
         val load = withContext(Dispatchers.IO) { vault.load() }
         handleCredentialLoad(load)?.let { return it }
 
@@ -794,9 +795,9 @@ class ProbeForegroundService : Service() {
 
     /** 用户手动触发的「清业务 Cookie + 自动重登」。同样是单次。 */
     private suspend fun runSelectiveClearAndRelogin() {
-        startInForeground("自动重登：正在创建离屏 WebView…")
+        startInForeground("自动重新登录：正在准备…")
         probe.createAndWarmUp()
-        startInForeground("自动重登：清业务 Cookie 并强制 CAS 登录…")
+        startInForeground("自动重新登录：正在重新登录教务…")
         val load = withContext(Dispatchers.IO) { vault.load() }
         handleCredentialLoad(load)?.let { return }
 
@@ -822,7 +823,7 @@ class ProbeForegroundService : Service() {
      * 进度（前台通知）与收口（通知 + 排下一次 21:30）。
      */
     private suspend fun runLateClockIn(manual: Boolean) {
-        startInForeground("晚打卡轮询中…")
+        startInForeground("晚打卡进行中…")
         val now = clock.currentLocalDateTime()
         val cachedEnd = runCatching {
             edu.swun.aci.app.clockin.ClockInPreferencesStore(this)
@@ -957,7 +958,7 @@ class ProbeForegroundService : Service() {
                     val active = activeSpans.first()
                     RecentRunLogStore.append(
                         this,
-                        "同步完成时已在可签时段内：直接拉起窗口值守（收口 " +
+                        "同步完成时已经可以签到了：直接开始自动签到（结束 " +
                             ClockText.hhmm(active.stopAt) + "）",
                     )
                     try {
@@ -1300,7 +1301,7 @@ class ProbeForegroundService : Service() {
         ) ?: return
         RecentRunLogStore.append(
             this,
-            sourceLabel + "完成后仍在可签时段内，自动拉起窗口值守（收口 " + ClockText.hhmm(span.stopAt) + "）",
+            sourceLabel + "完成后仍在签到时间内，自动开始签到（结束 " + ClockText.hhmm(span.stopAt) + "）",
         )
         try {
             start(
@@ -1474,24 +1475,24 @@ class ProbeForegroundService : Service() {
     private suspend fun handleCredentialLoad(load: CredentialLoad): HealthResult? = when (load) {
         is CredentialLoad.Present -> null
         is CredentialLoad.Absent -> {
-            recordReloginBlocker("尚未保存测试凭据", "no_credential")
+            recordReloginBlocker("还没有保存账号密码", "no_credential")
             alert(
-                "尚未保存测试凭据",
-                "自动重登需要一份本机加密保存的测试凭据。请打开应用填写并点「加密保存」。",
+                "还没有保存账号密码",
+                "自动重新登录需要本机保存一份账号密码。请打开应用填写并点「加密保存」。",
             )
-            HealthResult(HealthState.SESSION_EXPIRED, "尚未保存测试凭据")
+            HealthResult(HealthState.SESSION_EXPIRED, "还没有保存账号密码")
         }
         is CredentialLoad.Corrupt -> {
             // 密文解不开是**唯一**仍然清凭据的场景：重试一万次结果一样，留着只会一直弹告警。
             // 但**不**设置任何熔断标志：用户重存一份就能立刻恢复。
             vault.clear()
-            recordReloginBlocker("本地加密凭据已损坏或密钥失效，请重新保存", "credential_corrupt")
+            recordReloginBlocker("本机保存的账号密码用不了了，请重新保存", "credential_corrupt")
             alert(
-                "本地加密凭据已损坏，请重新保存",
-                "本地加密凭据已损坏或密钥失效（${load.reason}），已清除这份无法解开的密文。"
-                    + "这不是密码错误 —— 请重新保存一次测试凭据。",
+                "本机保存的账号密码用不了了，请重新保存",
+                "本机保存的账号密码读不出来（${load.reason}），已经清掉这份用不了的信息。"
+                    + "这不是密码错误，请重新保存一次。",
             )
-            HealthResult(HealthState.SESSION_EXPIRED, "本地加密凭据已损坏或密钥失效，请重新保存")
+            HealthResult(HealthState.SESSION_EXPIRED, "本机保存的账号密码用不了了，请重新保存")
         }
     }
 
@@ -1525,31 +1526,31 @@ class ProbeForegroundService : Service() {
                 reason = result.outcome.toSessionLossReason().wire,
             )
             alert(
-                "自动重登未完成（${result.outcome.wire}）：本地凭据已保留",
-                result.detail + "\n本轮只提交了 1 次登录表单，已停止继续尝试；" +
-                    "请打开登录页人工完成一次（可能需要滑块或验证码）。",
+                "自动重新登录没完成：本机保存的账号密码还在",
+                result.detail + "\n这次只尝试了 1 次登录，已经停下；" +
+                    "请打开登录页手动登录一次（可能需要滑块或验证码）。",
             )
             HealthResult(HealthState.SESSION_EXPIRED, result.detail)
         }
         result.outcome == ReloginOutcome.COOKIE_RESIDUAL -> {
             recordReloginBlocker(result.detail, result.outcome.toSessionLossReason().wire)
-            alert("选择性清 Cookie 未清干净", result.detail)
+            alert("旧登录信息没有清干净", result.detail)
             HealthResult(HealthState.API_ERROR, result.detail)
         }
         result.outcome == ReloginOutcome.CREDENTIAL_CORRUPT -> {
             withContext(Dispatchers.IO) { vault.clear() }
             recordReloginBlocker(result.detail, result.outcome.toSessionLossReason().wire)
-            alert("本地加密凭据已损坏，请重新保存", result.detail)
+            alert("本机保存的账号密码用不了了，请重新保存", result.detail)
             HealthResult(HealthState.SESSION_EXPIRED, result.detail)
         }
         result.outcome == ReloginOutcome.NO_CREDENTIAL -> {
             recordReloginBlocker(result.detail, result.outcome.toSessionLossReason().wire)
-            alert("尚未保存测试凭据", result.detail)
+            alert("还没有保存账号密码", result.detail)
             HealthResult(HealthState.SESSION_EXPIRED, result.detail)
         }
         !result.ok -> {
             recordReloginBlocker(result.detail, result.outcome.toSessionLossReason().wire)
-            alert("自动重登未成功（${result.outcome.wire}）", result.detail)
+            alert("自动重新登录没成功", result.detail)
             HealthResult(HealthState.API_ERROR, result.detail)
         }
         else -> HealthResult(HealthState.OK, result.detail)
@@ -1583,12 +1584,12 @@ class ProbeForegroundService : Service() {
                 vars = NotifyFacts().vars(),
             )
             if (!posted) {
-                alert("自动重登成功", "已清业务 Cookie（保留瑞数通行证）并以 renew=true 完成单次自动重登，复探正常。")
+                alert("自动重新登录成功", "已经完成一次自动重新登录，检查正常。")
             }
         } else {
             alert(
-                "自动重登后复探异常（${verify.state.wire}）",
-                "自动重登动作已完成，但复探没有恢复：${verify.detail}",
+                "自动重新登录后检查异常",
+                "已经尝试自动重新登录，但检查没有恢复：${verify.detail}",
             )
         }
         return verify
@@ -1706,16 +1707,13 @@ class ProbeForegroundService : Service() {
         )
     }
 
+    /**
+     * 过程态摘要不再占独立通知：原地刷新同一条静默常驻状态条。
+     * 保留函数名，避免调用点各自改写渠道与 ID。
+     */
+    @Suppress("unused")
     private fun notifyScheduleSummary(title: String, body: String) {
-        NotificationHelper.notify(
-            this,
-            NotificationHelper.CHANNEL_SCHEDULE_SUMMARY,
-            NotificationHelper.NOTIFICATION_ID_SUMMARY,
-            title,
-            body,
-            silent = true,
-            onlyAlertOnce = true,
-        )
+        NotificationHelper.updateForegroundProgress(this, TITLE_FG, RedactedSummary.scrub(title + " · " + body))
     }
 
     /** 当前时区偏移（毫秒）。格式化在 :core-signer 的纯函数里，取时区留在这一层。 */
@@ -1979,7 +1977,7 @@ class ProbeForegroundService : Service() {
          * 常驻通知的标题：更新与首次创建必须是同一个，否则用户会看到两条。
          * 显示名只从 [AppIdentity.DISPLAY_NAME] 来，不在这里另写一份字面量。
          */
-        internal const val TITLE_FG = AppIdentity.DISPLAY_NAME + " · 签到探活值守中"
+        internal const val TITLE_FG = AppIdentity.DISPLAY_NAME + " · 自动值守中"
         const val EXTRA_MODE = "extra_mode"
         /** 界面主动发起的手动测试标记：自动值守关闭时只有带它的命令仍允许运行。 */
         const val EXTRA_MANUAL = "extra_manual"

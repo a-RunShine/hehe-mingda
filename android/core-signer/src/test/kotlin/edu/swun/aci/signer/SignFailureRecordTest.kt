@@ -144,7 +144,7 @@ class SignFailureRecordTest {
         assertTrue(failure.detail.contains("querySigninDetail"), failure.detail)
         // 拿不到 leftSeconds 时用可签时段结束兜底，并注明是估算。
         assertEquals(clock.nowEpochMillis() + 90 * 60_000L, failure.expiresAtEpochMillis)
-        assertTrue(failure.detail.contains("按可签时段估算"), failure.detail)
+        assertTrue(failure.detail.contains("按签到时间估算"), failure.detail)
     }
 
     @Test

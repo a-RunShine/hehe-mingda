@@ -355,7 +355,7 @@ class WindowSessionTest {
         )
         assertEquals(start.plusMinutes(10).plusSeconds(25), h.duty.stepTimes.first())
         assertTrue(h.runLog.contains("进入窗口预热期：预热就绪，等待正式轮询 18:10"))
-        assertTrue(h.notifier.foregroundTexts.contains("窗口预热：等待 18:10 开始轮询"))
+        assertTrue(h.notifier.foregroundTexts.contains("准备中：等待 18:10 开始自动签到"))
         assertTrue(h.runLog.contains("窗口预热 ok"))
         assertEquals(1, h.warmUp.calls)
         assertEquals(1, h.duty.closeCalls)

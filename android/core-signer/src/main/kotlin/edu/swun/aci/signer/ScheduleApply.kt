@@ -169,7 +169,7 @@ class ScheduleApply(
         val head = when {
             courseCount == 0 -> "今日无课，窗口闹钟已清空"
             outcome.allScheduled ->
-                "今日 " + courseCount + " 节课，" + outcome.windowAlarmCount + " 个可签时段已排定"
+                "今日 " + courseCount + " 节课，" + outcome.windowAlarmCount + " 个签到时间已排定"
             else ->
                 "今日 " + courseCount + " 节课，但闹钟没能全部排上（被拒 " +
                     outcome.failedAlarmCount + " 条窗口闹钟）"

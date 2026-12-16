@@ -50,10 +50,10 @@ object ProbeClassifier {
             return HealthResult(HealthState.RUSHI_BLOCKED, "页面 fetch 异常：" + hint)
         }
         if (status == 412) {
-            return HealthResult(HealthState.RUSHI_BLOCKED, "HTTP 412 瑞数挑战未通过")
+            return HealthResult(HealthState.RUSHI_BLOCKED, "HTTP 412 教务安全校验未通过")
         }
         if (status == 400 && json == null && raw.isBlank()) {
-            return HealthResult(HealthState.RUSHI_BLOCKED, "HTTP 400 空响应体（疑似瑞数拦截/指纹不匹配）")
+            return HealthResult(HealthState.RUSHI_BLOCKED, "HTTP 400 空响应（教务安全校验没通过）")
         }
 
         val rawLower = raw.lowercase()
@@ -64,7 +64,7 @@ object ProbeClassifier {
         if (status in AUTH_FAILURE_STATUSES || looksLikeLoginHtml) {
             return HealthResult(
                 HealthState.SESSION_EXPIRED,
-                "业务会话失效或跳转 CAS 登录页（status=" + status + " head=" + safe(raw, 80) + "）",
+                "登录已失效或跳转到登录页（status=" + status + " head=" + safe(raw, 80) + "）",
             )
         }
         if (status != 200) {
@@ -77,12 +77,12 @@ object ProbeClassifier {
         if (isLoginOutFlagSet(json["loginOutFlag"]) ||
             isLoginOutFlagSet(dataField(json)["loginOutFlag"])
         ) {
-            return HealthResult(HealthState.SESSION_EXPIRED, "服务端返回 loginOutFlag=1（业务会话已失效）")
+            return HealthResult(HealthState.SESSION_EXPIRED, "服务端表示登录已失效（loginOutFlag=1）")
         }
 
         val code = asInt(json["code"])
         if (code == 401 || code == 403) {
-            return HealthResult(HealthState.SESSION_EXPIRED, "服务端返回 code=" + code + "（业务会话失效）")
+            return HealthResult(HealthState.SESSION_EXPIRED, "服务端返回 code=" + code + "（登录已失效）")
         }
         if (code != null && code != 200) {
             return HealthResult(

@@ -310,7 +310,7 @@ class HomeDutyBoardTest {
             clockIn = clockIn(status = ClockInStatus.READY, pollingActive = true),
         ).clockIn
         assertEquals("可以打卡", card.statusLabel)
-        assertEquals("正在轮询打卡…", card.bottomLine)
+        assertEquals("正在自动打卡…", card.bottomLine)
         // 五态视觉档位不变：不新增第六种状态色。
         assertEquals(DutyTone.NORMAL, card.tone)
     }

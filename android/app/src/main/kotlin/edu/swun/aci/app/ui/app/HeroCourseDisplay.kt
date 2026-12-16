@@ -224,13 +224,13 @@ internal fun resolveHeroCourseDisplay(
         if (nowSec < active.pollingStart) {
             return HeroCourseDisplay(
                 cdText = formatHeroCountdown(active.pollingStart - nowSec),
-                suffix = "后开始轮询",
+                suffix = "后开始自动签到",
                 highlight = heroHhmm(active.pollingStart),
-                rest = " · 窗口预热就绪 · " + heroHhmm(active.pollingStart) + "~" +
+                rest = " · 准备中 · " + heroHhmm(active.pollingStart) + "~" +
                     heroHhmm(active.stopAt) + " · " + sectionLabel(course),
-                pillText = "窗口预热就绪",
+                pillText = "准备中",
                 tone = HeroStatusTone.WARM,
-                detailLine = probeLine ?: "预热已就绪，正在保活等待正式轮询",
+                detailLine = probeLine ?: "准备中，稍后自动签到",
             )
         }
         val shownName = dutyRuntime?.currentCourseName?.takeIf { it.isNotBlank() } ?: course.name
@@ -244,7 +244,7 @@ internal fun resolveHeroCourseDisplay(
                 suffix = "后活动结束",
                 highlight = null,
                 rest = " · " + sectionLabel(course).replace(course.name, shownName),
-                pillText = statusText ?: "正在轮询值守",
+                pillText = statusText ?: "自动签到进行中",
                 tone = serverStatusTone(serverStatus),
                 detailLine = probeLine,
             )
@@ -255,7 +255,7 @@ internal fun resolveHeroCourseDisplay(
             suffix = "后关窗",
             highlight = heroHhmm(active.stopAt),
             rest = " · " + sectionLabel(course).replace(course.name, shownName),
-            pillText = statusText ?: "正在轮询值守",
+            pillText = statusText ?: "自动签到进行中",
             tone = serverStatusTone(serverStatus),
             detailLine = probeLine,
         )
@@ -266,9 +266,9 @@ internal fun resolveHeroCourseDisplay(
         val course = next.courses.first()
         return HeroCourseDisplay(
             cdText = formatHeroCountdown(next.pollingStart - nowSec),
-            suffix = "后开始轮询",
+            suffix = "后开始自动签到",
             highlight = heroHhmm(next.pollingStart),
-            rest = " · " + heroHhmm(next.wakeAt) + " 开始预热 · " +
+            rest = " · " + heroHhmm(next.wakeAt) + " 开始准备 · " +
                 heroHhmm(next.pollingStart) + "~" + heroHhmm(next.stopAt) + " · " +
                 sectionLabel(course),
         )
@@ -302,8 +302,8 @@ private fun serverStatusTone(status: ServerSignStatus?): HeroStatusTone =
 private fun probeDetailLine(runtime: HeroDutyRuntime?): String? {
     if (runtime == null) return null
     val parts = ArrayList<String>()
-    runtime.lastPollAtText?.takeIf { it.isNotBlank() }?.let { parts.add("最近探测 " + it) }
-    runtime.lastHealthWire?.takeIf { it.isNotBlank() }?.let { parts.add("健康 " + it) }
+    runtime.lastPollAtText?.takeIf { it.isNotBlank() }?.let { parts.add("最近检查 " + it) }
+    runtime.lastHealthWire?.takeIf { it.isNotBlank() }?.let { parts.add("连接 " + it) }
     DutyStatusEngine.signedCountLabel(runtime.signedCountInWindow)?.let { parts.add(it) }
     return if (parts.isEmpty()) null else parts.joinToString(" · ")
 }

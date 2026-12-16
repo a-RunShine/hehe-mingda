@@ -425,7 +425,7 @@ object DutyStatusEngine {
             )
             if (pollingStart != null && input.now.isBefore(pollingStart)) {
                 return DutyStatus.WarmingUp(
-                    "预热已就绪，" + ClockText.hhmm(pollingStart) + " 开始轮询",
+                    "准备中，" + ClockText.hhmm(pollingStart) + " 开始自动签到",
                 )
             }
             val window = ledger.windowRuntime
@@ -592,7 +592,7 @@ object DutyStatusEngine {
             if (!courseTimeParsable(course)) {
                 warnings += DutyLocalWarning(
                     kind = DutyWarningKind.COURSE_TIME_UNPARSABLE,
-                    message = "「" + course.kcm + "」的上下课时间读不出来，算不出可签时段。",
+                    message = "「" + course.kcm + "」的上下课时间读不出来，算不出签到时间。",
                     action = null,
                 )
             }
@@ -765,9 +765,9 @@ object DutyStatusEngine {
         return ledger.withBlocker(
             dutyBlocker(
                 kind = DutyBlockerKind.SERVICE_INTERRUPTED,
-                detail = "当前可签时段（" + ClockText.hhmm(active.wakeAt) + "–" +
+                detail = "当前签到时间（" + ClockText.hhmm(active.wakeAt) + "–" +
                     ClockText.hhmm(active.stopAt) + "，共 " + active.courses.size +
-                    " 节课）内值守没有在运行：心跳已停或服务未启动",
+                    " 节课）内自动签到没有在运行：请点下面的按钮重新开始",
                 atEpochMillis = input.nowEpochMillis,
                 snapshotDate = input.snapshot?.date?.toString(),
             ),
@@ -845,10 +845,10 @@ object DutyStatusEngine {
             .filter { input.now.isBefore(it.wakeAt) }
             .minByOrNull { it.wakeAt }
         if (upcoming != null) {
-            return "等待可签时段 " + ClockText.hhmm(upcoming.wakeAt) + " 开始 · 共 " +
+            return "等待签到时间 " + ClockText.hhmm(upcoming.wakeAt) + " 开始 · 共 " +
                 upcoming.courses.size + " 节课"
         }
-        return "今日可签时段已结束 · 等待下次 " + nextSync + " 自动同步"
+        return "今天的签到时间已结束 · 等待下次 " + nextSync + " 自动同步"
     }
 
     /**

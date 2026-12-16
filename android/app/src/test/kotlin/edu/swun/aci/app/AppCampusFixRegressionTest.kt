@@ -106,7 +106,7 @@ class AppCampusFixRegressionTest {
     }
 
     @Test
-    fun `calendar never writes unconstructable terms to cache`() = runBlocking {
+    fun `calendar writes only validated terms and rejects duplicate ids`() = runBlocking {
         val dir = createTempDirectory("cal-write-guard").toFile()
         try {
             val cacheFile = File(dir, "terms.json")

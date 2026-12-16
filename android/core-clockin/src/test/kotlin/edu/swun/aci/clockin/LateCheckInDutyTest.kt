@@ -207,6 +207,73 @@ class LateCheckInDutyTest {
     }
 
     @Test
+    @DisplayName("传输失败后用户换点：补提使用最新点位并更新账本")
+    fun 补提使用最新点位() = runBlocking {
+        val oldPoint = ClockInPoint.DEFAULT
+        val newPoint = ClockInPoint(30.5638, 103.9715, "新换的点")
+        val store = InMemoryClockInStore().apply {
+            point = oldPoint
+            ledgers[date] = ClockInLedgerEntry(
+                date = date,
+                attemptAt = LocalDateTime.of(date, LocalTime.of(21, 32)),
+                point = oldPoint,
+                phase = ClockInPhase.FAILED,
+                result = ClockInResult.TRANSPORT_FAILED,
+                detail = "timeout",
+            )
+        }
+        val gateway = ScriptedClockInGateway().apply {
+            verifyRecordValue = null
+            onVerify = {
+                if (verifyCalls >= 2) {
+                    verifyRecordValue = ClockInRecord(
+                        clockAt = LocalDateTime.of(date, LocalTime.of(21, 36)),
+                        pointName = newPoint.name,
+                    )
+                }
+            }
+        }
+        // 上一轮失败之后用户把提交点换成了 newPoint。
+        store.point = newPoint
+        val outcome = duty(gateway, store).run(ready())
+        assertTrue(outcome is ClockInOutcome.Submitted, "确认未打卡后必须补提：$outcome")
+        assertEquals(newPoint, gateway.lastPoint, "补提必须使用本轮最新校验通过的点位")
+        assertEquals(newPoint, store.ledgers[date]!!.point, "账本要更新为最新点位")
+    }
+
+    @Test
+    @DisplayName("Attempting 中断后用户换点：补提同样使用最新点位")
+    fun Attempting后补提使用最新点位() = runBlocking {
+        val oldPoint = ClockInPoint.DEFAULT
+        val newPoint = ClockInPoint(30.5638, 103.9715, "新换的点")
+        val store = InMemoryClockInStore().apply {
+            ledgers[date] = ClockInLedgerEntry(
+                date = date,
+                attemptAt = LocalDateTime.of(date, LocalTime.of(21, 32)),
+                point = oldPoint,
+                phase = ClockInPhase.ATTEMPTING,
+                result = ClockInResult.PENDING,
+            )
+            point = newPoint
+        }
+        val gateway = ScriptedClockInGateway().apply {
+            verifyRecordValue = null
+            onVerify = {
+                if (verifyCalls >= 2) {
+                    verifyRecordValue = ClockInRecord(
+                        clockAt = LocalDateTime.of(date, LocalTime.of(21, 36)),
+                        pointName = newPoint.name,
+                    )
+                }
+            }
+        }
+        val outcome = duty(gateway, store).run(ready())
+        assertTrue(outcome is ClockInOutcome.Submitted, "确认未打卡后必须补提：$outcome")
+        assertEquals(newPoint, gateway.lastPoint)
+        assertEquals(newPoint, store.ledgers[date]!!.point)
+    }
+
+    @Test
     @DisplayName("code==0 后必须核验；核验不到返回 SubmittedUnverified，不显示成功")
     fun 核验不到不当作成功() = runBlocking {
         val gateway = ScriptedClockInGateway().apply { verifyRecordValue = null }

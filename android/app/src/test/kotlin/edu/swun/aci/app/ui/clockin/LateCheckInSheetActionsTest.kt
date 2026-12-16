@@ -130,6 +130,22 @@ class LateCheckInSheetActionsTest {
         assertEquals(point, store.point)
     }
 
+    @Test
+    fun `详情弹层请求把 onDismiss 透传为关闭回调`() {
+        var dismissed = 0
+        val request = lateCheckInSheetRequest(
+            onDismiss = { dismissed += 1 },
+            onVerify = {},
+        )
+        assertEquals(LATE_CHECK_IN_OBJECT_ID, request.objectId)
+        request.onDismiss()
+        assertEquals(1, dismissed)
+
+        // 默认参数保持向后兼容：不传 onDismiss 也能安全关闭。
+        val defaultRequest = lateCheckInSheetRequest()
+        defaultRequest.onDismiss()
+    }
+
     private class InMemoryClockInStore(
         var config: ClockInConfig = ClockInConfig(),
         var point: ClockInPoint? = null,

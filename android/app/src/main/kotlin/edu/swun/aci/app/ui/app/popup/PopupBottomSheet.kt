@@ -3,6 +3,7 @@ package edu.swun.aci.app.ui.app.popup
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,8 +103,10 @@ internal fun PopupBottomSheet(
     val scrim = remember { Animatable(0f) }
     val slide = remember { Animatable(0f) }
     val titleFocus = remember { FocusRequester() }
-    val scroll = rememberScrollState()
-    var pullPx by remember { mutableFloatStateOf(0f) }
+    // 弹层内容与下拉位移都按请求对象隔离：连续换弹层时不能把上一张的
+    // 滚动位置或下拉位移带到下一张，否则新弹层会整体下沉错位。
+    val scroll = remember(request.objectId) { ScrollState(0) }
+    var pullPx by remember(request.objectId) { mutableFloatStateOf(0f) }
     val latestDismiss by rememberUpdatedState(onDismiss)
     val density = LocalDensity.current
     val dismissPx = with(density) { PopupTokens.BottomSheetDismissDistance.toPx() }
@@ -130,6 +133,7 @@ internal fun PopupBottomSheet(
 
     val settle: (Float) -> Unit = { velocityY ->
         if (PopupSheetDragPolicy.shouldDismiss(pullPx, dismissPx, velocityY, flingPx, minimumDragPx)) {
+            pullPx = 0f
             latestDismiss()
         } else {
             pullPx = 0f
@@ -193,7 +197,8 @@ internal fun PopupBottomSheet(
                             flingThresholdPx = flingPx,
                             minimumDragPx = minimumDragPx,
                         )
-                        if (shouldClose) latestDismiss() else pullPx = 0f
+                        pullPx = 0f
+                        if (shouldClose) latestDismiss()
                         return if (shouldClose) available else Velocity.Zero
                     }
                 }

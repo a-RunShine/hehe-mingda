@@ -56,6 +56,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,14 +212,16 @@ fun PopupHost(
             )
         }
 
-        is BottomSheetRequest -> PopupBottomSheet(
-            request = request,
-            visible = host.visible,
-            reducedMotion = reducedMotion,
-            // 遮罩 / 返回键 / × / 下滑四条路径共用一个受控关闭入口；
-            // 退场期间重复触发只执行一次。
-            onDismiss = { controller.dispatchDismiss(request) },
-        )
+        is BottomSheetRequest -> key(request.objectId) {
+            PopupBottomSheet(
+                request = request,
+                visible = host.visible,
+                reducedMotion = reducedMotion,
+                // 遮罩 / 返回键 / × / 下滑四条路径共用一个受控关闭入口；
+                // 退场期间重复触发只执行一次。
+                onDismiss = { controller.dispatchDismiss(request) },
+            )
+        }
 
         is FullScreenRequest -> PopupFullScreen(
             request = request,
@@ -369,7 +372,7 @@ private fun PopupFullScreen(
     val paneFocus = remember { FocusRequester() }
     val risePx = with(LocalDensity.current) { PopupTokens.FullScreenEnterRise.roundToPx() }
 
-    LaunchedEffect(visible) { transition.targetState = visible }
+    LaunchedEffect(visible, request.objectId) { transition.targetState = visible }
     LaunchedEffect(request.objectId) {
         // 等一帧，确保整屏内容已经挂上，再把焦点送进这一页。
         withFrameNanos { }
@@ -426,7 +429,7 @@ private fun PopupDialog(
     val scrim = remember { Animatable(0f) }
     val latestCancel by rememberUpdatedState(onCancel)
 
-    LaunchedEffect(visible) { transition.targetState = visible }
+    LaunchedEffect(visible, request.objectId) { transition.targetState = visible }
     LaunchedEffect(visible, reducedMotion) {
         val target = if (visible) PopupTokens.ScrimAlpha else 0f
         if (reducedMotion) {
@@ -642,7 +645,7 @@ private fun PopupFloatingCard(
     val scrim = remember { Animatable(0f) }
     val latestDismiss by rememberUpdatedState(onDismiss)
 
-    LaunchedEffect(visible) { transition.targetState = visible }
+    LaunchedEffect(visible, request.objectId) { transition.targetState = visible }
     LaunchedEffect(visible, motion) {
         val target = if (visible) PopupTokens.ScrimAlpha else 0f
         if (instant) {

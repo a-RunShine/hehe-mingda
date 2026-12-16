@@ -226,12 +226,12 @@ object LateCheckInRuntime {
             return SyncReport.Disabled
         }
         val next = LateCheckInAlarmPlanner.nextFixedStartAt(now)
-        LateCheckInAlarmPlanner.scheduleFixedStart(appContext, next, zoneId)
+        val exactAlarmGranted = LateCheckInAlarmPlanner.scheduleFixedStart(appContext, next, zoneId)
         if (startNowIfDue && ServiceRuntimeLogic.shouldStartLateClockInNow(config.enabled, now)) {
             startService(appContext, manual = false)
-            return SyncReport.StartedNow
+            return SyncReport.StartedNow(exactAlarmGranted = exactAlarmGranted)
         }
-        return SyncReport.Scheduled(next)
+        return SyncReport.Scheduled(next, exactAlarmGranted = exactAlarmGranted)
     }
 
     /**
@@ -308,6 +308,14 @@ object LateCheckInRuntime {
         val notifier = AndroidClockInNotifier(appContext, store)
         return try {
             val today = now.toLocalDate()
+            // 开始轮询前先把下一次 21:30 预排好：轮询中途被系统杀掉或异常中断时，
+            // 明天仍有一条闹钟，不会从此永久失约。
+            scheduleNextFixedStartIfEnabled(
+                context = appContext,
+                enabled = config.enabled,
+                now = now,
+                zoneId = ZoneId.systemDefault(),
+            )
             val planned = runCatching { planAndCache(duty, store, today, now) }
                 .getOrNull() as? ClockInPlan.Ready
             val window = planned?.window
@@ -322,13 +330,6 @@ object LateCheckInRuntime {
                 runLog = RunLog { text -> RecentRunLogStore.append(appContext, text) },
             )
             val result = session.runPolling(today, deadline)
-            if (config.enabled) {
-                LateCheckInAlarmPlanner.scheduleFixedStart(
-                    appContext,
-                    LateCheckInAlarmPlanner.nextFixedStartAt(Clock.system().currentLocalDateTime()),
-                    ZoneId.systemDefault(),
-                )
-            }
             val pointName = runCatching { store.loadPoint()?.name }.getOrNull().orEmpty()
             notifier.notifyOutcome(today, result.outcome, pointName)
             val doneAt = Clock.system().currentLocalDateTime()
@@ -338,6 +339,16 @@ object LateCheckInRuntime {
             )
             RunReport(null, result.outcome, describe(null, result.outcome) + "（${result.rounds} 轮，止于 ${doneAt.toLocalTime()}）")
         } finally {
+            // 正常收口或被中断都重排一次；前提是用户此刻仍开启自动值守。
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val stillEnabled = runCatching { store.loadConfig().enabled }.getOrDefault(false)
+                scheduleNextFixedStartIfEnabled(
+                    context = appContext,
+                    enabled = stillEnabled,
+                    now = Clock.system().currentLocalDateTime(),
+                    zoneId = ZoneId.systemDefault(),
+                )
+            }
             gateway.release()
         }
     }
@@ -367,6 +378,13 @@ object LateCheckInRuntime {
             }
             ServiceRuntimeLogic.LateClockInBootAction.BootRetry -> {
                 LateCheckInAlarmPlanner.scheduleBootRetry(appContext, now.plusMinutes(1), zoneId)
+                // 补打闹钟只负责一分钟后拉起轮询；同时预排下一次 21:30，
+                // 免得补打之后进程被杀，明晚从此失约。
+                LateCheckInAlarmPlanner.scheduleFixedStart(
+                    appContext,
+                    LateCheckInAlarmPlanner.nextFixedStartAt(now),
+                    zoneId,
+                )
                 Log.i(TAG, "开机重排晚打卡：窗内未收工，1 分钟后补打")
             }
             ServiceRuntimeLogic.LateClockInBootAction.ScheduleNext -> {
@@ -396,6 +414,16 @@ object LateCheckInRuntime {
         }
     }
 
+    private fun scheduleNextFixedStartIfEnabled(
+        context: Context,
+        enabled: Boolean,
+        now: LocalDateTime,
+        zoneId: ZoneId,
+    ) {
+        val next = LateCheckInAlarmPolicy.nextFixedStart(enabled, now) ?: return
+        runCatching { LateCheckInAlarmPlanner.scheduleFixedStart(context, next, zoneId) }
+    }
+
     private fun describe(plan: ClockInPlan?, outcome: ClockInOutcome?): String = when {
         outcome != null -> when (outcome) {
             is ClockInOutcome.Submitted -> "已提交并核验"
@@ -423,8 +451,14 @@ object LateCheckInRuntime {
 
     sealed class SyncReport {
         data object Disabled : SyncReport()
-        data class Scheduled(val nextStartAt: LocalDateTime) : SyncReport()
-        data object StartedNow : SyncReport()
+        data class Scheduled(
+            val nextStartAt: LocalDateTime,
+            /** false = 系统未授精确闹钟权限，已降级为不精确闹钟，可能延迟。 */
+            val exactAlarmGranted: Boolean = true,
+        ) : SyncReport()
+        data class StartedNow(
+            val exactAlarmGranted: Boolean = true,
+        ) : SyncReport()
         data class Unavailable(val reason: ClockInUnavailable) : SyncReport()
     }
 
@@ -433,4 +467,11 @@ object LateCheckInRuntime {
         val outcome: ClockInOutcome?,
         val message: String,
     )
+}
+
+/** 晚打卡闹钟排程的纯逻辑：把「该不该排、排哪一刻」从 Android Context 中拆出来，便于 JVM 单测。 */
+internal object LateCheckInAlarmPolicy {
+    /** 轮询开始前 / 收口时预排的下一次固定唤醒；关闭自动值守时返回 null。 */
+    fun nextFixedStart(enabled: Boolean, now: LocalDateTime): LocalDateTime? =
+        if (enabled) LateCheckInAlarmPlanner.nextFixedStartAt(now) else null
 }

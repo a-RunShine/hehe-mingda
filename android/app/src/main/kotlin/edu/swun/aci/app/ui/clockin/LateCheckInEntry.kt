@@ -147,6 +147,7 @@ fun lateCheckInSheetRequest(
         content = {
             LateCheckInSheetBody(
                 scope = scope,
+                onDismiss = onDismiss,
                 onVerify = onVerify,
                 initialMessage = initialMessage,
             )
@@ -163,6 +164,7 @@ fun lateCheckInSheetRequest(
 @Composable
 fun LateCheckInSheetBody(
     scope: CoroutineScope = LateCheckInUiScope.scope,
+    onDismiss: () -> Unit = {},
     onVerify: () -> Unit = {},
     initialMessage: String? = null,
 ) {
@@ -278,6 +280,7 @@ fun LateCheckInSheetBody(
                                 popups.show(
                                     lateCheckInSheetRequest(
                                         scope = scope,
+                                        onDismiss = onDismiss,
                                         onVerify = onVerify,
                                         initialMessage = error,
                                     ),
@@ -365,6 +368,7 @@ fun LateCheckInSheetBody(
                 ) {
                     if (needsLogin) {
                         popups.dismiss(LATE_CHECK_IN_OBJECT_ID)
+                        onDismiss()
                         onVerify()
                     } else {
                         scope.launch {
@@ -395,7 +399,13 @@ fun LateCheckInSheetBody(
                     enableExplanation { confirmed ->
                         if (!confirmed) {
                             // BLOCKING 对话框会把原弹层替换掉（ADR-0009）；取消也要把详情放回来。
-                            popups.show(lateCheckInSheetRequest(scope = scope, onVerify = onVerify))
+                            popups.show(
+                                lateCheckInSheetRequest(
+                                    scope = scope,
+                                    onDismiss = onDismiss,
+                                    onVerify = onVerify,
+                                ),
+                            )
                             return@enableExplanation
                         }
                         scope.launch {
@@ -405,6 +415,7 @@ fun LateCheckInSheetBody(
                             popups.show(
                                 lateCheckInSheetRequest(
                                     scope = scope,
+                                    onDismiss = onDismiss,
                                     onVerify = onVerify,
                                     initialMessage = result.message,
                                 ),
@@ -440,6 +451,19 @@ fun LateCheckInSheetBody(
         }
 
         Spacer(Modifier.height(16.dp))
+        val exactAlarmAvailable = remember(context) {
+            runCatching {
+                edu.swun.aci.app.probe.ProbeScheduler.canScheduleExactAlarms(context)
+            }.getOrDefault(false)
+        }
+        if (config.enabled && !exactAlarmAvailable) {
+            Text(
+                "已排定但未授精确闹钟权限，21:30 自动开始可能延迟；请到系统设置允许精确闹钟",
+                color = AppColors.WarnInk,
+                fontSize = 11.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         val onNotifyOnSuccessChange: (Boolean) -> Unit = { want ->
             scope.launch {
                 val result = actions.setNotifyOnSuccess(config, enabled = want)

@@ -275,7 +275,7 @@ class ServiceRuntimeLogicTest {
         // 把「尾句必须两个分支都有」写成结构断言：删掉任一分支里的尾句都会红。
         val ok = ServiceRuntimeLogic.formatScheduleFailureDetail("x", 1, 1, true)
         val notOk = ServiceRuntimeLogic.formatScheduleFailureDetail("x", 1, 1, false)
-        val tail = "这些时段不会被唤醒，请允许「闹钟和提醒」后回应用手动同步一次。"
+        val tail = "这些时段不会被唤醒，请允许「闹钟和提醒」后回到应用手动同步一次。"
         assertTrue(ok.endsWith(tail))
         assertTrue(notOk.endsWith(tail))
         assertTrue(ok != notOk)

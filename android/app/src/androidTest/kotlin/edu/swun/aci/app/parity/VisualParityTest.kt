@@ -166,6 +166,12 @@ class VisualParityTest {
                     device.swipe(540, 1900, 540, 600, 30)
                     Thread.sleep(400)
                     shot("me-lower")
+                    // Spec #41：正式版把「桌面小组件」收进了默认折叠的「高级 / 排障」。
+                    val advanced = device.wait(Until.findObject(By.text("高级 / 排障")), 2_000)
+                        ?: error("我的页没有「高级 / 排障」折叠入口")
+                    advanced.click()
+                    Thread.sleep(600)
+                    shot("me-advanced-expanded")
                     // 桌面小组件弹层：分组、组件本体与手动路径都要真的画出来。
                     device.wait(Until.findObject(By.text("桌面小组件")), 2000)?.click()
                     Thread.sleep(600)

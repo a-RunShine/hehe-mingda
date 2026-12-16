@@ -136,6 +136,14 @@ import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.LogPageState
 import edu.swun.aci.app.ui.app.LogTimelineProjection
 import edu.swun.aci.app.ui.app.MeSub
+import edu.swun.aci.app.ui.app.AccountStatusFacts
+import edu.swun.aci.app.ui.app.AccountStatusProjector
+import edu.swun.aci.app.ui.app.AutoGuardConfigEditor
+import edu.swun.aci.app.ui.app.AutoGuardProjector
+import edu.swun.aci.app.ui.app.AutoGuardRhythm
+import edu.swun.aci.app.ui.app.AutoGuardSwitch
+import edu.swun.aci.app.ui.app.MeValueTone
+import edu.swun.aci.app.ui.app.popup.PopupActionStyle
 import edu.swun.aci.app.clockin.AndroidClockInNotifier
 import edu.swun.aci.app.clockin.LateCheckInAlarmPlanner
 import edu.swun.aci.app.clockin.LateCheckInRuntime
@@ -1743,6 +1751,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(logRefreshTick) { loadPioneerState() }
+        // 后台同步（含「立即同步课表」）从进行中转为结束：重读课表缓存与「上次同步」时间，
+        // 账号状态页与「我的」页的时间行随之原地刷新（Spec #41）。
+        var sawSyncInProgress by remember { mutableStateOf(false) }
+        LaunchedEffect(ledger.sync.syncInProgress) {
+            if (ledger.sync.syncInProgress) {
+                sawSyncInProgress = true
+            } else if (sawSyncInProgress) {
+                sawSyncInProgress = false
+                reloadSemesterCache()
+            }
+        }
         val signedRevision by (stateStore as DataStoreStateStore).signedRevisionLive.collectAsState()
         LaunchedEffect(logRefreshTick, signedRevision) { reloadSignOccurrences() }
         // 晚打卡账本 / 开关 / 时段缓存或后台轮询态任何一处变动，首页右半卡立刻重读本地真相，
@@ -1920,7 +1939,7 @@ class MainActivity : ComponentActivity() {
             overlay = overlay,
             actions = appActions,
             meSubContent = { sub, open, closeAll ->
-                MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance)
+                MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance, ui, pickupEntryVisible)
             },
             // 取件码原型只在 debuggable 包出现：debug 构建或手动开了 FLAG_DEBUGGABLE 的测试包。
             pickupCodeEntryVisible = pickupEntryVisible,
@@ -2906,9 +2925,12 @@ class MainActivity : ComponentActivity() {
         closeAll: () -> Unit,
         versionName: String,
         appearance: Appearance,
+        ui: edu.swun.aci.app.ui.app.AppUiState,
+        debugBuild: Boolean,
     ) {
         when (sub) {
-            MeSub.GUARD -> GuardSubContent()
+            MeSub.GUARD -> GuardSubContent(debugBuild = debugBuild)
+            MeSub.ACCOUNT -> AccountStatusSubContent(ui)
             MeSub.PERMS -> PermsSubContent()
             MeSub.SIM -> SimSubContent()
             MeSub.ROOMS -> RoomsSubContent()
@@ -3026,112 +3048,144 @@ class MainActivity : ComponentActivity() {
     private fun pollSecondsText(): Int = (formPollInterval.toLongOrNull() ?: 8000L).toInt() / 1000
     private fun jitterSecondsText(): Int = (formPollJitter.toLongOrNull() ?: 3000L).toInt() / 1000
 
-    /** 自动值守：原型 8 项，全部落到 `sign_config.json` 的真字段。 */
+    /**
+     * 「自动值守」子页（Spec #41）：正式版只保留 4 个开关，拨动即落盘并触发排程 / 取消；
+     * 不再有表单草稿、保存按钮与一致性提示；4 个节奏参数只在调试包可见。
+     */
     @Composable
-    private fun GuardSubContent() {
+    private fun GuardSubContent(debugBuild: Boolean) {
+        val cfg = configState
+        val visibility = AutoGuardProjector.visibility(debugBuild)
+
         SubSection("值守")
         SubCard {
-            SubSwitchRow(
-                "自动值守",
-                if (formDutyEnabled) "开着：到点会替你提交签到。" else "关着：不排定时，也不会替你签到。",
-                formDutyEnabled,
-                // 功能引导第 4 步的落点：入口行与这里挂同一个锚点。
-                modifier = Modifier.guideAnchor(GuideStep.DUTY.id),
-            ) {
-                // 总开关的语义就是「立刻生效」：直接走唯一持久化入口 saveDutyEnabled，
-                // 不再等用户按「保存自动值守」。理由：
-                //  - 功能引导只观察落盘后的真实状态，用户打开开关后 dutyEnabled 必须立刻变真，
-                //    引导才会自动前进、回首页；
-                //  - 其余 7 项仍是表单，仍由 saveAllConfig 统一落盘，两条路径不分叉
-                //    （saveDutyEnabled 会同步 formDutyEnabled，saveAllConfig 照旧读它）。
-                saveDutyEnabled(it)
-            }
-            SubSwitchRow("只在有课时运行", "没课的日子不启动，也不唤醒。", formOnlyClass, divider = true) {
-                formOnlyClass = it; configFormDirty = true
-            }
-            SubSwitchRow("无课时静默", "没课的时段不推送、不唤醒。", formSilentWhenNoClass, divider = true) {
-                formSilentWhenNoClass = it; configFormDirty = true
-            }
-            SubSwitchRow("签上后通知我", "签到结果推一条；异常告警始终推。", formNotifyOnResult, divider = true) {
-                formNotifyOnResult = it; configFormDirty = true
+            visibility.switches.forEachIndexed { index, toggle ->
+                SubSwitchRow(
+                    title = toggle.title,
+                    subtitle = if (toggle == AutoGuardSwitch.DUTY && !formDutyEnabled) {
+                        "关着：不会自动签到，也不会排定时。"
+                    } else {
+                        toggle.subtitle
+                    },
+                    checked = when (toggle) {
+                        AutoGuardSwitch.DUTY -> formDutyEnabled
+                        AutoGuardSwitch.NOTIFY_ON_RESULT -> formNotifyOnResult
+                        AutoGuardSwitch.ACCEPT_NUMBER -> formAcceptNumber
+                        AutoGuardSwitch.ACCEPT_SCAN -> formAcceptScan
+                    },
+                    divider = index > 0,
+                    modifier = if (toggle == AutoGuardSwitch.DUTY) {
+                        // 功能引导第 4 步的落点：入口行与这里挂同一个锚点。
+                        Modifier.guideAnchor(GuideStep.DUTY.id)
+                    } else {
+                        Modifier
+                    },
+                ) { value ->
+                    // 拨动即生效：走唯一持久化入口，不再等用户按保存。
+                    saveGuardToggle(toggle, value)
+                }
             }
         }
 
-        SubSection("允许签到的方式", trailing = {
-            val all = formAcceptNumber && formAcceptScan
-            Text(
-                if (all) "已全选" else "全选",
-                color = if (all) AppColors.NavActive else AppColors.Ink3,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                        val target = !all
-                        formAcceptNumber = target
-                        formAcceptScan = target
-                        configFormDirty = true
+        AutoGuardProjector.allMethodsOffHint(cfg)?.let { hint ->
+            SubNote(hint)
+        }
+
+        if (visibility.rhythmParams.isNotEmpty()) {
+            SubSection("节奏（仅调试包）")
+            SubCard {
+                visibility.rhythmParams.forEachIndexed { index, rhythm ->
+                    val value = when (rhythm) {
+                        AutoGuardRhythm.POLL_INTERVAL -> pollSecondsText().toString() + " 秒"
+                        AutoGuardRhythm.POLL_JITTER -> "±" + jitterSecondsText() + " 秒"
+                        AutoGuardRhythm.MORNING_SYNC -> formMorningSync
+                        AutoGuardRhythm.WAKE_LEAD -> formWakeLead + " 分钟"
                     }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        })
-        SubCard {
-            SubSwitchRow("四位数字签到", "老师报的 4 位数字。", formAcceptNumber) {
-                formAcceptNumber = it; configFormDirty = true
+                    val options = when (rhythm) {
+                        AutoGuardRhythm.POLL_INTERVAL -> listOf("5", "8", "15", "30").map { it + " 秒" }
+                        AutoGuardRhythm.POLL_JITTER -> listOf("3", "5", "8").map { "±" + it + " 秒" }
+                        AutoGuardRhythm.MORNING_SYNC -> listOf("06:30", "07:00", "07:30", "08:00")
+                        AutoGuardRhythm.WAKE_LEAD -> listOf("5", "10", "15", "20", "30").map { it + " 分钟" }
+                    }
+                    SubPickRow(
+                        rhythm.title,
+                        value,
+                        options,
+                        divider = index > 0,
+                    ) { picked ->
+                        val text = when (rhythm) {
+                            AutoGuardRhythm.POLL_INTERVAL ->
+                                picked.dropLast(2).trim().toIntOrNull()?.let { (it * 1000).toString() } ?: picked
+                            AutoGuardRhythm.POLL_JITTER ->
+                                picked.replace("±", "").dropLast(2).trim().toIntOrNull()?.let { (it * 1000).toString() } ?: picked
+                            AutoGuardRhythm.MORNING_SYNC -> picked
+                            AutoGuardRhythm.WAKE_LEAD ->
+                                picked.dropLast(2).trim().toIntOrNull()?.toString() ?: picked
+                        }
+                        saveGuardRhythm(rhythm, text)
+                    }
+                }
             }
-            SubSwitchRow("扫码签到", "屏幕上的二维码。", formAcceptScan, divider = true) {
-                formAcceptScan = it; configFormDirty = true
-            }
+            SubNote("这四项只给调试排障用，正式包使用默认节奏。")
         }
-        SubNote("两类全关 = 一类都不签。普通签到在先锋版「今日控制」里设置。")
-
-        SubSection("节奏")
-        SubCard {
-            SubPickRow(
-                "检查间隔",
-                pollSecondsText().toString() + " 秒",
-                listOf("5", "8", "15", "30").map { it + " 秒" },
-            ) { picked ->
-                picked.dropLast(2).trim().toIntOrNull()?.let { formPollInterval = (it * 1000).toString() }
-                configFormDirty = true
-            }
-            SubPickRow(
-                "检查间隔浮动",
-                "±" + jitterSecondsText() + " 秒",
-                listOf("3", "5", "8").map { "±" + it + " 秒" },
-                divider = true,
-            ) { picked ->
-                picked.replace("±", "").dropLast(2).trim().toIntOrNull()
-                    ?.let { formPollJitter = (it * 1000).toString() }
-                configFormDirty = true
-            }
-            SubPickRow(
-                "每天开始值守",
-                formMorningSync,
-                listOf("06:30", "07:00", "07:30", "08:00"),
-                divider = true,
-            ) { formMorningSync = it; configFormDirty = true }
-            SubPickRow(
-                "提前打开窗口",
-                formWakeLead + " 分钟",
-                listOf("5", "10", "15", "20", "30").map { it + " 分钟" },
-                divider = true,
-            ) { picked ->
-                picked.dropLast(2).trim().toIntOrNull()?.let { formWakeLead = it.toString() }
-                configFormDirty = true
-            }
-        }
-
-        SubGap(12)
-        SubButton("保存自动值守", primary = true) {
-            showToast("正在保存自动值守…")
-            saveAllConfig()
-        }
-        SubNote(
-            if (configFormDirty) "有未保存的改动。" else "当前与已保存的配置一致。",
-        )
         SubGap(24)
     }
+
+    /**
+     * 「账号状态页」（Spec #41）：已登录点「教务账号」进入这里，展示四个真实字段，
+     * 并抛三个动作：立即同步课表、重新验证密码（才进登录页）、退出登录 / 切换账号（二次确认）。
+     */
+    @Composable
+    private fun AccountStatusSubContent(ui: edu.swun.aci.app.ui.app.AppUiState) {
+        val backgroundSyncing = ui.duty?.status == DutyStatus.Syncing
+        val projection = AccountStatusProjector.project(
+            AccountStatusFacts(
+                studentName = ui.studentName,
+                studentId = ui.username,
+                syncing = ui.syncing || backgroundSyncing,
+                dutyEnabled = ui.home.dutyEnabled,
+                lastSyncText = ui.lastSyncText,
+            ),
+        )
+        SubSection("账号")
+        SubCard {
+            projection.fields.forEachIndexed { index, field ->
+                SubInfoRow(
+                    label = field.label,
+                    value = field.value,
+                    warn = field.tone == MeValueTone.WARN,
+                    divider = index > 0,
+                )
+            }
+        }
+        SubGap(8)
+        SubButton(
+            text = if (projection.syncing) "正在同步课表…" else "立即同步课表",
+            primary = true,
+        ) {
+            appActions.onRefreshSemester()
+        }
+        SubButton("重新验证密码（去登录）") {
+            appActions.onOpenLogin()
+        }
+        val popups = edu.swun.aci.app.ui.app.popup.LocalPopupController.current
+        SubButton("退出登录 / 切换账号") {
+            popups.show(logoutConfirmRequest())
+        }
+        SubNote("重新验证密码才会打开登录页；退出登录会清除本机凭据、课表缓存并取消已排定的值守闹钟。")
+        SubGap(24)
+    }
+
+    /** 退出登录二次确认：沿用既有对话框系统与既有退出清理路径。 */
+    private fun logoutConfirmRequest(): DialogRequest = DialogRequest(
+        objectId = "me.account.logout",
+        title = "退出登录？",
+        message = "会清除本机保存的教务凭据，课表缓存一并删除；已排定的值守闹钟会取消。",
+        confirmLabel = "退出登录",
+        dismissLabel = "再想想",
+        confirmStyle = PopupActionStyle.DESTRUCTIVE,
+        onConfirm = { appActions.onLogout() },
+    )
 
     /**
      * 权限检查：原型 4 项；前三项读真值，第四项（自启动）只能引导。
@@ -4253,6 +4307,67 @@ class MainActivity : ComponentActivity() {
                 showToast("自动值守已开启")
                 reconcileDutyForeground()
             }
+        }
+    }
+
+    /**
+     * 自动值守页的开关即时生效（Spec #41）：拨动即落盘并触发对应的排程 / 取消副作用。
+     * 总开关复用 [saveDutyEnabled]，保持功能引导观察同一份落盘状态。
+     */
+    private fun saveGuardToggle(toggle: AutoGuardSwitch, value: Boolean) {
+        if (toggle == AutoGuardSwitch.DUTY) {
+            saveDutyEnabled(value)
+            return
+        }
+        scope.launch {
+            val current = try {
+                withContext(Dispatchers.IO) { stateStore.loadConfig() }
+            } catch (e: CorruptionException) {
+                recordCorruption("保存自动值守开关", e)
+                showToast("本地配置损坏，设置没能保存")
+                return@launch
+            }
+            val next = AutoGuardConfigEditor.applyToggle(current, toggle, value)
+            try {
+                withContext(Dispatchers.IO) { stateStore.saveConfig(next) }
+            } catch (e: CorruptionException) {
+                recordCorruption("保存自动值守开关", e)
+                showToast("本地配置损坏，设置没能保存")
+                return@launch
+            }
+            configState = next
+            corruptStateMessage = null
+            formAcceptNumber = next.accepts("NUMBER")
+            formAcceptScan = next.accepts("SCAN")
+            formNotifyOnResult = next.notifyOnResult
+            afterConfigChanged(next, toggle.title)
+            showToast(toggle.title + "已更新")
+        }
+    }
+
+    /** 调试包改节奏参数：立即生效，只影响调试排障。 */
+    private fun saveGuardRhythm(rhythm: AutoGuardRhythm, text: String) {
+        scope.launch {
+            val current = try {
+                withContext(Dispatchers.IO) { stateStore.loadConfig() }
+            } catch (e: CorruptionException) {
+                recordCorruption("保存值守节奏", e)
+                return@launch
+            }
+            val next = AutoGuardConfigEditor.applyRhythm(current, rhythm, text)
+            if (next == current) return@launch
+            try {
+                withContext(Dispatchers.IO) { stateStore.saveConfig(next) }
+            } catch (e: CorruptionException) {
+                recordCorruption("保存值守节奏", e)
+                return@launch
+            }
+            configState = next
+            formPollInterval = next.pollIntervalMillis.toString()
+            formPollJitter = next.pollJitterMillis.toString()
+            formMorningSync = next.morningSyncLocalTime
+            formWakeLead = next.wakeLeadMinutes.toString()
+            afterConfigChanged(next, rhythm.title)
         }
     }
 

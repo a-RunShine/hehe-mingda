@@ -1,0 +1,179 @@
+package edu.swun.aci.app.ui.app
+
+import kotlin.math.abs
+
+/**
+ * 导航动效令牌与策略（Spec #41）：往返时长 180–260ms、低回弹，唯一参数来源。
+ *
+ * 顶层三页切换走 Fade Through；进出二级页走水平 Shared Axis（X 轴），返回镜像；
+ * 底部胶囊选中底块走低过冲弹簧物理；系统开了「移除 / 减弱动画」时统一降级为直接切换。
+ * 这个文件不依赖 Android，JVM 单测直接断言选型、时长与物理收敛。
+ */
+object NavMotionTokens {
+
+    /** 顶层三页 Fade Through 进入时长。 */
+    const val TopTabEnterMs: Int = 200
+
+    /** 顶层三页 Fade Through 退出时长（先退后进，所以比进入略短，仍落在 180–260ms）。 */
+    const val TopTabExitMs: Int = 180
+
+    /** 顶层三页进入时的起始缩放（Fade Through 的轻微放大感，不过冲）。 */
+    const val TopTabEnterScale: Float = 0.92f
+
+    /** 二级页水平 Shared Axis 进入时长。 */
+    const val SubPageEnterMs: Int = 240
+
+    /** 二级页水平 Shared Axis 退出时长（与进入对称，返回镜像）。 */
+    const val SubPageExitMs: Int = 240
+
+    /** 二级页切换时旧页面的轻微位移比例，避免整屏硬滑。 */
+    const val SharedAxisOutgoingShiftFraction: Float = 0.18f
+
+    /** 通用减速缓动（cubic-bezier(0.2, 0, 0, 1)），克制轻快。 */
+    const val EasingX1: Float = 0.2f
+    const val EasingY1: Float = 0f
+    const val EasingX2: Float = 0f
+    const val EasingY2: Float = 1f
+
+    /** 胶囊底块弹簧刚度。 */
+    const val PillStiffness: Float = 480f
+
+    /** 胶囊底块弹簧阻尼：ζ≈0.87，低回弹、不过冲太多。 */
+    const val PillDamping: Float = 38f
+
+    /** 胶囊底块收敛判定：位置误差（档）。 */
+    const val PillSettlePosition: Float = 5e-4f
+
+    /** 胶囊底块收敛判定：速度（档/秒）。 */
+    const val PillSettleVelocity: Float = 5e-4f
+}
+
+/** 页面转场选型。 */
+enum class NavMotionKind {
+    /** 顶层三页：淡出淡入。 */
+    FADE_THROUGH,
+
+    /** 二级页：水平 Shared Axis（X 轴）。 */
+    SHARED_AXIS_X,
+
+    /** 减弱 / 移除动画：直接切换。 */
+    INSTANT,
+}
+
+/**
+ * 一次页面转场决策。
+ *
+ * [direction] 只在 [NavMotionKind.SHARED_AXIS_X] 有意义：+1 = 前进（新页从右侧滑入、
+ * 旧页向左退），-1 = 返回（镜像回退）。
+ */
+data class NavMotionSpec(
+    val kind: NavMotionKind,
+    val enterMs: Int,
+    val exitMs: Int,
+    val enterScale: Float,
+    val direction: Int,
+)
+
+object NavMotionPolicy {
+
+    /** 顶层三页切换：Fade Through；减弱动画时直接切换。 */
+    fun topTab(reducedMotion: Boolean): NavMotionSpec = if (reducedMotion) {
+        NavMotionSpec(
+            kind = NavMotionKind.INSTANT,
+            enterMs = 0,
+            exitMs = 0,
+            enterScale = 1f,
+            direction = 0,
+        )
+    } else {
+        NavMotionSpec(
+            kind = NavMotionKind.FADE_THROUGH,
+            enterMs = NavMotionTokens.TopTabEnterMs,
+            exitMs = NavMotionTokens.TopTabExitMs,
+            enterScale = NavMotionTokens.TopTabEnterScale,
+            direction = 0,
+        )
+    }
+
+    /**
+     * 二级页转场：水平 Shared Axis；[forward] 为真＝进入下一级，为假＝返回上一级（镜像）。
+     */
+    fun secondaryPage(reducedMotion: Boolean, forward: Boolean): NavMotionSpec = if (reducedMotion) {
+        NavMotionSpec(
+            kind = NavMotionKind.INSTANT,
+            enterMs = 0,
+            exitMs = 0,
+            enterScale = 1f,
+            direction = 0,
+        )
+    } else {
+        NavMotionSpec(
+            kind = NavMotionKind.SHARED_AXIS_X,
+            enterMs = NavMotionTokens.SubPageEnterMs,
+            exitMs = NavMotionTokens.SubPageExitMs,
+            enterScale = 1f,
+            direction = if (forward) 1 else -1,
+        )
+    }
+}
+
+/**
+ * 胶囊底块的单一段物理状态：低过冲弹簧，目标可随时改写并保留当前速度，
+ * 快速连续点击时位置连续、不抖回（无缝打断）。
+ */
+class PillSpring(initial: Float = 0f) {
+
+    var position: Float = initial
+        private set
+
+    var velocity: Float = 0f
+        private set
+
+    var target: Float = initial
+        private set
+
+    /** 拖拽时位置由手势直接驱动，弹簧不参与。 */
+    var dragging: Boolean = false
+        private set
+
+    /** 改写目标：保留当前位置与速度，动画从脚下继续。 */
+    fun retarget(value: Float) {
+        target = value
+    }
+
+    fun grab(position: Float) {
+        dragging = true
+        this.position = position
+        velocity = 0f
+        target = position
+    }
+
+    fun dragTo(position: Float, velocityPerSecond: Float) {
+        this.position = position
+        this.velocity = velocityPerSecond
+        target = position
+    }
+
+    fun release(target: Float) {
+        dragging = false
+        this.target = target
+    }
+
+    fun step(dt: Float) {
+        if (dragging) return
+        val accel = NavMotionTokens.PillStiffness * (target - position) -
+            NavMotionTokens.PillDamping * velocity
+        velocity += accel * dt
+        position += velocity * dt
+    }
+
+    fun settled(): Boolean =
+        !dragging &&
+            abs(target - position) < NavMotionTokens.PillSettlePosition &&
+            abs(velocity) < NavMotionTokens.PillSettleVelocity
+
+    fun snap() {
+        position = target
+        velocity = 0f
+    }
+}

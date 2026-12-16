@@ -580,8 +580,8 @@ private fun WeekGrid(
                         }
                     }
                 }
-                // 底部：系统导航条 + 88dp（落在 84–104dp）。最下一节要从玻璃底栏下面穿过去且不被挡住。
-                Spacer(Modifier.navigationBarsPadding().height(88.dp))
+                // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
+                BottomBarSafeSpacer()
             }
         }
     }

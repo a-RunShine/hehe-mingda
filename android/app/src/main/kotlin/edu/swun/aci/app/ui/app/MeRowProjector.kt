@@ -1,29 +1,41 @@
 package edu.swun.aci.app.ui.app
 
 /**
- * 「我的」页十行的纯投影（#245 / #314）。
+ * 「我的」页入口投影（#245 / #314 / #41）。
  *
- * 输入是已经判定完的事实，输出是每一行「写什么字、用什么颜色」。
- * Compose 只负责画，不再自己拼副标题、也不再猜哪个状态该标黄。
+ * 输入是已经判定完的事实（含「是否调试包」），输出是入口的分组、顺序、可见性与每行
+ * 的「写什么字、用什么颜色」。页面只按投影绘制，不再自己判断版本、拼副标题或猜色调。
+ *
+ * 正式包一级页固定 7 项（教务账号、自动值守、权限检查、课表配置、学期洞察、外观、关于）；
+ * 教学楼位置、记录日志、桌面小组件收进「高级 / 排障」折叠入口；测试模拟与快递驿站只在调试包出现。
  *
  * 这一页只在验证登录后可达（`VerifiedLoginGate.admitsHome` + `AppRoot` 的
  * `!loggedIn -> LoginEntryLayer`），所以这里没有「未登录」这一档。
  */
 object MeRowProjector {
 
-    /** 十行的固定顺序。页面按 4 / 4 / 2 切成三组，分组在 `MeScreen` 里显式写。 */
-    val ORDER: List<MeRowId> = listOf(
+    /** 正式包一级页的固定顺序：一屏看清 7 个常用入口。 */
+    val PRIMARY_ORDER: List<MeRowId> = listOf(
+        MeRowId.ACCOUNT,
         MeRowId.DUTY,
         MeRowId.PERMS,
-        MeRowId.SIM,
-        MeRowId.ROOMS,
-        MeRowId.ACCOUNT,
         MeRowId.TIMETABLE,
         MeRowId.SEMESTER_INSIGHT,
-        MeRowId.LOG,
-        MeRowId.WIDGETS,
         MeRowId.APPEARANCE,
         MeRowId.ABOUT,
+    )
+
+    /** 「高级 / 排障」折叠入口里的 3 项，默认收起。 */
+    val ADVANCED_ORDER: List<MeRowId> = listOf(
+        MeRowId.ROOMS,
+        MeRowId.LOG,
+        MeRowId.WIDGETS,
+    )
+
+    /** 仅调试包可见的 2 项。 */
+    val DEBUG_ORDER: List<MeRowId> = listOf(
+        MeRowId.SIM,
+        MeRowId.PICKUP,
     )
 
     /**
@@ -34,7 +46,15 @@ object MeRowProjector {
 
     fun project(facts: MeFacts): MeProjection = MeProjection(
         connection = connectionOf(facts),
-        rows = ORDER.map { id -> MeRow(id = id, title = id.title, value = valueOf(id, facts)) },
+        primary = PRIMARY_ORDER.map { id -> row(id, facts) },
+        advanced = ADVANCED_ORDER.map { id -> row(id, facts) },
+        debug = if (facts.debugBuild) DEBUG_ORDER.map { id -> row(id, facts) } else emptyList(),
+    )
+
+    private fun row(id: MeRowId, facts: MeFacts) = MeRow(
+        id = id,
+        title = id.title,
+        value = valueOf(id, facts),
     )
 
     private fun connectionOf(facts: MeFacts): MeConnection = when {
@@ -87,15 +107,14 @@ object MeRowProjector {
 
         MeRowId.ABOUT -> MeRowValue.EMPTY
 
-        // 调试入口不参与常规投影：只有 debuggable 包才由页面条件插入这一行。
-        MeRowId.PICKUP -> MeRowValue.EMPTY
+        MeRowId.PICKUP -> MeRowValue("仅调试包", MeValueTone.NORMAL)
     }
 
     /**
      * `MainActivity` 存的是「上次同步 MM-dd HH:mm」这类整句，行里只要时间本身。
      * 前缀去掉后原样保留；没有前缀的（「尚未同步」「课表缓存损坏…」）也原样显示。
      */
-    private fun syncValue(text: String): String =
+    fun syncValue(text: String): String =
         if (text.startsWith(SYNC_PREFIX)) text.removePrefix(SYNC_PREFIX).trim() else text
 
     private const val SYNC_PREFIX = "上次同步"
@@ -113,8 +132,7 @@ enum class MeRowId(val title: String) {
     WIDGETS("桌面小组件"),
     APPEARANCE("外观"),
     ABOUT("关于"),
-    /** 仅 debuggable 包可见；不进入 [MeRowProjector.ORDER]，由「我的」页条件插入。 */
-    PICKUP("快递驿站"),
+    PICKUP("快递驿站（仅调试包）"),
 }
 
 /** 值的语气：绿=正常、琥珀=需要处理、蓝=正在发生、灰=没有状态。 */
@@ -136,6 +154,8 @@ data class MeFacts(
     val maxWeek: Int = 0,
     val widgetCount: Int = 0,
     val appearance: Appearance = Appearance.SYSTEM,
+    /** 调试包才展示测试模拟与快递驿站。 */
+    val debugBuild: Boolean = false,
 )
 
 data class MeRowValue(val text: String, val tone: MeValueTone) {
@@ -149,4 +169,9 @@ data class MeRow(val id: MeRowId, val title: String, val value: MeRowValue)
 
 data class MeConnection(val text: String, val tone: MeValueTone)
 
-data class MeProjection(val connection: MeConnection, val rows: List<MeRow>)
+data class MeProjection(
+    val connection: MeConnection,
+    val primary: List<MeRow>,
+    val advanced: List<MeRow>,
+    val debug: List<MeRow>,
+)

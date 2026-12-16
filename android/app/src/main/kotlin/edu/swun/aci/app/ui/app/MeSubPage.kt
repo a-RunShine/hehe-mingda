@@ -1,7 +1,5 @@
 package edu.swun.aci.app.ui.app
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,7 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,12 +63,14 @@ import edu.swun.aci.app.ui.app.popup.PopupTrigger
  *
  * 这一层只画外壳与行，业务全部走先锋版既有接口（配置读写、权限跳转、探活、教室确认、账本读取）。
  * 「关于」也走这一层（原型 `SUB.about`），返回路径仍是 [SecondaryLayer.ME_SUB]。
+ * 进出转场由 [AppRoot] 按 [NavMotionPolicy] 统一承载，这里只负责把内容画出来。
  */
 enum class MeSub(val title: String) {
     GUARD("自动值守"),
     PERMS("权限检查"),
     SIM("测试模拟"),
     ROOMS("教学楼位置"),
+    ACCOUNT("账号状态"),
     BUS("校车"),
     TCONFIG("课表配置"),
     INSIGHT("洞察配置"),
@@ -85,18 +87,9 @@ fun MeSubPage(
     backLabel: String = "我的",
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val progress = animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = 280),
-        label = "subpage-in",
-    ).value
     Column(
         Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationX = (1f - progress) * size.width
-                alpha = 0.4f + 0.6f * progress
-            }
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
@@ -216,9 +209,10 @@ fun SubRow(
                 .then(modifier)
                 .then(
                     if (onClick != null) {
+                        // 列表行按压反馈：贴合卡片外圆角边界的涟漪（Spec #41）。
                         Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                            indication = ripple(color = AppColors.PressRipple),
                             onClick = onClick,
                         )
                     } else {
@@ -528,7 +522,11 @@ private fun AboutLinkRow(
                 .then(
                     if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
                 )
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = AppColors.PressRipple),
+                    onClick = onClick,
+                )
                 .padding(horizontal = 16.dp, vertical = 13.dp),
         )
     }

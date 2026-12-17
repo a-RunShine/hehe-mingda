@@ -28,7 +28,7 @@ ADR-0006 / ADR-0007 把 `BuildingRegistry.all` 的 15 个点位约定为「`buil
 1. **内置 15 栋直接提交 `buildings.js` 原始点。** `Building.submitLatitude` / `submitLongitude` 返回地图原始值，`Building.coords()` 原样吐出；整条内置直签链路不再调用 `CoordTransform`。
 2. **明德楼使用用户实签确认的成对覆盖点** `30.565224, 103.968895`。覆盖值收在一个原子的 `SignCoordinates?`（`Building.submitOverride`）里，经纬度不允许只覆盖一半。其余 14 栋没有覆盖，直接提交原始点。
 3. **只改内置直签链路。** `CampusMap` 的手动选点仍按「标注点是 GCJ-02」纠偏，迁移另开票 #188。同一个 `buildings.js` 数字在两条链路上暂时读法不同，这是已知的临时分裂，不是遗漏。
-4. **守门锚语义不锚写法。** `tests/test_android_campus_map.py::datum_wiring_problems` 同时检查 `submitLatitude` 与 `submitLongitude`：getter 体内不得出现基准面转换，且必须同时保留「覆盖点」与「地图原始字段」两个坐标标识（不锁 `?:` 字面量或属性名）。
+4. **守门锚语义不锚写法。** `BuildingDefaultSignContractTest`、`CoordinateOverrideTest` 与 `CampusMapTest` 对拍 `submitLatitude` / `submitLongitude` 的原始点与覆盖点语义：getter 体内不得出现基准面转换，提交值必须与地图原始字段或成对覆盖点一致（不锁 `?:` 字面量或属性名）。
 
 ## 证据与验证边界
 

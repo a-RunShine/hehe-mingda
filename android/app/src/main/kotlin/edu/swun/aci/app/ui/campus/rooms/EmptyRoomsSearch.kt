@@ -15,6 +15,15 @@ import edu.swun.aci.campus.rooms.EmptyRoomFloor
 fun normalizeRoomQuery(raw: String): String =
     raw.trim().lowercase().replace(Regex("[\\s\\-_·・.．,，、/\\\\]"), "")
 
+/** 界面显示用的短教室号：去掉与楼栋简称重复的前缀（`BC-203` → `203`）；没有简称时原样返回。 */
+fun shortRoomName(room: String, code: String?): String {
+    val trimmed = room.trim()
+    if (code.isNullOrBlank()) return trimmed
+    val prefix = Regex("^" + Regex.escape(code) + "[-_\\s]?", RegexOption.IGNORE_CASE)
+    val core = prefix.replace(trimmed, "")
+    return core.ifBlank { trimmed }
+}
+
 /** 与 core-campus 的楼层推算同口径：取末尾三位数字的首位 + `F`；认不出归 `?`。 */
 fun floorLabelOfRoom(roomName: String): String {
     val match = Regex("""(\d{3})$""").find(roomName.trim()) ?: return "?"

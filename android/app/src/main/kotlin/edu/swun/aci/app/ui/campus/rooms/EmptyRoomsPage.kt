@@ -216,10 +216,11 @@ fun EmptyRoomsPage(
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
+        val filteredCount = if (localFilter.isActive) (filtered?.total ?: 0) else null
         RoomsTopBar(
             onBack = onBack,
-            count = countText(view, if (localFilter.isActive) filtered?.total else null),
-            ok = view is EmptyRoomsView.Content,
+            count = countText(view, filteredCount),
+            ok = view is EmptyRoomsView.Content && (filteredCount ?: 1) > 0,
         )
 
         Column(
@@ -229,6 +230,14 @@ fun EmptyRoomsPage(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp),
         ) {
+            if (view is EmptyRoomsView.Content && view.staleNote != null && view.refreshLabel != null) {
+                StaleBanner(
+                    note = view.staleNote,
+                    refreshLabel = view.refreshLabel,
+                    onRefresh = { reload(forceRefresh = true) },
+                )
+            }
+
             if (locate == null) {
                 SearchBox(
                     query = query,
@@ -434,6 +443,7 @@ fun EmptyRoomsPage(
         RoomsRoomSheet(
             target = target,
             campus = campus,
+            codeOfBuilding = building?.let { EmptyRoomsCodes.codeOf(it) },
             roomExists = roomExists,
             isFavorite = favorites.isFavoriteRoom(campus, target.building, target.room),
             popups = popups,
@@ -499,6 +509,38 @@ private fun countText(view: EmptyRoomsView?, filteredTotal: Int?): String = when
     is EmptyRoomsView.Content -> if (filteredTotal != null) "筛选后 $filteredTotal 间" else "共 ${view.total} 间空着"
     is EmptyRoomsView.Empty -> "0 间空着"
     is EmptyRoomsView.Notice -> ""
+}
+
+@Composable
+private fun StaleBanner(note: String, refreshLabel: String, onRefresh: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 12.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(AppColors.WarnBg)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            note,
+            color = AppColors.WarnInk,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            refreshLabel,
+            color = AppColors.WarnInk,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .androidClickable(onRefresh)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
 }
 
 @Composable
@@ -702,6 +744,7 @@ private fun HomeContent(
     val campusBuildings = favorites.buildings.filter { it.campus == campus }
     val campusRecents = favorites.recents.filter { it.campus == campus }.take(3)
 
+    Column(Modifier.fillMaxWidth()) {
     SectionHead("收藏与最近")
     if (campusRooms.isEmpty() && campusBuildings.isEmpty()) {
         HomeHintCard("还没有收藏")
@@ -746,7 +789,7 @@ private fun HomeContent(
                         strokeWidth = 1.8.dp,
                     )
                     Text(
-                        listOfNotNull(code, ref.room).joinToString(" "),
+                        listOfNotNull(code, shortRoomName(ref.room, code)).joinToString(" "),
                         color = AppColors.Ink2,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -776,6 +819,7 @@ private fun HomeContent(
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+    }
     }
 }
 
@@ -1023,6 +1067,7 @@ private fun SearchResults(
         return
     }
 
+    Column(Modifier.fillMaxWidth()) {
     Row(
         Modifier.fillMaxWidth().padding(top = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1104,7 +1149,7 @@ private fun SearchResults(
                 val fav = favorites.isFavoriteRoom(campus, hit.building.name, hit.room)
                 ResultRow(
                     badge = hit.code ?: hit.room.take(1),
-                    title = listOfNotNull(hit.code, hit.room).joinToString(" "),
+                    title = listOfNotNull(hit.code, shortRoomName(hit.room, hit.code)).joinToString(" "),
                     subtitle = "${hit.building.name} · ${hit.floor}",
                     tag = if (hit == best) "最匹配" else null,
                     highlighted = hit == best,
@@ -1129,6 +1174,7 @@ private fun SearchResults(
                 )
             }
         }
+    }
     }
 }
 
@@ -1280,7 +1326,7 @@ private fun RegionCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            room,
+                            shortRoomName(room, hit.code),
                             color = if (fav) AppColors.PrimaryInk else AppColors.Ink2,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -1481,7 +1527,7 @@ private fun LocateView(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    room,
+                                    shortRoomName(room, code),
                                     color = when {
                                         isTarget -> AppColors.OnPrimary
                                         fav -> AppColors.PrimaryInk
@@ -1824,9 +1870,10 @@ private fun DraftChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(9.dp)
     Text(
         text,
-        color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
+        color = if (selected) AppColors.OnPrimary else AppColors.Ink2,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
@@ -1834,8 +1881,9 @@ private fun DraftChip(
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) AppColors.Primary else AppColors.Sel)
+            .clip(shape)
+            .background(if (selected) AppColors.Primary else AppColors.Card)
+            .border(1.dp, if (selected) AppColors.Primary else AppColors.Line, shape)
             .androidClickable(onClick)
             .padding(horizontal = 6.dp, vertical = 8.dp),
     )
@@ -1848,11 +1896,13 @@ private fun SheetButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (primary) AppColors.Primary else AppColors.Sel)
+            .clip(shape)
+            .background(if (primary) AppColors.Primary else AppColors.Card)
+            .border(1.dp, if (primary) AppColors.Primary else AppColors.Line, shape)
             .androidClickable(onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1869,6 +1919,7 @@ private fun SheetButton(
 private fun RoomsRoomSheet(
     target: SheetRoom,
     campus: Campus,
+    codeOfBuilding: String?,
     roomExists: Boolean,
     isFavorite: Boolean,
     popups: edu.swun.aci.app.ui.app.popup.PopupController,
@@ -1878,7 +1929,7 @@ private fun RoomsRoomSheet(
     val objectId = "rooms.room.${target.building}.${target.room}"
     val request = BottomSheetRequest(
         objectId = objectId,
-        title = "${target.building} ${target.room}",
+        title = "${target.building} ${shortRoomName(target.room, codeOfBuilding)}",
         onDismiss = onDismiss,
         content = {
             Text(

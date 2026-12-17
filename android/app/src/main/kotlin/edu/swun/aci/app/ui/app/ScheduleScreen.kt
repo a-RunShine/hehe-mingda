@@ -209,6 +209,14 @@ fun ScheduleScreen(
         edu.swun.aci.signer.CourseScheduleItem,
         androidx.compose.ui.focus.FocusRequester?,
     ) -> Unit = { _, _ -> },
+    /** 正在预览的学期名（Spec #53 第一期）；只在 [isPreviewingOtherTerm] 为真时有值。 */
+    browsingTermName: String? = null,
+    /** 是否正在预览非在读学期：为真时隐藏「今天」高亮与实时失败徽标。 */
+    isPreviewingOtherTerm: Boolean = false,
+    /** 点右上角学期胶囊：打开学期切换弹层（Spec #53 第一期）。 */
+    onOpenTermPicker: (() -> Unit)? = null,
+    /** 轻提示条「回到本学期」（Spec #53 第一期）。 */
+    onReturnActiveTerm: (() -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
     // 连续周位置：整数落在某一周，拖动/切换动画在相邻两周之间连续插值。
@@ -248,7 +256,17 @@ fun ScheduleScreen(
             Text("课表", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (termName.isNotBlank()) {
-                Text(termName, color = AppColors.Ink3, fontSize = 12.5.sp, maxLines = 1)
+                Text(
+                    termName,
+                    color = AppColors.Ink3,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    modifier = if (onOpenTermPicker != null) {
+                        Modifier.androidClickable(onOpenTermPicker)
+                    } else {
+                        Modifier
+                    },
+                )
                 Spacer(Modifier.width(8.dp))
             }
             EmptyRoomsCapsule(onClick = onOpenEmptyRooms)
@@ -297,7 +315,7 @@ fun ScheduleScreen(
                 todayIndex = todayIndex,
                 currentWeek = currentWeek,
                 days = days,
-                failureRows = failureRows,
+                failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
                 onOpenSignFailures = onOpenSignFailures,
                 onWeekChange = onWeekChange,
                 onOpenCourse = onOpenCourse,

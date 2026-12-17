@@ -82,14 +82,6 @@ class UiPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_WEEKEND, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_WEEKEND, value).apply()
 
-    /**
-     * 学期名称的用户别名：教务带回来的是 `2026-2027-1` 这类代号，
-     * 用户可以改成自己的叫法（原型 `TERM_ALIAS`）。空串 = 用教务原名。
-     */
-    var termAlias: String
-        get() = prefs.getString(KEY_TERM_ALIAS, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_TERM_ALIAS, value).apply()
-
     /** 洞察统计天数（原型 `TCFG.days`，只在 5 / 7 两个口径里选）。 */
     var insightDays: Int
         get() = prefs.getInt(KEY_INSIGHT_DAYS, 7)
@@ -168,7 +160,6 @@ class UiPreferences(context: Context) {
         private const val KEY_STUDENT_CLASS = "student_class"
         private const val KEY_APPEARANCE = "appearance"
         private const val KEY_SHOW_WEEKEND = "show_weekend"
-        private const val KEY_TERM_ALIAS = "term_alias"
         private const val KEY_INSIGHT_DAYS = "insight_days"
         private const val KEY_COURSE_OVERRIDES = "course_overrides"
         private const val KEY_SCORE_REMINDER_TERM_ID = "score_reminder_term_id"

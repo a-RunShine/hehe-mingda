@@ -169,10 +169,11 @@ def settings_input_problems(sources: dict[str, str]) -> list[str]:
     fee_window = insight[fee_at : fee_at + 700] if fee_at >= 0 else ""
     if "feeDraft" not in fee_window or "AnnualFeeInput" not in fee_window:
         problems.append(f"{MAIN_REL}: 年学费没有本地文本缓冲，最后一位删不掉")
-    term_at = tconfig.find('SubSection("学期名称")')
-    term_window = tconfig[term_at : term_at + 1400] if term_at >= 0 else ""
-    if "termDraft" not in term_window or "TermAliasInput" not in term_window:
-        problems.append(f"{MAIN_REL}: 学期名称没有编辑态草稿，无法输空格或清空")
+    # Spec #53 第一期：旧「学期名称」别名输入框必须移除，改成课表页学期切换弹层。
+    if 'SubSection("学期名称")' in tconfig or "TermAliasInput" in tconfig:
+        problems.append(f"{MAIN_REL}: 课表配置仍在显示已被移除的「学期名称」别名输入")
+    if "termAlias" in code:
+        problems.append(f"{MAIN_REL}: MainActivity 仍残留 termAlias 显示别名")
     return problems
 
 
@@ -243,37 +244,26 @@ RULES = [
         expected="出分后提醒我",
     ),
     GuardRule(
-        name="设置页年学费与学期名称编辑态缓冲",
+        name="设置页年学费编辑态缓冲且学期别名输入已移除",
         check=settings_input_problems,
         bad_sample=lambda: _with(
             _load(), MAIN_REL,
-            "            // 编辑态文本缓冲：允许删空最后一位，只有合法非负整数才写回偏好。\n"
-            "            var feeDraft by remember(annualFeeState) { mutableStateOf(annualFeeState.toString()) }\n"
-            "            SubInputRow(\n"
-            "                title = \"年学费\",\n"
-            "                subtitle = \"学费换算卡按它折算每节价值（0–100000）\",\n"
-            "                value = feeDraft,\n"
-            "                numeric = true,\n"
-            "            ) { text ->\n"
-            "                if (!edu.swun.aci.app.ui.app.AnnualFeeInput.accepts(text)) return@SubInputRow\n"
-            "                feeDraft = text\n"
-            "                edu.swun.aci.app.ui.app.AnnualFeeInput.parsed(text)?.let { v ->\n"
-            "                    annualFeeState = v\n"
-            "                    uiPrefs.annualFee = v\n"
-            "                }\n"
-            "            }",
-            "            SubInputRow(\n"
-            "                title = \"年学费\",\n"
-            "                subtitle = \"学费换算卡按它折算每节价值（0–100000）\",\n"
-            "                value = annualFeeState.toString(),\n"
-            "                numeric = true,\n"
-            "            ) { text -> text.toIntOrNull()?.takeIf { it in 0..100000 }?.let { v ->\n"
-            "                annualFeeState = v\n"
-            "                uiPrefs.annualFee = v\n"
-            "            } }",
+            '        SubSection("洞察")',
+            '        SubSection("学期名称") { SubCard { SubRow("别名", "旧入口") } }\n        SubSection("洞察")',
+        ),
+        expected="学期名称",
+    ),
+    GuardRule(
+        name="年学费没有本地文本缓冲",
+        check=settings_input_problems,
+        bad_sample=lambda: _with(
+            _load(), MAIN_REL,
+            'title = "年学费"',
+            'title = "年费"',
         ),
         expected="年学费",
     ),
+
 ]
 
 

@@ -277,6 +277,14 @@ class MainActivity : ComponentActivity() {
         edu.swun.aci.app.data.SemesterCache(applicationContext)
     }
 
+    /**
+     * 浏览学期课表缓存（Spec #53 第一期）：独立目录、按学期分文件，
+     * 与在读 / 值守学期的 [semesterCache] 物理隔离。
+     */
+    private val browsingScheduleStore by lazy {
+        edu.swun.aci.app.data.BrowsingScheduleStore(applicationContext)
+    }
+
     /** 课程元数据缓存（真实学分 / 学时）：与课表缓存同目录，坏了大不了退回近似。 */
     private val courseMetaStore by lazy {
         edu.swun.aci.app.data.CourseMetaStore(
@@ -500,10 +508,20 @@ class MainActivity : ComponentActivity() {
     private var annualFeeState by mutableStateOf(6000)
     /** 课表配置 · 显示周末（关掉就是 5 列，原型 `DCFG.weekend`）。 */
     private var showWeekendState by mutableStateOf(true)
-    /** 课表配置 · 学期名别名（空串 = 用教务原名）。 */
-    private var termAliasState by mutableStateOf("")
-    /** 「恢复默认」时加一，让学期名编辑草稿重新跟随已保存别名。 */
-    private var termDraftRevision by mutableIntStateOf(0)
+    /** 浏览学期状态（Spec #53 第一期）：Idle = 在读学期；其余只影响课表页预览。 */
+    private var browsingState by mutableStateOf<edu.swun.aci.app.data.BrowsingUiState>(
+        edu.swun.aci.app.data.BrowsingUiState.Idle,
+    )
+    /** 浏览学期的展示周次；与在读学期的 [viewWeek] 分开，互不覆盖。 */
+    private var browsingWeekState by mutableIntStateOf(1)
+    /** 在读 / 值守学期的代码（[SemesterCache] 里的 term；没有缓存时为空串）。 */
+    private var activeTermIdState by mutableStateOf("")
+    /** 学期切换弹层的可选学期目录（网关学期列表 + 在读学期 + 本地缓存学期）。 */
+    private var termChoicesState by mutableStateOf<List<edu.swun.aci.app.data.ScheduleTermChoice>>(emptyList())
+    /** 学期目录是否已从网关加载过（失败也记一次，弹层会退回本地目录）。 */
+    private var termCatalogLoaded by mutableStateOf(false)
+    /** 正在拉取的浏览学期协程：切学期 / 刷新时取消上一轮。 */
+    private var browsingJob: kotlinx.coroutines.Job? = null
     /** 洞察配置 · 统计天数（5 / 7，原型 `TCFG.days`）。 */
     private var insightDaysState by mutableStateOf(7)
     /** 通知点击 / 「去验证」要求打开晚打卡详情；根部弹层打开后清掉。 */
@@ -705,7 +723,6 @@ class MainActivity : ComponentActivity() {
         studentNameState = uiPrefs.studentName
         studentClassState = uiPrefs.studentClass
         showWeekendState = uiPrefs.showWeekend
-        termAliasState = uiPrefs.termAlias
         scoreReminderTermIdState = uiPrefs.scoreReminderTermId
         insightDaysState = uiPrefs.insightDays.takeIf { it == 5 || it == 7 } ?: 7
         courseOverridesState = parseCourseOverrides(uiPrefs.courseOverrides)
@@ -802,6 +819,7 @@ class MainActivity : ComponentActivity() {
             val cached = semesterCache.load()
             semesterState = cached?.schedule
             termNameState = cached?.term?.takeIf { it.isNotBlank() } ?: "本学期"
+            activeTermIdState = cached?.term.orEmpty()
             if (cached != null) {
                 // 缓存里的 week 是**同步当天**的原始周次。展示周只在 adoptSyncedWeek 里算一次。
                 val syncedOn = java.time.Instant.ofEpochMilli(cached.syncedAtEpochMillis)
@@ -820,6 +838,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: CorruptionException) {
             semesterState = null
             semesterExpiryState = null
+            activeTermIdState = ""
             clearSyncedWeek()
             lastSyncText = "课表缓存损坏，请重新同步"
             recordCorruption("读取整学期课表缓存", e)
@@ -927,6 +946,27 @@ class MainActivity : ComponentActivity() {
 
         override fun onWeekChange(week: Int) {
             viewWeek = week.coerceIn(1, maxWeekState)
+        }
+
+        override fun onRefreshTermCatalog() {
+            termCatalogLoaded = false
+            refreshTermCatalog()
+        }
+
+        override fun onSelectTerm(termId: String) {
+            selectScheduleTerm(termId)
+        }
+
+        override fun onRefreshScheduleTerm() {
+            refreshScheduleTerm()
+        }
+
+        override fun onBrowsingWeekChange(week: Int) {
+            val maxWeek = when (val b = browsingState) {
+                is edu.swun.aci.app.data.BrowsingUiState.Loaded -> b.maxWeek
+                else -> maxWeekState
+            }
+            browsingWeekState = week.coerceIn(1, maxWeek.coerceAtLeast(1))
         }
 
         override fun onToggleDuty(enabled: Boolean) {
@@ -1092,6 +1132,7 @@ class MainActivity : ComponentActivity() {
             // 原生网关 token 与教务 Cookie 是两条会话：退出登录时一并清掉，避免残留可继续调用网关。
             withContext(Dispatchers.IO) {
                 edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
+                browsingScheduleStore.clearAll()
                 applicationContext
                     .getSharedPreferences(
                         edu.swun.aci.app.web.NativeGatewayCampusSession.PREFS_NAME,
@@ -1218,6 +1259,12 @@ class MainActivity : ComponentActivity() {
                     commitHook = edu.swun.aci.signer.LoginCommitHook {
                         if (mode == edu.swun.aci.signer.SubmitMode.SWITCH_ACCOUNT) {
                             withContext(Dispatchers.IO) { courseMetaStore.clear() }
+                            browsingJob?.cancel()
+                            browsingJob = null
+                            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
+                            browsingWeekState = 1
+                            termChoicesState = emptyList()
+                            termCatalogLoaded = false
                             clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
                             scoreReminderTermIdState = ""
@@ -1265,6 +1312,8 @@ class MainActivity : ComponentActivity() {
     private suspend fun clearScoreAndNativeSessionForAccountChange() {
         withContext(Dispatchers.IO) {
             edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
+            // 浏览学期缓存属于上一个账号：换号一并清掉，避免新账号看到旧账号的课表（Spec #53）。
+            browsingScheduleStore.clearAll()
             applicationContext
                 .getSharedPreferences(
                     edu.swun.aci.app.web.NativeGatewayCampusSession.PREFS_NAME,
@@ -1321,10 +1370,18 @@ class MainActivity : ComponentActivity() {
         if (plan.clearDerivedCaches) {
             withContext(Dispatchers.IO) {
                 semesterCache.clear()
+                browsingScheduleStore.clearAll()
                 courseMetaStore.clear()
                 edu.swun.aci.app.data.FileScoreCache(applicationContext).clearAll()
                 stateStore.clearTodaySnapshot()
             }
+            browsingJob?.cancel()
+            browsingJob = null
+            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
+            browsingWeekState = 1
+            termChoicesState = emptyList()
+            termCatalogLoaded = false
+            activeTermIdState = ""
             semesterState = null
             snapshotState = null
             yesterdaySnapshotState = null
@@ -1586,6 +1643,128 @@ class MainActivity : ComponentActivity() {
             hint = "已经保存的凭据没有被这次失败清掉。",
             needsReentry = false,
         )
+
+    // ---- 浏览学期（Spec #53 第一期）----
+
+    /**
+     * 刷新学期切换弹层的可选目录：网关学期列表 + 在读学期 + 本地已缓存浏览学期。
+     *
+     * 网关不可用时退回本地目录（至少有在读学期），不阻塞弹层展示。
+     */
+    private fun refreshTermCatalog() {
+        val activeId = activeTermIdState
+        val activeLabel = termNameState
+        val cached = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
+        termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
+            gatewayTermIds = emptyList(),
+            activeTermId = activeId,
+            activeTermLabel = activeLabel,
+            cachedTermIds = cached,
+        )
+        if (termCatalogLoaded) return
+        termCatalogLoaded = true
+        scope.launch {
+            val ids = try {
+                withContext(Dispatchers.IO) {
+                    edu.swun.aci.app.data.GatewayScoreSource(
+                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                    ).fetchTerms().map { it.id }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val cachedNow = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
+            termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
+                gatewayTermIds = ids,
+                activeTermId = activeTermIdState,
+                activeTermLabel = termNameState,
+                cachedTermIds = cachedNow,
+            )
+        }
+    }
+
+    /** 选择课表页要看的学期：在读学期 = 回到 Active；其它学期走浏览协调器。 */
+    private fun selectScheduleTerm(termId: String) {
+        val term = termId.trim()
+        if (term.isEmpty() || term == activeTermIdState) {
+            browsingJob?.cancel()
+            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
+            browsingWeekState = 1
+            return
+        }
+        browsingJob?.cancel()
+        browsingWeekState = 1
+        val maxWeek = maxWeekState.coerceIn(1, 30)
+        val coordinator = edu.swun.aci.app.data.ScheduleBrowsingCoordinator(
+            store = browsingScheduleStore,
+            fetch = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
+            publish = { browsingState = it },
+        )
+        browsingJob = scope.launch {
+            coordinator.select(term, maxWeek, forceRefresh = false)
+            refreshTermChoicesWithCache()
+        }
+    }
+
+    /** 「刷新该学期课表」：强制跳过浏览缓存重拉当前预览的学期（没有预览时拉在读学期）。 */
+    private fun refreshScheduleTerm() {
+        val previewing = edu.swun.aci.app.ui.app.browsingTermIdOf(browsingState)
+        if (previewing == null) {
+            // 没有在浏览别的学期：刷新在读学期仍走既有早间同步链路（不改值守基线语义）。
+            appActions.onRefreshSemester()
+            return
+        }
+        browsingJob?.cancel()
+        val maxWeek = maxWeekState.coerceIn(1, 30)
+        val coordinator = edu.swun.aci.app.data.ScheduleBrowsingCoordinator(
+            store = browsingScheduleStore,
+            fetch = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
+            publish = { browsingState = it },
+        )
+        browsingJob = scope.launch {
+            coordinator.select(previewing, maxWeek, forceRefresh = true)
+            refreshTermChoicesWithCache()
+        }
+    }
+
+    /**
+     * 拉取一个浏览学期的整学期课表。
+     *
+     * 只走 [SemesterSync.fetch] 按指定 `xnxqdm` 拉取：不写 [semesterCache]，不经过
+     * `LoginTransaction` / `SemesterRefreshPolicy` / `ScheduleApply` / 小组件刷新。
+     */
+    private suspend fun fetchBrowsingSemester(
+        term: String,
+        maxWeek: Int,
+    ): edu.swun.aci.signer.SemesterSync.Outcome {
+        val probe = edu.swun.aci.app.web.OffscreenWebViewProbe(applicationContext)
+        try {
+            val transport = edu.swun.aci.app.web.AndroidPageTransport(probe)
+            return edu.swun.aci.signer.SemesterSync.fetch(
+                transport = transport,
+                term = term,
+                maxWeek = maxWeek,
+            )
+        } finally {
+            try {
+                probe.destroy()
+            } catch (_: Exception) {
+                // 销毁失败不覆盖拉取结果。
+            }
+        }
+    }
+
+    private fun refreshTermChoicesWithCache() {
+        val cached = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
+        termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
+            gatewayTermIds = termChoicesState.map { it.id },
+            activeTermId = activeTermIdState,
+            activeTermLabel = termNameState,
+            cachedTermIds = cached,
+        )
+    }
 
     /**
      * 同步成功后补一次 `GET /jmobile…user/info`，只为「我的」页身份条取姓名/班级。
@@ -1866,7 +2045,7 @@ class MainActivity : ComponentActivity() {
                 viewWeek = viewWeek,
                 maxWeek = maxWeekState,
                 todayIndex = todayIndex,
-                termName = displayTermName(),
+                termName = termNameState,
                 lastSyncText = lastSyncText,
                 versionName = BuildConfig.VERSION_NAME,
                 buildDate = BuildConfig.BUILD_DATE,
@@ -1882,6 +2061,10 @@ class MainActivity : ComponentActivity() {
                 guideCompleted = functionGuideStore.completedSteps,
                 appearance = appearanceState,
                 lateCheckInOpen = lateCheckInOpenRequested,
+                browsing = browsingState,
+                browsingWeek = browsingWeekState,
+                termChoices = termChoicesState,
+                activeTermId = activeTermIdState,
                 rooms = semesterState
                     ?.let { configState.roomRegistry().scanSemesterLocations(it) }
                     ?.let { edu.swun.aci.app.ui.app.MeRoomsFact.Scanned(it.matchedBuildings.size, it.unmatched.size) }
@@ -1904,12 +2087,18 @@ class MainActivity : ComponentActivity() {
         }
         val scoresLoaderAsync: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> =
             remember(applicationContext) {
-            val loader: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> = { termId ->
-                val effectiveTermId = termId.ifBlank { displayTermName() }
-                val termName = effectiveTermId.ifBlank { "当前学期" }
+            val loader: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> = loader@{ termId ->
+                // 学期 id 为空就如实报「没有数据」：以前这里会回落到展示别名，
+                // 于是「课表配置里改的名字」被当成真实学期代号去查成绩（Spec #53 移除别名后一并收口）。
+                val effectiveTermId = termId.trim()
+                if (effectiveTermId.isEmpty()) {
+                    return@loader edu.swun.aci.campus.Readout.Missing(
+                        edu.swun.aci.campus.ReadoutReason.NO_DATA,
+                    )
+                }
                 val term = edu.swun.aci.campus.scores.ScoreTerm(
                     id = effectiveTermId,
-                    name = termName,
+                    name = effectiveTermId,
                 )
                 val readout = edu.swun.aci.campus.scores.ScoresReadout(
                     source = edu.swun.aci.app.data.GatewayScoreSource(
@@ -2987,7 +3176,7 @@ class MainActivity : ComponentActivity() {
             dateLine = "",
             week = currentTeachingWeek(),
             maxWeek = maxWeekState,
-            termName = displayTermName(),
+            termName = termNameState,
             dutyEnabled = formDutyEnabled,
             duty = null,
             syncing = syncing,
@@ -3005,7 +3194,7 @@ class MainActivity : ComponentActivity() {
     private fun AboutMePage(versionName: String) {
         AboutSubContent(
             versionName = versionName,
-            termName = displayTermName(),
+            termName = termNameState,
             loggedIn = loggedIn,
             onReadNotice = appActions::onOpenOnboard,
             onLogout = appActions::onLogout,
@@ -3633,57 +3822,23 @@ class MainActivity : ComponentActivity() {
     /**
      * 课表配置（原型 `SUB.tconfig`，index.html L2384）。
      *
-     * 三块：课表显示（显示周末）+ 学期名称（即时改，只动显示不动 term 代号）+ 洞察入口。
-     * 「恢复默认」跟着第一块的标签，默认态亮品牌蓝，改过任一项就转灰（`cfgDirty()` 同款）。
+     * 两块：课表显示（显示周末）+ 洞察入口。
+     * Spec #53 第一期移除了旧「学期名称」别名输入 —— 改名只是换显示外号，容易误导成
+     * 「改个名就能切学期」；切学期改由课表页右上角学期胶囊 + 弹层完成。
      */
     @Composable
     private fun TConfigSubContent(open: (MeSub) -> Unit) {
-        val dirty = !showWeekendState || termAliasState.isNotBlank()
-        val termFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        val dirty = !showWeekendState
         SubSection("课表显示") {
             SubSectionAction("恢复默认", active = dirty) {
                 showWeekendState = true
                 uiPrefs.showWeekend = true
-                termAliasState = ""
-                uiPrefs.termAlias = ""
-                termDraftRevision++
             }
         }
         SubCard {
             SubSwitchRow("显示周末", checked = showWeekendState) {
                 showWeekendState = it
                 uiPrefs.showWeekend = it
-            }
-        }
-
-        SubSection("学期名称") {
-            if (credentialState == "有") {
-                SubSectionAction("修改", active = false) {
-                    termFocus.requestFocus()
-                }
-            }
-        }
-        SubCard {
-            if (credentialState != "有") {
-                SubRow("登录后同步", "学期名由教务带回，之后可以改成自己的叫法")
-            } else {
-                // 原型这里就是一枚可直接编辑的输入框（`.srow.termone`），敲一个字即生效。
-                // 编辑态保留原文（允许空格与暂空），只在提交时 trim 归一。
-                var termDraft by remember(termDraftRevision) { mutableStateOf<String?>(null) }
-                SubInputRow(
-                    title = "",
-                    value = edu.swun.aci.app.ui.app.TermAliasInput.display(
-                        draft = termDraft,
-                        savedAlias = termAliasState,
-                        termName = termNameState,
-                    ),
-                    focusRequester = termFocus,
-                ) { text ->
-                    termDraft = text
-                    val alias = edu.swun.aci.app.ui.app.TermAliasInput.normalized(text, termNameState)
-                    termAliasState = alias
-                    uiPrefs.termAlias = alias
-                }
             }
         }
 
@@ -4461,9 +4616,6 @@ class MainActivity : ComponentActivity() {
             showToast(msg)
         }
     }
-
-    /** 学期名：用户改过就用别名，否则用教务带回的原值（原型 `termName()`）。 */
-    private fun displayTermName(): String = termAliasState.ifBlank { termNameState }
 
     /** 解析「洞察配置 · 课程标签与学分」的覆盖 JSON；坏的整份丢掉，不猜半份。 */
     private fun parseCourseOverrides(raw: String): Map<String, InsightEngine.CourseLabelOverride> {

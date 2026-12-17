@@ -3217,6 +3217,7 @@ class MainActivity : ComponentActivity() {
                     errorDetail = "从设置/关于页发起问题反馈",
                 )
             },
+            onOpenUrl = ::openExternalPage,
         )
     }
 
@@ -3248,17 +3249,18 @@ class MainActivity : ComponentActivity() {
         confirmLabel = "去下载",
         dismissLabel = "以后再说",
         onConfirm = {
-            openReleasePage(manifest.pageUrl)
+            openExternalPage(manifest.pageUrl)
             updateChecker.snooze(manifest)
         },
         onCancel = { updateChecker.snooze(manifest) },
     )
 
-    private fun openReleasePage(url: String) {
+    /** 用系统浏览器打开外部网页（更新页、GitHub 仓库 / 作者主页共用一条入口）。 */
+    private fun openExternalPage(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (e: Exception) {
-            showToast("没有可打开网页的应用，请手动访问 Release 页面")
+            showToast("没有可打开网页的应用，请手动访问 $url")
         }
     }
 

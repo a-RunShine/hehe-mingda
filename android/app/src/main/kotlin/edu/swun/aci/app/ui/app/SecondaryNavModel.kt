@@ -260,7 +260,9 @@ class SecondaryNavModel(
             transition = null
             return false
         }
-        active.elapsedMs += deltaMs.coerceAtLeast(0f)
+        // 非有限 / 非正帧增量不推进轨道：NaN / Infinity 会污染 elapsedMs，让转场永远收不了尾。
+        if (!deltaMs.isFinite() || deltaMs <= 0f) return true
+        active.elapsedMs += deltaMs
         if (active.elapsedMs >= active.durationMs) {
             transition = null
             return false

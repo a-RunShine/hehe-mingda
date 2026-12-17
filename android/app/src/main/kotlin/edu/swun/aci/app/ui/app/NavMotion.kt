@@ -193,10 +193,11 @@ class PillSpring(initial: Float = 0f) {
     }
 
     fun step(dt: Float) {
-        if (dragging) return
+        if (dragging || !dt.isFinite() || dt <= 0f) return
         // 固定小步长积分：半隐式欧拉在帧间隔偏大（掉帧 / 慢设备）时会发散成 NaN，
         // 把胶囊偏移直接打崩；弹簧参数不变，只把一帧拆成若干稳定子步。
-        var remaining = dt
+        // 超大有限帧间隔（直接调用方 / 异常时钟）先钳到一帧上限，避免子步循环长时间占住主线程。
+        var remaining = dt.coerceAtMost(MAX_FRAME_DT)
         while (remaining > 0f) {
             val h = minOf(remaining, MAX_STEP)
             val accel = NavMotionTokens.PillStiffness * (target - position) -
@@ -208,6 +209,9 @@ class PillSpring(initial: Float = 0f) {
     }
 
     private companion object {
+        /** 单次 step 最多推进的时长（秒）：吸收掉帧尖峰，避免异常大 dt 把子步循环拖成 ANR。 */
+        const val MAX_FRAME_DT: Float = 0.25f
+
         /** 子步上限：c/k 与稳定性条件都在这以内（1/240 秒远小于临界值）。 */
         const val MAX_STEP: Float = 1f / 240f
     }

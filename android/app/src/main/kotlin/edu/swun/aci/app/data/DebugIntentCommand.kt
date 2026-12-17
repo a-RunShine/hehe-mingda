@@ -3,9 +3,10 @@ package edu.swun.aci.app.data
 import edu.swun.aci.signer.SignFailureReason
 
 /**
- * debug 构建可以从 adb 直接触发的五个动作（#264）。
+ * debug 构建可以从 adb 直接触发的六个动作（#264）。
  *
- * 动作与 #261 一致：注入失败、模拟补签成功、模拟活动过期、清除注入、打开失败浮窗。
+ * 动作与 #261 一致：注入失败、模拟补签成功、模拟活动过期、清除注入、打开失败浮窗；
+ * 另有 verify-mingda 演示只读夹具 [SeedDemo]（写入合成已登录课表，不代表真实登录）。
  * 这里是不可变指令本身，副作用统一在 MainActivity 里转交给现有接缝。
  */
 sealed interface DebugIntentCommand {
@@ -24,6 +25,9 @@ sealed interface DebugIntentCommand {
 
     /** 打开签到失败浮窗（复用通知深链同一条打开路径）。 */
     data object OpenPopup : DebugIntentCommand
+
+    /** 写入合成演示课表与已登录偏好，解锁已登录壳层做 UI / 动效验证（仅 debug）。 */
+    data object SeedDemo : DebugIntentCommand
 }
 
 /**
@@ -53,6 +57,7 @@ object DebugIntentCommands {
     const val ACTION_EXPIRE = "expire"
     const val ACTION_CLEAR = "clear"
     const val ACTION_OPEN_POPUP = "open_popup"
+    const val ACTION_SEED_DEMO = "seed_demo"
 
     /** 只认注入模块开放的两个原因；大小写与首尾空白放宽，方便 adb 手敲。 */
     fun parse(action: String?, reason: String?, debugBuild: Boolean): DebugIntentCommand? {
@@ -65,6 +70,7 @@ object DebugIntentCommands {
             ACTION_EXPIRE -> DebugIntentCommand.Expire
             ACTION_CLEAR -> DebugIntentCommand.Clear
             ACTION_OPEN_POPUP -> DebugIntentCommand.OpenPopup
+            ACTION_SEED_DEMO -> DebugIntentCommand.SeedDemo
             else -> null
         }
     }

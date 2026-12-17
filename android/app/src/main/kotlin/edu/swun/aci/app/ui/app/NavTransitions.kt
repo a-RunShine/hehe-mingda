@@ -1,13 +1,25 @@
 package edu.swun.aci.app.ui.app
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 
 /**
  * 顶层三页的统一转场宿主（Spec #41）。
@@ -15,6 +27,9 @@ import androidx.compose.runtime.Composable
  * 选型与时长全部来自 [NavMotionPolicy]：顶层 Fade Through（约 200ms），
  * 减弱动画时直接切换。二级页的导航栈、手势与转场统一收在 [SecondaryNavModel] /
  * [SecondaryPageHost]，这里只保留三页壳的切页转场。
+ *
+ * 访问过的页签保持组合（首次进入时才组合），切走只淡出、不销毁：课表页的
+ * 周网格 / Pager 状态不再每次切回都重建，再次切回只做一次绘制。
  */
 @Composable
 internal fun TopTabHost(
@@ -22,25 +37,110 @@ internal fun TopTabHost(
     reducedMotion: Boolean,
     content: @Composable (MainTab) -> Unit,
 ) {
-    AnimatedContent(
-        targetState = tab,
-        transitionSpec = {
-            val spec = NavMotionPolicy.topTab(reducedMotion)
-            if (spec.kind == NavMotionKind.INSTANT) {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-            } else {
-                val exit = fadeOut(tween(spec.exitMs, easing = NavEasing))
-                val enter = fadeIn(
-                    tween(spec.enterMs, delayMillis = spec.exitMs, easing = NavEasing),
-                ) + scaleIn(
-                    initialScale = spec.enterScale,
-                    animationSpec = tween(spec.enterMs, delayMillis = spec.exitMs, easing = NavEasing),
-                )
-                enter togetherWith exit
+    // 已经进入过的页签：保留组合，切走只隐藏。
+    val visited = remember { mutableSetOf<MainTab>() }
+    visited.add(tab)
+    // 给常驻组合的隐藏页一个「当前页签」事实（普通 volatile，不触发重组），用来暂停后台 ticker。
+    TabVisibility.current = tab
+    Box(Modifier.fillMaxSize()) {
+        MainTab.entries.forEach { entry ->
+            if (entry in visited) {
+                key(entry) {
+                    TabLayer(
+                        entry = entry,
+                        active = entry == tab,
+                        reducedMotion = reducedMotion,
+                    ) { content(entry) }
+                }
             }
-        },
-        label = "top-tab-fade-through",
-    ) { current -> content(current) }
+        }
+    }
+}
+
+@Composable
+private fun TabLayer(
+    entry: MainTab,
+    active: Boolean,
+    reducedMotion: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val spec = NavMotionPolicy.topTab(reducedMotion)
+    val alpha = remember { Animatable(if (active) 1f else 0f) }
+    val scale = remember { Animatable(1f) }
+    // 首次进入当前页不播入场动画（首次组合就已经可见）；之后切回才按 Fade Through 淡入。
+    var firstRun by remember { mutableStateOf(true) }
+
+    LaunchedEffect(active, reducedMotion) {
+        if (firstRun) {
+            firstRun = false
+            if (active) {
+                alpha.snapTo(1f)
+                scale.snapTo(1f)
+                return@LaunchedEffect
+            }
+        }
+        if (spec.kind == NavMotionKind.INSTANT) {
+            alpha.snapTo(if (active) 1f else 0f)
+            scale.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (active) {
+            // 进入页：首帧就从 0 开始淡入，不再等退出页先淡完；旧页同时淡出。
+            alpha.snapTo(0f)
+            scale.snapTo(spec.enterScale)
+            launch {
+                alpha.animateTo(1f, tween(spec.enterMs, easing = NavEasing))
+            }
+            scale.animateTo(1f, tween(spec.enterMs, easing = NavEasing))
+        } else {
+            if (alpha.value > 0f) {
+                alpha.animateTo(0f, tween(spec.exitMs, easing = NavEasing))
+            }
+            scale.snapTo(1f)
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .graphicsLayer {
+                this.alpha = alpha.value
+                scaleX = scale.value
+                scaleY = scale.value
+                clip = true
+            }
+            // 隐藏后不再绘制内容，避免三页同时绘制。
+            .drawWithContent { if (alpha.value > 0.0001f) drawContent() }
+            .semantics { if (!active) hideFromAccessibility() },
+    ) {
+        content()
+        // 非当前页盖一层同尺寸的触摸拦截：命中停在这一层，不会漏到底下的课表 / 首页。
+        if (!active) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+            )
+        }
+    }
+}
+
+/**
+ * 当前页签（非 Compose 状态）：隐藏页仍保持组合，但每秒 ticker 据此暂停，
+ * 只读它不会订阅重组。
+ */
+internal object TabVisibility {
+    @Volatile var current: MainTab? = null
+
+    fun isVisible(tab: MainTab): Boolean = current == tab
 }
 
 /** 统一缓动：cubic-bezier(0.2, 0, 0, 1)，克制轻快（Spec #41）。 */

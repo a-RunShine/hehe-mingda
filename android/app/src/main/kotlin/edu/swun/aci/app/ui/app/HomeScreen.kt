@@ -432,21 +432,33 @@ fun HomeScreen(
 internal fun secondsOfDay(time: LocalTime = LocalTime.now()): Int =
     time.hour * 3600 + time.minute * 60 + time.second
 
-/** 每秒跳一次的「今天第几秒」：倒计时与分段状态都吃它。 */
+/**
+ * 每秒跳一次的「今天第几秒」：倒计时与分段状态都吃它。
+ *
+ * 首页切走后仍保持组合（见 TopTabHost），但 ticker 暂停，不在后台每秒重组。
+ */
 @Composable
 private fun rememberSecondsOfDay() = produceState(initialValue = secondsOfDay()) {
     while (true) {
-        value = secondsOfDay()
-        delay(1_000)
+        if (TabVisibility.isVisible(MainTab.HOME)) {
+            value = secondsOfDay()
+            delay(1_000)
+        } else {
+            delay(150)
+        }
     }
 }
 
-/** 失败卡片每秒重算一次「现在」，过期记录自己从卡片与计数里消失。 */
+/** 失败卡片每秒重算一次「现在」，过期记录自己从卡片与计数里消失；隐藏时暂停。 */
 @Composable
 private fun rememberSignFailureClock() = produceState(initialValue = System.currentTimeMillis()) {
     while (true) {
-        value = System.currentTimeMillis()
-        delay(1_000)
+        if (TabVisibility.isVisible(MainTab.HOME)) {
+            value = System.currentTimeMillis()
+            delay(1_000)
+        } else {
+            delay(150)
+        }
     }
 }
 

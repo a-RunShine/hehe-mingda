@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.app
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +46,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,6 +75,7 @@ import edu.swun.aci.signer.InsightEngine
 import edu.swun.aci.signer.ScheduleGridPlanner
 import edu.swun.aci.signer.SemesterSchedule
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -670,6 +675,13 @@ private fun WeekGrid(
     reducedMotion: Boolean,
 ) {
     val density = LocalDensity.current
+    // 首帧只组合当前周；相邻周的预渲染等首屏落位后再补，切到课表那一帧不再把三周网格一起组合。
+    var warmAdjacentPages by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        delay(ScheduleWeekMotionTokens.AdjacentWarmDelayMs)
+        warmAdjacentPages = true
+    }
     val anchorMonday = weekMonday(LocalDate.now(), todayIndex, currentWeek, week)
     val showLiveBadges = liveBadgesVisible(isPreviewingOtherTerm)
 
@@ -680,7 +692,7 @@ private fun WeekGrid(
 
         HorizontalPager(
             state = pagerState,
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = pagerBeyondViewportCount(warmAdjacentPages),
             // 轻扫短拖即翻一周：位置阈值降到 22%，单次最多翻一页，落位用低回弹硬弹簧。
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pagerState,
@@ -854,7 +866,29 @@ private fun WeekGridPage(
     val isThisWeek = week == currentWeek
 
     Box(modifier = modifier.padding(horizontal = 8.dp)) {
-        // 背景格
+        // 背景格：一整张 Canvas 画完，避免每格一个 clip/background 组合节点。
+        Canvas(Modifier.fillMaxSize()) {
+            val cellColor = AppColors.Cell
+            val timeColPx = timeCol.toPx()
+            val colWPx = colW.toPx()
+            val rowHPx = rowH.toPx()
+            val gap = 0.5.dp.toPx()
+            val radius = 7.dp.toPx()
+            for (section in 0 until 11) {
+                for (day in 0 until days) {
+                    drawRoundRect(
+                        color = cellColor,
+                        topLeft = Offset(
+                            x = timeColPx + colWPx * day + gap,
+                            y = rowHPx * section + gap,
+                        ),
+                        size = Size(colWPx - gap * 2, rowHPx - gap * 2),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                }
+            }
+        }
+        // 左侧节次与时间刻度
         Column(Modifier.fillMaxSize()) {
             (1..11).forEach { section ->
                 Row(Modifier.fillMaxWidth().height(rowH)) {
@@ -880,16 +914,6 @@ private fun WeekGridPage(
                                 )
                             }
                         }
-                    }
-                    (1..days).forEach { _ ->
-                        Box(
-                            Modifier
-                                .width(colW)
-                                .fillMaxSize()
-                                .padding(0.5.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(AppColors.Cell),
-                        )
                     }
                 }
             }

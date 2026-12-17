@@ -292,4 +292,11 @@ class ScheduleWeekMotionTest {
         assertEquals(4, WEEK_PICKER_COLUMNS)
         assertEquals("schedule.week-picker", SCHEDULE_WEEK_PICKER_OBJECT_ID)
     }
+
+    @Test
+    fun `切到课表首帧不预渲染相邻周，落位后再补`() {
+        assertEquals(0, pagerBeyondViewportCount(warmed = false))
+        assertEquals(1, pagerBeyondViewportCount(warmed = true))
+        assertTrue("相邻周预热延迟应大于 0 且小于一帧感知上限", ScheduleWeekMotionTokens.AdjacentWarmDelayMs in 1..500)
+    }
 }

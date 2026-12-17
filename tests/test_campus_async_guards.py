@@ -38,6 +38,28 @@ def rooms_page_problems(text: str) -> list[str]:
         problems.append("EmptyRoomsPage 加载未重抛 CancellationException")
     if "}finally{verifying=false}" not in compact:
         problems.append("EmptyRoomsPage VERIFY 未在 finally 里重置 verifying")
+    # 方向 C（搜索优先）：收藏走设备偏好薄封装，弹层走既有 PopupController 底部弹层。
+    if "EmptyRoomsFavoriteStore(" not in compact:
+        problems.append("EmptyRoomsPage 未通过 EmptyRoomsFavoriteStore 读写收藏偏好")
+    if "LocalPopupController.current" not in compact or "BottomSheetRequest(" not in compact:
+        problems.append("EmptyRoomsPage 筛选 / 教室详情弹层未走 PopupController 底部弹层")
+    if "searchEmptyRooms(" not in compact:
+        problems.append("EmptyRoomsPage 搜索未走纯函数 searchEmptyRooms")
+    return problems
+
+
+def rooms_preferences_problems(text: str) -> list[str]:
+    compact = _compact(text)
+    problems: list[str] = []
+    if "key_empty_rooms_favorites" not in compact.lower():
+        problems.append("UiPreferences 缺少空闲教室收藏键")
+    start = compact.find("funclearIdentity()")
+    if start < 0:
+        problems.append("UiPreferences 缺少 clearIdentity")
+    else:
+        body = compact[start : start + 260]
+        if "KEY_EMPTY_ROOMS_FAVORITES" in body or "empty_rooms_favorites" in body.lower():
+            problems.append("clearIdentity 清掉了空闲教室收藏：收藏是设备偏好，退出登录 / 换号应保留")
     return problems
 
 
@@ -71,6 +93,10 @@ def test_rooms_page_async_guards():
     assert rooms_page_problems(_read("ui/campus/rooms/EmptyRoomsPage.kt")) == []
 
 
+def test_rooms_preferences_preserve_favorites_on_logout():
+    assert rooms_preferences_problems(_read("ui/app/UiPreferences.kt")) == []
+
+
 def test_scores_screen_async_guards():
     assert scores_screen_problems(_read("ui/campus/scores/ScoresScreen.kt")) == []
 
@@ -82,5 +108,12 @@ def test_issue_report_dialog_preserves_edited_text():
 def test_guards_are_red_on_broken_samples():
     assert calendar_screen_problems("LaunchedEffect(state.month, state.termId) {}")
     assert rooms_page_problems("verifying = false")
+    assert rooms_page_problems(
+        "catch (c: kotlinx.coroutines.CancellationException) { throw c } "
+        "} finally { verifying = false }"
+    )
+    assert rooms_preferences_problems(
+        "key_empty_rooms_favorites fun clearIdentity() { prefs.edit().remove(KEY_EMPTY_ROOMS_FAVORITES).apply() }"
+    )
     assert scores_screen_problems("remember(loadAsync, reloadSignal) {}")
     assert issue_dialog_problems("previewText = buildPreviewText(baseInput)")

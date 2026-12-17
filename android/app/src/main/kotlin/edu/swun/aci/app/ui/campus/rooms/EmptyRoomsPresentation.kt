@@ -211,7 +211,8 @@ object EmptyRoomsSummary {
         else -> "${dayOffset} 天后"
     }
 
-    private fun slotLabel(slot: SlotRange): String = when (slot) {
+    /** 时段短标签：`9–10 节` / `上午 1–4 节`，筛选药丸与摘要共用。 */
+    fun slotLabel(slot: SlotRange): String = when (slot) {
         SlotRange.halfDays[0] -> "上午 1–4 节"
         SlotRange.halfDays[1] -> "下午 5–8 节"
         SlotRange.halfDays[2] -> "晚上 9–12 节"

@@ -7,7 +7,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +25,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,15 +43,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.LineIcons
+import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.UiPreferences
 import edu.swun.aci.app.ui.app.androidClickable
 import edu.swun.aci.app.ui.app.cardShadow
+import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
+import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.SnackbarController
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.rooms.Campus
@@ -67,15 +85,31 @@ object EmptyRoomsRoute {
     const val TITLE: String = "空闲教室"
 }
 
+/** 定位子视图的目标：楼栋 + 楼层 + 可选目标教室。 */
+private data class LocateTarget(
+    val building: String,
+    val floor: String?,
+    val room: String? = null,
+    val fromSearch: Boolean = false,
+)
+
+/** 正在打开教室详情弹层的教室。 */
+private data class SheetRoom(
+    val building: String,
+    val floor: String,
+    val room: String,
+)
+
 /**
- * 空闲教室二级页（#351）。
+ * 空闲教室二级页（#351 / #355 方向 C）。
  *
- * 入口：课表页右上角「空教室」胶囊；首页图标坞由 #356 接线，二者渲染同一个
- * [EmptyRoomsPage]。页面只做 `Readout<EmptyRoomBoard>` → 文案的一次映射：
- * 分组、排序、新鲜度都在 `:core-campus`，这里不重算。
+ * 入口：课表页右上角「空教室」胶囊与首页图标坞（#356）共用同一个页面。页面只做
+ * `Readout<EmptyRoomBoard>` → 视图的映射：分组、排序、新鲜度都在 `:core-campus`，这里不重算。
  *
- * 交互：切换校区 / 日期 / 节次先显示至少 [EmptyRoomsPresentation.SKELETON_MILLIS]
- * 的骨架屏，再落真实数据；点教室号只做轻选中和轻提示。
+ * 交互：首屏大搜索框（楼栋简称 / 教室号 / 楼层区域）→ 筛选药丸 → 收藏与最近 → 按楼栋直达
+ * 瓷砖宫格；搜索后正文切成「教学楼 / 楼层区域 / 教室」分组，点结果进入单层定位视图。
+ * 切换校区 / 日期 / 节次先显示至少 [EmptyRoomsPresentation.SKELETON_MILLIS] 的骨架屏；
+ * 教学楼 / 楼层筛选只对当前 board 本地过滤；收藏与最近持久化在 [UiPreferences]。
  */
 @Composable
 fun EmptyRoomsPage(
@@ -88,19 +122,27 @@ fun EmptyRoomsPage(
     val zone = remember { ZoneId.systemDefault() }
     val nowTime = remember { LocalTime.now(zone) }
     val today = remember { LocalDate.now(zone) }
+    val context = LocalContext.current
+    val favoriteStore = remember { EmptyRoomsFavoriteStore(UiPreferences(context)) }
 
     var campus by remember { mutableStateOf(Campus.AIRPORT) }
     var dayOffset by remember { mutableIntStateOf(0) }
     var selectedBand by remember { mutableStateOf<Int?>(null) }
     var selectedPair by remember { mutableIntStateOf(EmptyRoomsFilters.currentPairIndex(nowTime)) }
     var slot by remember { mutableStateOf(SlotRange.currentPairAt(nowTime)) }
-    var pickedRoom by remember { mutableStateOf<String?>(null) }
+    var localFilter by remember { mutableStateOf(EmptyRoomsLocalFilter()) }
+    var query by remember { mutableStateOf("") }
+    var locate by remember { mutableStateOf<LocateTarget?>(null) }
+    var sheetRoom by remember { mutableStateOf<SheetRoom?>(null) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var favorites by remember { mutableStateOf(favoriteStore.load()) }
 
     var request by remember { mutableStateOf(LoadRequest(id = 0, forceRefresh = false)) }
     var loading by remember { mutableStateOf(true) }
     var readout by remember { mutableStateOf<Readout<EmptyRoomBoard>?>(null) }
     var verifying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val popups = LocalPopupController.current
 
     fun reload(forceRefresh: Boolean) {
         // 同一帧内先切到骨架屏：否则条件变化后、effect 启动前会闪一下旧数据。
@@ -111,7 +153,6 @@ fun EmptyRoomsPage(
     fun selectBand(band: Int) {
         selectedBand = band
         slot = SlotRange.halfDays[band]
-        pickedRoom = null
         reload(forceRefresh = false)
     }
 
@@ -119,7 +160,6 @@ fun EmptyRoomsPage(
         selectedBand = null
         selectedPair = pair
         slot = SlotRange.pairs[pair]
-        pickedRoom = null
         reload(forceRefresh = false)
     }
 
@@ -127,6 +167,17 @@ fun EmptyRoomsPage(
         val current = EmptyRoomsFilters.currentPairIndex(nowTime)
         val fromPair = SlotRange.pairs.indexOf(slot).takeIf { it >= 0 } ?: current
         selectPair((fromPair + 1) % SlotRange.pairs.size)
+    }
+
+    fun updateFavorites(next: EmptyRoomsFavorites) {
+        favorites = next
+        favoriteStore.save(next)
+    }
+
+    fun rememberRecent(building: String, room: String) {
+        updateFavorites(
+            favorites.pushRecent(EmptyRoomsRoomRef(campus, building, room)),
+        )
     }
 
     LaunchedEffect(campus, dayOffset, slot, request.id) {
@@ -152,13 +203,24 @@ fun EmptyRoomsPage(
         loading = false
     }
 
+    val currentQuery = EmptyRoomQuery(campus, today.plusDays(dayOffset.toLong()), slot)
+    val view: EmptyRoomsView? = if (loading) EmptyRoomsView.Loading else readout?.let {
+        EmptyRoomsPresentation.present(it, currentQuery)
+    }
+    val content = view as? EmptyRoomsView.Content
+    val filtered = content?.let { localFilter.reduceContent(it) }
+
     Column(
         modifier
             .fillMaxSize()
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        RoomsTopBar(onBack = onBack)
+        RoomsTopBar(
+            onBack = onBack,
+            count = countText(view, if (localFilter.isActive) filtered?.total else null),
+            ok = view is EmptyRoomsView.Content,
+        )
 
         Column(
             Modifier
@@ -167,53 +229,52 @@ fun EmptyRoomsPage(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp),
         ) {
-            val view = if (loading) EmptyRoomsView.Loading else readout?.let {
-                EmptyRoomsPresentation.present(it, EmptyRoomQuery(campus, today.plusDays(dayOffset.toLong()), slot))
+            if (locate == null) {
+                SearchBox(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onClear = { query = "" },
+                )
+                FilterPills(
+                    campus = campus,
+                    dayOffset = dayOffset,
+                    slot = slot,
+                    currentPair = EmptyRoomsFilters.currentPairIndex(nowTime),
+                    localCount = localFilter.activeCount,
+                    onClick = { filterOpen = true },
+                )
             }
-            RoomsSummary(
-                title = EmptyRoomsSummary.title(dayOffset, slot),
-                campus = campus,
-                view = view,
-            )
-            FilterRow(
-                campus = campus,
-                dayOffset = dayOffset,
-                onCampus = {
-                    if (campus != it) {
-                        campus = it
-                        pickedRoom = null
-                        reload(forceRefresh = false)
-                    }
-                },
-                onDay = {
-                    if (dayOffset != it) {
-                        dayOffset = it
-                        pickedRoom = null
-                        reload(forceRefresh = false)
-                    }
-                },
-            )
-            SlotFilter(
-                selectedBand = selectedBand,
-                selectedPair = selectedPair,
-                currentPair = EmptyRoomsFilters.currentPairIndex(nowTime),
-                onBand = ::selectBand,
-                onPair = ::selectPair,
-            )
+
             Box(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp)) {
-                when (view) {
-                    null, EmptyRoomsView.Loading -> SkeletonCards()
-                    is EmptyRoomsView.Content -> RoomList(
-                        view = view,
-                        pickedRoom = pickedRoom,
-                        onPick = { building, room ->
-                            pickedRoom = building + " " + room
-                            snackbars.show("$building $room 现在空着")
+                when {
+                    locate != null && content != null -> LocateView(
+                        target = locate!!,
+                        board = content.buildings,
+                        campus = campus,
+                        favorites = favorites,
+                        onBack = { locate = null },
+                        onFloor = { floor -> locate = locate!!.copy(floor = floor, room = null) },
+                        onRoom = { floor, room ->
+                            val current = locate!!
+                            locate = current.copy(floor = floor, room = room)
+                            rememberRecent(current.building, room)
+                            sheetRoom = SheetRoom(current.building, floor, room)
                         },
-                        onRefresh = { reload(forceRefresh = true) },
+                        onToggleRoom = { room ->
+                            val current = locate!!
+                            updateFavorites(
+                                favorites.toggleRoom(EmptyRoomsRoomRef(campus, current.building, room)),
+                            )
+                        },
+                        onToggleBuilding = {
+                            updateFavorites(
+                                favorites.toggleBuilding(EmptyRoomsBuildingRef(campus, locate!!.building)),
+                            )
+                        },
                     )
-                    is EmptyRoomsView.Empty -> EmptyCard(view) { nextSlot() }
-                    is EmptyRoomsView.Notice -> NoticeCard(
+                    view is EmptyRoomsView.Loading || view == null -> SkeletonCards()
+                    view is EmptyRoomsView.Empty -> EmptyCard(view) { nextSlot() }
+                    view is EmptyRoomsView.Notice -> NoticeCard(
                         view = view,
                         busy = verifying,
                         onAction = {
@@ -242,6 +303,90 @@ fun EmptyRoomsPage(
                             }
                         },
                     )
+                    filtered == null -> FilteredEmptyCard(onClear = { localFilter = EmptyRoomsLocalFilter() })
+                    query.isNotBlank() -> SearchResults(
+                        board = filtered.buildings,
+                        query = query,
+                        campus = campus,
+                        favorites = favorites,
+                        onClear = { query = "" },
+                        onBuilding = { building, code ->
+                            val floors = building.floors.map { it.label }
+                            val favFloor = floors.firstOrNull { floor ->
+                                val rooms = building.floors.firstOrNull { it.label == floor }?.rooms.orEmpty()
+                                rooms.any { favorites.isFavoriteRoom(campus, building.name, it) }
+                            }
+                            locate = LocateTarget(
+                                building = building.name,
+                                floor = favFloor ?: floors.firstOrNull(),
+                                fromSearch = true,
+                            )
+                        },
+                        onRegion = { building, floor ->
+                            locate = LocateTarget(building.name, floor, fromSearch = true)
+                        },
+                        onRoom = { building, floor, room ->
+                            locate = LocateTarget(building.name, floor, room, fromSearch = true)
+                            rememberRecent(building.name, room)
+                        },
+                        onToggleBuilding = { building ->
+                            updateFavorites(
+                                favorites.toggleBuilding(EmptyRoomsBuildingRef(campus, building)),
+                            )
+                        },
+                        onToggleRoom = { building, room ->
+                            updateFavorites(
+                                favorites.toggleRoom(EmptyRoomsRoomRef(campus, building, room)),
+                            )
+                        },
+                        codeOf = { EmptyRoomsCodes.codeOf(it) },
+                    )
+                    else -> HomeContent(
+                        buildings = filtered.buildings,
+                        campus = campus,
+                        favorites = favorites,
+                        onBuilding = { building ->
+                            val floors = building.floors.map { it.label }
+                            val favFloor = floors.firstOrNull { floor ->
+                                val rooms = building.floors.firstOrNull { it.label == floor }?.rooms.orEmpty()
+                                rooms.any { favorites.isFavoriteRoom(campus, building.name, it) }
+                            }
+                            locate = LocateTarget(
+                                building = building.name,
+                                floor = favFloor ?: floors.firstOrNull(),
+                            )
+                        },
+                        onLocateRef = { ref, floor ->
+                            if (findRoomFloor(content.buildings, ref.building, ref.room) == null) {
+                                snackbars.show("${ref.building} ${ref.room} 本时段不空")
+                            } else {
+                                locate = LocateTarget(ref.building, floor, ref.room)
+                                rememberRecent(ref.building, ref.room)
+                            }
+                        },
+                        onLocateBuildingRef = { ref ->
+                            val building = content.buildings.firstOrNull { it.name == ref.building }
+                            if (building == null) {
+                                snackbars.show("${ref.building} 本时段没有空教室")
+                            } else {
+                                locate = LocateTarget(
+                                    building = building.name,
+                                    floor = building.floors.firstOrNull()?.label,
+                                )
+                            }
+                        },
+                        onToggleRoom = { building, room ->
+                            updateFavorites(
+                                favorites.toggleRoom(EmptyRoomsRoomRef(campus, building, room)),
+                            )
+                        },
+                        onToggleBuilding = { building ->
+                            updateFavorites(
+                                favorites.toggleBuilding(EmptyRoomsBuildingRef(campus, building)),
+                            )
+                        },
+                        board = content?.buildings ?: filtered.buildings,
+                    )
                 }
             }
             Text(
@@ -254,12 +399,58 @@ fun EmptyRoomsPage(
             )
         }
     }
+
+    if (filterOpen) {
+        RoomsFilterSheet(
+            openCampus = campus,
+            openDayOffset = dayOffset,
+            openSelectedBand = selectedBand,
+            openSelectedPair = selectedPair,
+            openSlot = slot,
+            openFilter = localFilter,
+            buildingOptions = content?.buildings.orEmpty(),
+            floorOptions = EmptyRoomsLocalFilter.floorOptions(content?.buildings.orEmpty()),
+            popups = popups,
+            onDismiss = { filterOpen = false },
+            onApply = { draft ->
+                val queryChanged = draft.campus != campus || draft.dayOffset != dayOffset || draft.slot != slot
+                campus = draft.campus
+                dayOffset = draft.dayOffset
+                selectedBand = draft.selectedBand
+                selectedPair = draft.selectedPair
+                slot = draft.slot
+                localFilter = EmptyRoomsLocalFilter(draft.buildings.toSet(), draft.floors.toSet())
+                locate = null
+                if (queryChanged) reload(forceRefresh = false)
+            },
+        )
+    }
+
+    sheetRoom?.let { target ->
+        val building = content?.let { c ->
+            c.buildings.firstOrNull { it.name == target.building }
+        }
+        val roomExists = building?.floors?.firstOrNull { it.label == target.floor }?.rooms?.contains(target.room) == true
+        RoomsRoomSheet(
+            target = target,
+            campus = campus,
+            roomExists = roomExists,
+            isFavorite = favorites.isFavoriteRoom(campus, target.building, target.room),
+            popups = popups,
+            onDismiss = { sheetRoom = null },
+            onToggleFavorite = {
+                updateFavorites(
+                    favorites.toggleRoom(EmptyRoomsRoomRef(campus, target.building, target.room)),
+                )
+            },
+        )
+    }
 }
 
 private data class LoadRequest(val id: Int, val forceRefresh: Boolean)
 
 @Composable
-private fun RoomsTopBar(onBack: () -> Unit) {
+private fun RoomsTopBar(onBack: () -> Unit, count: String, ok: Boolean) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -271,355 +462,1065 @@ private fun RoomsTopBar(onBack: () -> Unit) {
             Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .androidClickable(onBack),
+                .androidClickable(onBack)
+                .semantics { contentDescription = "返回" },
             contentAlignment = Alignment.Center,
         ) {
-            Text("‹", color = AppColors.Ink2, fontSize = 26.sp, fontWeight = FontWeight.Light)
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_LEFT,
+                color = AppColors.Ink2,
+                size = 20.dp,
+                strokeWidth = 2.dp,
+            )
         }
         Spacer(Modifier.width(2.dp))
-        Text(EmptyRoomsRoute.TITLE, color = AppColors.Ink, fontSize = 16.sp, fontWeight = FontWeight(650))
-    }
-}
-
-@Composable
-private fun RoomsSummary(title: String, campus: Campus, view: EmptyRoomsView?) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "${campus.label}校区 · 按教学楼分组",
-                color = AppColors.Ink4,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
         Text(
-            countText(view),
-            color = if (view is EmptyRoomsView.Content) AppColors.OkInk else AppColors.Ink4,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
+            EmptyRoomsRoute.TITLE,
+            color = AppColors.Ink,
+            fontSize = 16.sp,
+            fontWeight = FontWeight(650),
+            modifier = Modifier.weight(1f),
         )
-    }
-}
-
-private fun countText(view: EmptyRoomsView?): String = when (view) {
-    null, EmptyRoomsView.Loading -> "正在读取…"
-    is EmptyRoomsView.Content -> "共 ${view.total} 间空着"
-    is EmptyRoomsView.Empty -> "0 间空着"
-    is EmptyRoomsView.Notice -> ""
-}
-
-@Composable
-private fun FilterRow(
-    campus: Campus,
-    dayOffset: Int,
-    onCampus: (Campus) -> Unit,
-    onDay: (Int) -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Campus.entries.forEach { option ->
-                FilterChip(
-                    text = option.label,
-                    selected = option == campus,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCampus(option) },
-                )
-            }
-        }
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(AppColors.Raised)
-                .padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            DayChip("今天", dayOffset == 0) { onDay(0) }
-            DayChip("明天", dayOffset == 1) { onDay(1) }
-        }
-    }
-}
-
-@Composable
-private fun FilterChip(
-    text: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Text(
-        text,
-        color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) AppColors.Primary else AppColors.Raised)
-            .androidClickable(onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-    )
-}
-
-@Composable
-private fun DayChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text,
-        color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) AppColors.Primary else AppColors.Raised)
-            .androidClickable(onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-    )
-}
-
-@Composable
-private fun SlotFilter(
-    selectedBand: Int?,
-    selectedPair: Int,
-    currentPair: Int,
-    onBand: (Int) -> Unit,
-    onPair: (Int) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        EmptyRoomsFilters.rows.forEachIndexed { bandIndex, row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEach { choice ->
-                    val isBand = choice.isBand
-                    val selected = if (isBand) {
-                        selectedBand == bandIndex
-                    } else {
-                        selectedBand == null && selectedPair == choice.index
-                    }
-                    SlotChip(
-                        text = choice.label,
-                        selected = selected,
-                        showCurrent = !isBand && choice.index == currentPair,
-                        modifier = Modifier.weight(if (isBand) 1.06f else 1f),
-                        onClick = {
-                            if (isBand) onBand(choice.index) else onPair(choice.index)
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SlotChip(
-    text: String,
-    selected: Boolean,
-    showCurrent: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) AppColors.Primary else AppColors.Raised)
-            .androidClickable(onClick)
-            .padding(horizontal = 5.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showCurrent) {
-            Box(
-                Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) AppColors.OnPrimary else AppColors.Primary),
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(
-            text,
-            color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun RoomList(
-    view: EmptyRoomsView.Content,
-    pickedRoom: String?,
-    onPick: (String, String) -> Unit,
-    onRefresh: () -> Unit,
-) {
-    Column {
-        if (view.staleNote != null && view.refreshLabel != null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(AppColors.WarnBg)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    view.staleNote,
-                    color = AppColors.WarnInk,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    view.refreshLabel,
-                    color = AppColors.WarnInk,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .androidClickable(onRefresh)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-        view.buildings.forEach { building ->
-            BuildingCard(building, pickedRoom, onPick)
-        }
-    }
-}
-
-@Composable
-private fun BuildingCard(
-    building: EmptyRoomBuilding,
-    pickedRoom: String?,
-    onPick: (String, String) -> Unit,
-) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 11.dp)
-            .cardShadow(shape, 10.dp)
-            .clip(shape)
-            .background(AppColors.Card)
-            .border(1.dp, AppColors.CardLine, shape),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    building.name,
-                    color = AppColors.Ink,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (building.area.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        building.area,
-                        color = AppColors.Ink5,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+        if (count.isNotEmpty()) {
             Text(
-                "空 ${building.roomCount} 间",
-                color = AppColors.PrimaryInk,
+                count,
+                color = if (ok) AppColors.OkInk else AppColors.Ink4,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
             )
         }
-        building.floors.forEachIndexed { index, floor ->
-            if (index > 0) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    floor.label,
-                    color = AppColors.Ink4,
-                    fontSize = 10.5.sp,
+    }
+}
+
+private fun countText(view: EmptyRoomsView?, filteredTotal: Int?): String = when (view) {
+    null, EmptyRoomsView.Loading -> "正在读取…"
+    is EmptyRoomsView.Content -> if (filteredTotal != null) "筛选后 $filteredTotal 间" else "共 ${view.total} 间空着"
+    is EmptyRoomsView.Empty -> "0 间空着"
+    is EmptyRoomsView.Notice -> ""
+}
+
+@Composable
+private fun SearchBox(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 12.dp)
+            .cardShadow(shape, 6.dp)
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(if (focused) 1.5.dp else 1.dp, if (focused) AppColors.Primary else AppColors.CardLine, shape)
+            .padding(start = 14.dp, end = 8.dp)
+            .height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LineSvgIcon(
+            pathData = LineIcons.SEARCH,
+            color = AppColors.Ink4,
+            size = 18.dp,
+            strokeWidth = 1.9.dp,
+        )
+        Spacer(Modifier.width(9.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = AppColors.Ink,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.width(30.dp),
-                )
-                Column(Modifier.weight(1f)) {
-                    floor.rooms.chunked(4).forEach { rowRooms ->
-                        Row(Modifier.fillMaxWidth()) {
-                            rowRooms.forEach { room ->
-                                RoomCell(
-                                    text = room,
-                                    selected = pickedRoom == building.name + " " + room,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onPick(building.name, room) },
-                                )
-                            }
-                            repeat(4 - rowRooms.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
+                ),
+                cursorBrush = SolidColor(AppColors.Primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                interactionSource = interaction,
+                decorationBox = { inner ->
+                    Box {
+                        if (query.isEmpty()) {
+                            Text(
+                                "搜楼栋、教室号或楼层",
+                                color = AppColors.Ink5,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        inner()
                     }
-                }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.Sel)
+                    .androidClickable(onClear)
+                    .semantics { contentDescription = "清除搜索" },
+                contentAlignment = Alignment.Center,
+            ) {
+                LineSvgIcon(
+                    pathData = LineIcons.CLOSE,
+                    color = AppColors.Ink3,
+                    size = 11.dp,
+                    strokeWidth = 2.4.dp,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RoomCell(
-    text: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
+private fun FilterPills(
+    campus: Campus,
+    dayOffset: Int,
+    slot: SlotRange,
+    currentPair: Int,
+    localCount: Int,
     onClick: () -> Unit,
 ) {
-    Box(modifier, contentAlignment = Alignment.CenterStart) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterPill(text = "${campus.label}校区", primary = true, onClick = onClick)
+        FilterPill(text = if (dayOffset == 0) "今天" else "明天", onClick = onClick)
+        val isCurrent = SlotRange.pairs.indexOf(slot) == currentPair
+        FilterPill(text = EmptyRoomsSummary.slotLabel(slot), showDot = isCurrent, onClick = onClick)
+        FilterPill(
+            text = if (localCount > 0) "筛选 $localCount" else "筛选",
+            primary = localCount > 0,
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun FilterPill(
+    text: String,
+    primary: Boolean = false,
+    showDot: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (primary) AppColors.PrimarySoft else AppColors.Sel)
+            .androidClickable(onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (showDot) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (primary) AppColors.PrimaryInk else AppColors.Primary),
+            )
+        }
         Text(
             text,
-            color = if (selected) AppColors.PrimaryInk else AppColors.Ink2,
-            fontSize = 12.5.sp,
+            color = if (primary) AppColors.PrimaryInk else AppColors.Ink2,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun SectionHead(title: String, count: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(title, color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        if (count != null) {
+            Spacer(Modifier.width(5.dp))
+            Text(count, color = AppColors.Ink5, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun StarButton(
+    on: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .androidClickable(onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        LineSvgIcon(
+            pathData = LineIcons.STAR,
+            color = if (on) AppColors.Primary else AppColors.Ink4,
+            size = 17.dp,
+            strokeWidth = 1.9.dp,
+            filled = on,
+        )
+    }
+}
+
+@Composable
+private fun HomeContent(
+    buildings: List<EmptyRoomBuilding>,
+    board: List<EmptyRoomBuilding>,
+    campus: Campus,
+    favorites: EmptyRoomsFavorites,
+    onBuilding: (EmptyRoomBuilding) -> Unit,
+    onLocateRef: (EmptyRoomsRoomRef, String?) -> Unit,
+    onLocateBuildingRef: (EmptyRoomsBuildingRef) -> Unit,
+    onToggleRoom: (String, String) -> Unit,
+    onToggleBuilding: (String) -> Unit,
+) {
+    val campusRooms = favorites.rooms.filter { it.campus == campus }
+    val campusBuildings = favorites.buildings.filter { it.campus == campus }
+    val campusRecents = favorites.recents.filter { it.campus == campus }.take(3)
+
+    SectionHead("收藏与最近")
+    if (campusRooms.isEmpty() && campusBuildings.isEmpty()) {
+        HomeHintCard("还没有收藏")
+    } else {
+        FavoriteCards(
+            rooms = campusRooms,
+            buildings = campusBuildings,
+            board = board,
+            campus = campus,
+            onRoom = { ref ->
+                val floor = findRoomFloor(board, ref.building, ref.room) ?: ref.floorLabel()
+                onLocateRef(ref, floor)
+            },
+            onBuilding = onLocateBuildingRef,
+            onToggleRoom = onToggleRoom,
+            onToggleBuilding = onToggleBuilding,
+        )
+    }
+    if (campusRecents.isNotEmpty()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            campusRecents.forEach { ref ->
+                val code = board.firstOrNull { it.name == ref.building }?.let { EmptyRoomsCodes.codeOf(it) }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AppColors.Sel)
+                        .androidClickable { onLocateRef(ref, ref.floorLabel()) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    LineSvgIcon(
+                        pathData = LineIcons.CLOCK,
+                        color = AppColors.Ink4,
+                        size = 12.dp,
+                        strokeWidth = 1.8.dp,
+                    )
+                    Text(
+                        listOfNotNull(code, ref.room).joinToString(" "),
+                        color = AppColors.Ink2,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+
+    val ordered = orderBuildingsForHome(buildings, campusBuildings.map { it.building }.toSet())
+    SectionHead("按楼栋直达", "${ordered.size} 栋")
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        ordered.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                row.forEach { building ->
+                    BuildingTile(
+                        building = building,
+                        code = EmptyRoomsCodes.codeOf(building),
+                        favorite = favorites.isFavoriteBuilding(campus, building.name),
+                        onClick = { onBuilding(building) },
+                        onToggleFavorite = { onToggleBuilding(building.name) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeHintCard(text: String) {
+    val shape = RoundedCornerShape(17.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
+            .padding(horizontal = 14.dp, vertical = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = AppColors.Ink4, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun FavoriteCards(
+    rooms: List<EmptyRoomsRoomRef>,
+    buildings: List<EmptyRoomsBuildingRef>,
+    board: List<EmptyRoomBuilding>,
+    campus: Campus,
+    onRoom: (EmptyRoomsRoomRef) -> Unit,
+    onBuilding: (EmptyRoomsBuildingRef) -> Unit,
+    onToggleRoom: (String, String) -> Unit,
+    onToggleBuilding: (String) -> Unit,
+) {
+    val entries: List<Any> = rooms + buildings
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                row.forEach { entry ->
+                    when (entry) {
+                        is EmptyRoomsRoomRef -> FavoriteRoomCard(
+                            ref = entry,
+                            available = findRoomFloor(board, entry.building, entry.room) != null,
+                            onOpen = { onRoom(entry) },
+                            onToggle = { onToggleRoom(entry.building, entry.room) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        is EmptyRoomsBuildingRef -> FavoriteBuildingCard(
+                            ref = entry,
+                            available = board.any { it.name == entry.building },
+                            availableCount = board.firstOrNull { it.name == entry.building }?.roomCount,
+                            onOpen = { onBuilding(entry) },
+                            onToggle = { onToggleBuilding(entry.building) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRoomCard(
+    ref: EmptyRoomsRoomRef,
+    available: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(17.dp)
+    Column(
+        modifier
+            .cardShadow(shape, 8.dp)
+            .clip(shape)
+            .background(if (available) AppColors.PrimarySoft else AppColors.Card)
+            .border(1.dp, if (available) AppColors.Primary else AppColors.CardLine, shape)
+            .androidClickable { if (available) onOpen() }
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                ref.room,
+                color = if (available) AppColors.PrimaryInk else AppColors.Ink4,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            StarButton(
+                on = true,
+                label = "取消收藏教室 ${ref.building} ${ref.room}",
+                onClick = onToggle,
+            )
+        }
+        Text(
+            if (available) "${ref.building} · ${ref.floorLabel()}" else "${ref.building} · 本时段不空",
+            color = if (available) AppColors.Ink3 else AppColors.Ink5,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FavoriteBuildingCard(
+    ref: EmptyRoomsBuildingRef,
+    available: Boolean,
+    availableCount: Int?,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(17.dp)
+    Column(
+        modifier
+            .cardShadow(shape, 8.dp)
+            .clip(shape)
+            .background(if (available) AppColors.PrimarySoft else AppColors.Card)
+            .border(1.dp, if (available) AppColors.Primary else AppColors.CardLine, shape)
+            .androidClickable { if (available) onOpen() }
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                ref.building,
+                color = if (available) AppColors.PrimaryInk else AppColors.Ink4,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            StarButton(
+                on = true,
+                label = "取消收藏楼栋 ${ref.building}",
+                onClick = onToggle,
+            )
+        }
+        Text(
+            if (available) "空 ${availableCount ?: 0} 间" else "本时段不空",
+            color = if (available) AppColors.PrimaryInk else AppColors.Ink5,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun BuildingTile(
+    building: EmptyRoomBuilding,
+    code: String?,
+    favorite: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(17.dp)
+    Column(
+        modifier
+            .cardShadow(shape, 8.dp)
+            .clip(shape)
+            .background(if (favorite) AppColors.PrimarySoft else AppColors.Card)
+            .border(1.dp, if (favorite) AppColors.Primary else AppColors.CardLine, shape)
+            .androidClickable(onClick)
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (favorite) AppColors.Card else AppColors.Sel),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    code ?: building.name.take(1),
+                    color = if (favorite) AppColors.PrimaryInk else AppColors.Ink2,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            StarButton(
+                on = favorite,
+                label = if (favorite) "取消收藏楼栋 ${building.name}" else "收藏楼栋 ${building.name}",
+                onClick = onToggleFavorite,
+            )
+        }
+        Spacer(Modifier.height(9.dp))
+        Text(
+            building.name,
+            color = AppColors.Ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            "空 ${building.roomCount} 间",
+            color = AppColors.PrimaryInk,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SearchResults(
+    board: List<EmptyRoomBuilding>,
+    query: String,
+    campus: Campus,
+    favorites: EmptyRoomsFavorites,
+    onClear: () -> Unit,
+    onBuilding: (EmptyRoomBuilding, String?) -> Unit,
+    onRegion: (EmptyRoomBuilding, String) -> Unit,
+    onRoom: (EmptyRoomBuilding, String, String) -> Unit,
+    onToggleBuilding: (String) -> Unit,
+    onToggleRoom: (String, String) -> Unit,
+    codeOf: (EmptyRoomBuilding) -> String?,
+) {
+    val result = searchEmptyRooms(board, query)
+    if (result.isEmpty) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = 34.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("没有找到「${query.trim()}」", color = AppColors.Ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "清除搜索",
+                color = AppColors.PrimaryInk,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .androidClickable(onClear)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        return
+    }
+
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "搜索「${result.query}」· ${result.total} 处结果",
+            color = AppColors.Ink3,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            "清除",
+            color = AppColors.PrimaryInk,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) AppColors.PrimarySoft else AppColors.Card)
-                .androidClickable(onClick)
-                .padding(horizontal = 7.dp, vertical = 5.dp),
+                .androidClickable(onClear)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
         )
+    }
+
+    if (result.buildings.isNotEmpty()) {
+        SectionHead("教学楼", "${result.buildings.size}")
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            result.buildings.forEach { hit ->
+                val code = hit.code
+                val fav = favorites.isFavoriteBuilding(campus, hit.building.name)
+                ResultRow(
+                    badge = code ?: hit.building.name.take(1),
+                    title = listOfNotNull(code, hit.building.name).joinToString(" "),
+                    subtitle = "空 ${hit.building.roomCount} 间",
+                    onClick = { onBuilding(hit.building, code) },
+                    trailing = {
+                        StarButton(
+                            on = fav,
+                            label = if (fav) "取消收藏楼栋 ${hit.building.name}" else "收藏楼栋 ${hit.building.name}",
+                            onClick = { onToggleBuilding(hit.building.name) },
+                        )
+                        LineSvgIcon(
+                            pathData = LineIcons.CHEVRON_RIGHT,
+                            color = AppColors.Ink5,
+                            size = 15.dp,
+                            strokeWidth = 2.dp,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    if (result.regions.isNotEmpty()) {
+        SectionHead("楼层区域", "${result.regions.size} 处")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            result.regions.forEach { hit ->
+                RegionCard(
+                    hit = hit,
+                    favorites = favorites,
+                    campus = campus,
+                    onOpen = { onRegion(hit.building, hit.floor) },
+                    onRoom = { room -> onRoom(hit.building, hit.floor, room) },
+                    onToggleRoom = { room -> onToggleRoom(hit.building.name, room) },
+                )
+            }
+        }
+    }
+
+    if (result.rooms.isNotEmpty()) {
+        val best = result.bestRoom
+        SectionHead(
+            "教室",
+            if (result.rooms.size > 8) "${result.rooms.size}，显示前 8 间" else "${result.rooms.size}",
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            result.rooms.take(8).forEach { hit ->
+                val fav = favorites.isFavoriteRoom(campus, hit.building.name, hit.room)
+                ResultRow(
+                    badge = hit.code ?: hit.room.take(1),
+                    title = listOfNotNull(hit.code, hit.room).joinToString(" "),
+                    subtitle = "${hit.building.name} · ${hit.floor}",
+                    tag = if (hit == best) "最匹配" else null,
+                    highlighted = hit == best,
+                    onClick = { onRoom(hit.building, hit.floor, hit.room) },
+                    trailing = {
+                        StarButton(
+                            on = fav,
+                            label = if (fav) {
+                                "取消收藏教室 ${hit.building.name} ${hit.room}"
+                            } else {
+                                "收藏教室 ${hit.building.name} ${hit.room}"
+                            },
+                            onClick = { onToggleRoom(hit.building.name, hit.room) },
+                        )
+                        LineSvgIcon(
+                            pathData = LineIcons.CHEVRON_RIGHT,
+                            color = AppColors.Ink5,
+                            size = 15.dp,
+                            strokeWidth = 2.dp,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultRow(
+    badge: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit,
+    tag: String? = null,
+    highlighted: Boolean = false,
+) {
+    val shape = RoundedCornerShape(15.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (highlighted) AppColors.PrimarySoft else AppColors.Card)
+            .border(1.dp, if (highlighted) AppColors.Primary else AppColors.CardLine, shape)
+            .androidClickable(onClick)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (highlighted) AppColors.Card else AppColors.Sel),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                badge,
+                color = if (highlighted) AppColors.PrimaryInk else AppColors.Ink2,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    color = AppColors.Ink,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (tag != null) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        tag,
+                        color = AppColors.OnPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(AppColors.Primary)
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                subtitle,
+                color = AppColors.Ink4,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        trailing()
+    }
+}
+
+@Composable
+private fun RegionCard(
+    hit: EmptyRoomsRegionHit,
+    favorites: EmptyRoomsFavorites,
+    campus: Campus,
+    onOpen: () -> Unit,
+    onRoom: (String) -> Unit,
+    onToggleRoom: (String) -> Unit,
+) {
+    val shape = RoundedCornerShape(17.dp)
+    val preview = hit.rooms.take(8)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
+            .padding(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().androidClickable(onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(AppColors.PrimarySoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(hit.floor, color = AppColors.PrimaryInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${hit.building.name} · ${hit.floor}",
+                    color = AppColors.Ink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${hit.rooms.size} 间空着",
+                    color = AppColors.Ink4,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_RIGHT,
+                color = AppColors.PrimaryInk,
+                size = 16.dp,
+                strokeWidth = 2.dp,
+            )
+        }
+        Spacer(Modifier.height(9.dp))
+        preview.chunked(4).forEach { rowRooms ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+                rowRooms.forEach { room ->
+                    val fav = favorites.isFavoriteRoom(campus, hit.building.name, room)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .padding(end = 5.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (fav) AppColors.PrimarySoft else AppColors.Sel)
+                            .androidClickable { onRoom(room) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            room,
+                            color = if (fav) AppColors.PrimaryInk else AppColors.Ink2,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                repeat(4 - rowRooms.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (hit.rooms.size > preview.size) {
+            Text(
+                "查看全部 ${hit.rooms.size} 间",
+                color = AppColors.PrimaryInk,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.PrimarySoft)
+                    .androidClickable(onOpen)
+                    .padding(vertical = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocateView(
+    target: LocateTarget,
+    board: List<EmptyRoomBuilding>,
+    campus: Campus,
+    favorites: EmptyRoomsFavorites,
+    onBack: () -> Unit,
+    onFloor: (String) -> Unit,
+    onRoom: (String, String) -> Unit,
+    onToggleRoom: (String) -> Unit,
+    onToggleBuilding: () -> Unit,
+) {
+    val building = board.firstOrNull { it.name == target.building }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .androidClickable(onBack)
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_LEFT,
+                color = AppColors.PrimaryInk,
+                size = 13.dp,
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(2.dp))
+            Text("返回", color = AppColors.PrimaryInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        if (building == null) {
+            HomeHintCard("当前时段这栋楼没有空教室")
+            return@Column
+        }
+        val code = EmptyRoomsCodes.codeOf(building)
+        val floorLabel = pickLocateFloor(building.floors, target.floor)
+        val floor = building.floors.firstOrNull { it.label == floorLabel }
+
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(AppColors.PrimarySoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    code ?: building.name.take(1),
+                    color = AppColors.PrimaryInk,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                building.name,
+                color = AppColors.Ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "空 ${building.roomCount} 间",
+                color = AppColors.PrimaryInk,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            StarButton(
+                on = favorites.isFavoriteBuilding(campus, building.name),
+                label = if (favorites.isFavoriteBuilding(campus, building.name)) {
+                    "取消收藏楼栋 ${building.name}"
+                } else {
+                    "收藏楼栋 ${building.name}"
+                },
+                onClick = onToggleBuilding,
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            building.floors.forEach { option ->
+                val selected = option.label == floorLabel
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) AppColors.Primary else AppColors.Sel)
+                        .androidClickable { onFloor(option.label) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        option.label,
+                        color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
+
+        if (floor != null) {
+            val shape = RoundedCornerShape(20.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .cardShadow(shape, 8.dp)
+                    .clip(shape)
+                    .background(AppColors.Card)
+                    .border(1.dp, AppColors.CardLine, shape)
+                    .padding(14.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${building.name} ${floor.label}",
+                        color = AppColors.Ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${floor.rooms.size} 间空着",
+                        color = AppColors.Ink4,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                floor.rooms.chunked(4).forEach { rowRooms ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
+                        rowRooms.forEach { room ->
+                            val fav = favorites.isFavoriteRoom(campus, building.name, room)
+                            val isTarget = target.room == room
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .padding(end = 7.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        when {
+                                            isTarget -> AppColors.Primary
+                                            fav -> AppColors.PrimarySoft
+                                            else -> AppColors.Cell
+                                        },
+                                    )
+                                    .then(
+                                        if (fav && !isTarget) {
+                                            Modifier.border(1.5.dp, AppColors.Primary, RoundedCornerShape(12.dp))
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .androidClickable { onRoom(floor.label, room) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    room,
+                                    color = when {
+                                        isTarget -> AppColors.OnPrimary
+                                        fav -> AppColors.PrimaryInk
+                                        else -> AppColors.Ink2
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        repeat(4 - rowRooms.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (target.room != null) {
+                    val fav = favorites.isFavoriteRoom(campus, building.name, target.room)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (fav) AppColors.PrimarySoft else AppColors.Primary)
+                            .androidClickable { onToggleRoom(target.room) }
+                            .semantics {
+                                contentDescription = if (fav) "取消收藏教室 ${building.name} ${target.room}" else "收藏教室 ${building.name} ${target.room}"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (fav) "已收藏 · 点击取消" else "收藏这间教室",
+                            color = if (fav) AppColors.PrimaryInk else AppColors.OnPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -632,6 +1533,18 @@ private fun EmptyCard(view: EmptyRoomsView.Empty, onAction: () -> Unit) {
         action = view.action,
         busy = false,
         onAction = onAction,
+    )
+}
+
+@Composable
+private fun FilteredEmptyCard(onClear: () -> Unit) {
+    NoticeSurface(
+        title = "筛选后没有空教室",
+        message = "换个条件或清除筛选。",
+        actionLabel = "清除筛选",
+        action = RoomsAction.NONE,
+        busy = false,
+        onAction = onClear,
     )
 }
 
@@ -712,6 +1625,306 @@ private fun NoticeSurface(
     }
 }
 
+/** 筛选底部弹层的草稿：在弹层里改，点「应用」才回写页面并（必要时）触发一次 reload。 */
+private class RoomsFilterDraft(
+    campus: Campus,
+    dayOffset: Int,
+    selectedBand: Int?,
+    selectedPair: Int,
+    slot: SlotRange,
+    buildings: Collection<String>,
+    floors: Collection<String>,
+) {
+    var campus by mutableStateOf(campus)
+    var dayOffset by mutableStateOf(dayOffset)
+    var selectedBand by mutableStateOf(selectedBand)
+    var selectedPair by mutableStateOf(selectedPair)
+    var slot by mutableStateOf(slot)
+    val buildings = mutableStateListOf<String>().apply { addAll(buildings) }
+    val floors = mutableStateListOf<String>().apply { addAll(floors) }
+}
+
+@Composable
+private fun RoomsFilterSheet(
+    openCampus: Campus,
+    openDayOffset: Int,
+    openSelectedBand: Int?,
+    openSelectedPair: Int,
+    openSlot: SlotRange,
+    openFilter: EmptyRoomsLocalFilter,
+    buildingOptions: List<EmptyRoomBuilding>,
+    floorOptions: List<String>,
+    popups: edu.swun.aci.app.ui.app.popup.PopupController,
+    onDismiss: () -> Unit,
+    onApply: (RoomsFilterDraft) -> Unit,
+) {
+    val draft = remember {
+        RoomsFilterDraft(
+            campus = openCampus,
+            dayOffset = openDayOffset,
+            selectedBand = openSelectedBand,
+            selectedPair = openSelectedPair,
+            slot = openSlot,
+            buildings = openFilter.buildings,
+            floors = openFilter.floors,
+        )
+    }
+    val objectId = "rooms.filter"
+    val request = BottomSheetRequest(
+        objectId = objectId,
+        title = "筛选教室",
+        onDismiss = onDismiss,
+        content = {
+            FilterSection("校区") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Campus.entries.forEach { option ->
+                        DraftChip(
+                            text = option.label,
+                            selected = draft.campus == option,
+                            modifier = Modifier.weight(1f),
+                            onClick = { draft.campus = option },
+                        )
+                    }
+                }
+            }
+            FilterSection("日期") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DraftChip(
+                        text = "今天",
+                        selected = draft.dayOffset == 0,
+                        modifier = Modifier.weight(1f),
+                        onClick = { draft.dayOffset = 0 },
+                    )
+                    DraftChip(
+                        text = "明天",
+                        selected = draft.dayOffset == 1,
+                        modifier = Modifier.weight(1f),
+                        onClick = { draft.dayOffset = 1 },
+                    )
+                }
+            }
+            FilterSection("时段") {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    EmptyRoomsFilters.rows.forEachIndexed { bandIndex, row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            row.forEach { choice ->
+                                val isBand = choice.isBand
+                                val selected = if (isBand) {
+                                    draft.selectedBand == bandIndex
+                                } else {
+                                    draft.selectedBand == null && draft.slot == choice.range
+                                }
+                                DraftChip(
+                                    text = choice.label,
+                                    selected = selected,
+                                    modifier = Modifier.weight(if (isBand) 1.1f else 1f),
+                                    onClick = {
+                                        if (isBand) {
+                                            draft.selectedBand = bandIndex
+                                            draft.slot = SlotRange.halfDays[bandIndex]
+                                        } else {
+                                            draft.selectedBand = null
+                                            draft.selectedPair = choice.index
+                                            draft.slot = choice.range
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (buildingOptions.isNotEmpty()) {
+                FilterSection("教学楼") {
+                    var rowBuildings = buildingOptions
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowBuildings.chunked(2).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { building ->
+                                    val selected = building.name in draft.buildings
+                                    DraftChip(
+                                        text = building.name,
+                                        selected = selected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            if (selected) draft.buildings.remove(building.name)
+                                            else draft.buildings.add(building.name)
+                                        },
+                                    )
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            if (floorOptions.isNotEmpty()) {
+                FilterSection("楼层") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        floorOptions.forEach { floor ->
+                            val selected = floor in draft.floors
+                            DraftChip(
+                                text = floor,
+                                selected = selected,
+                                onClick = {
+                                    if (selected) draft.floors.remove(floor) else draft.floors.add(floor)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        actions = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SheetButton(
+                    text = "取消",
+                    primary = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        popups.dismiss(objectId)
+                        onDismiss()
+                    },
+                )
+                SheetButton(
+                    text = "应用",
+                    primary = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        popups.dismiss(objectId)
+                        onApply(draft)
+                        onDismiss()
+                    },
+                )
+            }
+        },
+    )
+    SideEffect { popups.show(request) }
+    DisposableEffect(objectId) {
+        onDispose { popups.dismiss(objectId) }
+    }
+}
+
+@Composable
+private fun FilterSection(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(title, color = AppColors.Ink4, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.height(7.dp))
+        content()
+    }
+}
+
+@Composable
+private fun DraftChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text,
+        color = if (selected) AppColors.OnPrimary else AppColors.Ink3,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) AppColors.Primary else AppColors.Sel)
+            .androidClickable(onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun SheetButton(
+    text: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (primary) AppColors.Primary else AppColors.Sel)
+            .androidClickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (primary) AppColors.OnPrimary else AppColors.Ink2,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun RoomsRoomSheet(
+    target: SheetRoom,
+    campus: Campus,
+    roomExists: Boolean,
+    isFavorite: Boolean,
+    popups: edu.swun.aci.app.ui.app.popup.PopupController,
+    onDismiss: () -> Unit,
+    onToggleFavorite: () -> Unit,
+) {
+    val objectId = "rooms.room.${target.building}.${target.room}"
+    val request = BottomSheetRequest(
+        objectId = objectId,
+        title = "${target.building} ${target.room}",
+        onDismiss = onDismiss,
+        content = {
+            Text(
+                "${campus.label}校区 · ${target.floor}",
+                color = AppColors.Ink4,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (roomExists) AppColors.OkBg else AppColors.WarnBg)
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (roomExists) AppColors.Ok else AppColors.Warn),
+                )
+                Text(
+                    if (roomExists) "当前时段空着" else "当前时段不在空教室列表",
+                    color = if (roomExists) AppColors.OkInk else AppColors.WarnInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            SheetButton(
+                text = if (isFavorite) "已收藏 · 点击取消" else "收藏这间教室",
+                primary = !isFavorite,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onToggleFavorite,
+            )
+        },
+    )
+    SideEffect { popups.show(request) }
+    DisposableEffect(objectId) {
+        onDispose { popups.dismiss(objectId) }
+    }
+}
+
 @Composable
 private fun SkeletonCards() {
     val transition = rememberInfiniteTransition(label = "rooms-skeleton")
@@ -724,35 +1937,24 @@ private fun SkeletonCards() {
         ),
         label = "rooms-skeleton-alpha",
     )
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        repeat(3) { index ->
-            val shape = RoundedCornerShape(18.dp)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(AppColors.Card)
-                    .border(1.dp, AppColors.CardLine, shape)
-                    .padding(14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SkeletonBar(width = if (index == 1) 64.dp else 86.dp, alpha = alpha)
-                    Spacer(Modifier.weight(1f))
-                    SkeletonBar(width = 48.dp, alpha = alpha)
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text("收藏与最近", color = AppColors.Ink5, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            repeat(2) {
+                SkeletonTile(alpha = alpha, modifier = Modifier.weight(1f))
+            }
+        }
+        Text(
+            "按楼栋直达",
+            color = AppColors.Ink5,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(top = 7.dp),
+        )
+        repeat(2) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 repeat(2) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SkeletonBar(width = 24.dp, alpha = alpha)
-                        Spacer(Modifier.width(12.dp))
-                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            repeat(4) {
-                                SkeletonBar(width = 0.dp, alpha = alpha, modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
+                    SkeletonTile(alpha = alpha, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -760,12 +1962,39 @@ private fun SkeletonCards() {
 }
 
 @Composable
-private fun SkeletonBar(width: androidx.compose.ui.unit.Dp, alpha: Float, modifier: Modifier = Modifier) {
-    Box(
+private fun SkeletonTile(alpha: Float, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(17.dp)
+    Column(
         modifier
-            .then(if (width > 0.dp) Modifier.width(width) else Modifier)
-            .height(11.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBar(alpha = alpha, width = 36.dp, height = 36.dp, radius = 11.dp)
+            Spacer(Modifier.weight(1f))
+            SkeletonBar(alpha = alpha, width = 22.dp, height = 22.dp, radius = 8.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        SkeletonBar(alpha = alpha, width = 64.dp, height = 13.dp)
+        Spacer(Modifier.height(7.dp))
+        SkeletonBar(alpha = alpha, width = 46.dp, height = 10.dp)
+    }
+}
+
+@Composable
+private fun SkeletonBar(
+    alpha: Float,
+    width: androidx.compose.ui.unit.Dp,
+    height: androidx.compose.ui.unit.Dp = 11.dp,
+    radius: androidx.compose.ui.unit.Dp = 5.dp,
+) {
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .clip(RoundedCornerShape(radius))
             .graphicsLayer { this.alpha = alpha }
             .background(AppColors.Sel),
     )

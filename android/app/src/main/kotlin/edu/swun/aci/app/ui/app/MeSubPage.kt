@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,11 +49,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
+import edu.swun.aci.app.R
 import edu.swun.aci.app.update.UpdateCheckPhase
 import edu.swun.aci.app.update.UpdateUiState
 import edu.swun.aci.app.ui.app.popup.DialogRequest
@@ -410,11 +417,22 @@ fun AppearanceSubContent(
 }
 
 /**
+ * 关于页展示的公开链接：只在这里收口，避免地址散落在界面各处。
+ */
+object AboutLinks {
+    const val REPO_URL = "https://github.com/a-RunShine/hehe-mingda"
+    const val AUTHOR_URL = "https://github.com/a-RunShine"
+}
+
+/**
  * 「关于」正文。主界面和截图夹具共用这一份，避免弹窗和二级页各写一套。
  *
- * 课表行用当前学期名；还没登录就写「未登录」。不写死人名。
+ * 顶部是应用标识区（图标、应用名、版本与一句话定位）；下面依次是
+ * 链接与更新、默认折起的隐私与免责说明、底部克制的支持与重置操作。
+ * 课表用当前学期名；还没登录就写「未登录」。不写死人名。
  * 版本只拼调用方传来的 [versionName]（主界面来自 BuildConfig.VERSION_NAME）。
  * 应用名与桌面图标名共用 [AppIdentity.DISPLAY_NAME]，不另写一份字面量。
+ * 外部链接交给 [onOpenUrl] 打开（主界面走系统浏览器）。
  */
 @Composable
 fun AboutSubContent(
@@ -428,23 +446,36 @@ fun AboutSubContent(
     update: UpdateUiState = UpdateUiState(),
     onCheckUpdate: () -> Unit = {},
     onReportIssue: (() -> Unit)? = null,
+    /** 打开外部链接（GitHub 仓库 / 作者主页）；默认空实现，旧调用点无需改动。 */
+    onOpenUrl: (String) -> Unit = {},
 ) {
     val popups = LocalPopupController.current
     // 关闭确认框后焦点回到这一行；它比弹窗活得久，进入弹窗之前就记住。
     val logoutFocus = remember { FocusRequester() }
+    var privacyExpanded by rememberSaveable { mutableStateOf(false) }
     val timetable = if (loggedIn && termName.isNotBlank()) termName else "未登录"
     val newVersion = update.available
     val checking = update.phase == UpdateCheckPhase.CHECKING
     val updateTone = updateRowTone(update, Palettes.current)
     SubGap(14)
+    AboutHeader(
+        versionName = versionName,
+        newVersion = newVersion?.versionName,
+        timetable = timetable,
+    )
+    SubSection("链接与更新")
     SubCard {
-        SubInfoRow("应用", AppIdentity.DISPLAY_NAME)
-        SubInfoRow(
-            "版本",
-            if (newVersion != null) "v$versionName · 有新版本" else "v$versionName",
-            warn = newVersion != null,
+        SubRow(
+            title = "GitHub 仓库",
+            subtitle = "github.com/a-RunShine/hehe-mingda",
+            onClick = { onOpenUrl(AboutLinks.REPO_URL) },
+        ) { SubChevron() }
+        SubRow(
+            title = "作者主页",
+            subtitle = "github.com/a-RunShine",
             divider = true,
-        )
+            onClick = { onOpenUrl(AboutLinks.AUTHOR_URL) },
+        ) { SubChevron() }
         SubRow(
             title = "检查更新",
             subtitle = updateTone.label,
@@ -453,36 +484,72 @@ fun AboutSubContent(
             onClick = if (checking) null else onCheckUpdate,
             trailing = if (checking) null else ({ SubChevron() }),
         )
-        SubInfoRow("课表", timetable, divider = true)
-        SubInfoRow("作息", "民大时间表 · 每天 11 节", divider = true)
-        SubInfoRow("课表来源", "教务系统", divider = true)
     }
-    SubNote(
-        "面向西南民族大学学生的课表与签到辅助工具，不是学校官方应用。" +
-            "课表来自你本人登录教务后的同步，以教务系统公布的为准。" +
-            "健康分、坐牢指数这些统计不构成医学或学业评价。\n\n" +
-            "凭据用 Android Keystore + Tink 加密后只保存在本机；" +
-            "课表、设置与记录同样只在本机，不上传任何服务器，没有统计，也没有广告。",
-    )
-    SubGap(8)
+    SubSection("隐私与免责")
     SubCard {
-        AboutLinkRow("重新阅读使用须知", AppColors.PrimaryInk, onClick = onReadNotice)
-        AboutLinkRow(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = AppColors.PressRipple),
+                    onClick = { privacyExpanded = !privacyExpanded },
+                )
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("隐私与免责说明", color = AppColors.Ink, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "非学校官方 · 凭据只存本机 · 无上传 / 统计 / 广告",
+                    color = AppColors.Ink3,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                if (privacyExpanded) "收起" else "展开",
+                color = AppColors.NavActive,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        if (privacyExpanded) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+            Text(
+                "面向西南民族大学学生的课表与签到辅助工具，不是学校官方应用。" +
+                    "课表来自你本人登录教务后的同步，以教务系统公布的为准。" +
+                    "健康分、坐牢指数这些统计不构成医学或学业评价。\n\n" +
+                    "凭据用 Android Keystore + Tink 加密后只保存在本机；" +
+                    "课表、设置与记录同样只在本机，不上传任何服务器，没有统计，也没有广告。",
+                color = AppColors.Ink3,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+            )
+        }
+    }
+    SubSection("支持与重置")
+    SubCard {
+        AboutActionRow("重新阅读使用须知", AppColors.Ink2, onClick = onReadNotice)
+        AboutActionRow(
             "重新看功能引导",
-            AppColors.PrimaryInk,
+            AppColors.Ink2,
             divider = true,
             onClick = onReplayGuide,
         )
         if (onReportIssue != null) {
-            AboutLinkRow(
+            AboutActionRow(
                 "上报问题",
-                AppColors.PrimaryInk,
+                AppColors.Ink2,
                 divider = true,
                 onClick = onReportIssue,
             )
         }
         if (loggedIn) {
-            AboutLinkRow(
+            AboutActionRow(
                 "清除本机凭据并退出登录",
                 AppColors.Bad,
                 divider = true,
@@ -508,7 +575,65 @@ fun AboutSubContent(
 }
 
 @Composable
-private fun AboutLinkRow(
+private fun AboutHeader(
+    versionName: String,
+    newVersion: String?,
+    timetable: String,
+) {
+    SubCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.swun_app_icon),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, AppColors.CardLine, RoundedCornerShape(16.dp)),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    AppIdentity.DISPLAY_NAME,
+                    color = AppColors.Ink,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                )
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("v$versionName", color = AppColors.Ink3, fontSize = 12.5.sp)
+                    if (newVersion != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "有新版本",
+                            color = AppColors.Warn,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Text(
+                "面向西南民族大学学生的课表与签到辅助工具，不是学校官方应用。",
+                color = AppColors.Ink2,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text("当前课表 · $timetable", color = AppColors.Ink3, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun AboutActionRow(
     title: String,
     color: Color,
     divider: Boolean = false,

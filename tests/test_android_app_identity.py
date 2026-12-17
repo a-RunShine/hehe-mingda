@@ -312,9 +312,10 @@ def _widget_sheet_problem(files: dict) -> list[str]:
 
 def _about_row_problem(files: dict) -> list[str]:
     about = strip_comments(files.get("MeSubPage.kt", ""))
-    if re.search(r'SubInfoRow\(\s*"应用"\s*,\s*AppIdentity\.DISPLAY_NAME\b', about):
+    header = re.search(r"private fun AboutHeader\((.*?)\)\s*\{(.*?)\n\}", about, re.S)
+    if header and re.search(r"Text\(\s*AppIdentity\.DISPLAY_NAME\b", header.group(2)):
         return []
-    return ['关于页没有新增 SubInfoRow("应用", AppIdentity.DISPLAY_NAME)']
+    return ["关于页顶部标识区没有用 AppIdentity.DISPLAY_NAME 展示应用名"]
 
 
 def _display_bad(mutator) -> dict:
@@ -445,8 +446,8 @@ DISPLAY_RULES = [
                 f.__setitem__(
                     "MeSubPage.kt",
                     f["MeSubPage.kt"].replace(
-                        'SubInfoRow("应用", AppIdentity.DISPLAY_NAME)',
-                        'SubInfoRow("应用", "民大,Hehe")', 1)),
+                        "Text(\n                    AppIdentity.DISPLAY_NAME,",
+                        "Text(\n                    \"民大,Hehe\",", 1)),
                 _append_reference(f, "MeSubPage.kt"),
             )),
         expected="关于页",
@@ -814,7 +815,8 @@ def test_显示名守门能抓到渠道显示名没带应用名():
 def test_显示名守门能抓到关于页删掉应用名一行():
     files = _display_files()
     files["MeSubPage.kt"] = files["MeSubPage.kt"].replace(
-        'SubInfoRow("应用", AppIdentity.DISPLAY_NAME)', 'SubInfoRow("版本", "v")', 1
+        "Text(\n                    AppIdentity.DISPLAY_NAME,",
+        "Text(\n                    \"民大,Hehe\",", 1
     )
     problems = display_name_problems(files)
     assert any("关于页" in p for p in problems), problems

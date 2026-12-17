@@ -238,4 +238,58 @@ class ScheduleWeekMotionTest {
         assertTrue(liveBadgesVisible(isPreviewingOtherTerm = false))
         assertFalse(liveBadgesVisible(isPreviewingOtherTerm = true))
     }
+
+    @Test
+    fun `回到本周仅在读学期且查看周不是本周时可见`() {
+        assertTrue(
+            "在读学期、查看第 7 周、本周是第 5 周：应显示",
+            returnToCurrentWeekVisible(isPreviewingOtherTerm = false, week = 7, currentWeek = 5),
+        )
+        assertFalse(
+            "已经在本周：不占位置",
+            returnToCurrentWeekVisible(isPreviewingOtherTerm = false, week = 5, currentWeek = 5),
+        )
+        assertFalse(
+            "预览其他学期：本周不适用，应隐藏",
+            returnToCurrentWeekVisible(isPreviewingOtherTerm = true, week = 7, currentWeek = -1),
+        )
+        assertFalse(
+            "预览其他学期即使传了本周周次也应隐藏",
+            returnToCurrentWeekVisible(isPreviewingOtherTerm = true, week = 7, currentWeek = 5),
+        )
+    }
+
+    @Test
+    fun `周次索引覆盖 1 到 maxWeek 且标出本周与当前查看`() {
+        val entries = weekPickerEntries(
+            maxWeek = 18,
+            viewingWeek = 7,
+            currentWeek = 5,
+            isPreviewingOtherTerm = false,
+        )
+        assertEquals("周次索引应覆盖 1..maxWeek", (1..18).toList(), entries.map { it.week })
+        assertEquals("只有本周带本周徽标", listOf(5), entries.filter { it.isCurrentWeek }.map { it.week })
+        assertEquals("只有查看周带当前查看徽标", listOf(7), entries.filter { it.isViewing }.map { it.week })
+
+        // 查看周越界夹到范围内；maxWeek 至少 1 周。
+        val clamped = weekPickerEntries(maxWeek = 18, viewingWeek = 99, currentWeek = -1, isPreviewingOtherTerm = true)
+        assertEquals(18, clamped.last().week)
+        assertTrue("预览其他学期不标本周", clamped.none { it.isCurrentWeek })
+        assertEquals("查看周越界夹到末周", listOf(18), clamped.filter { it.isViewing }.map { it.week })
+        assertEquals(1, weekPickerEntries(maxWeek = 0, viewingWeek = 1, currentWeek = -1, isPreviewingOtherTerm = true).size)
+    }
+
+    @Test
+    fun `翻周 pager 灵敏度为 22% 阈值且单次最多翻一周`() {
+        assertEquals(0.22f, ScheduleWeekMotionTokens.PagerSnapPositionalThreshold, 0.0001f)
+        assertEquals(1, ScheduleWeekMotionTokens.PagerSnapDistanceAtMost)
+        assertTrue(
+            "阈值应低于 Compose 默认的 0.5",
+            ScheduleWeekMotionTokens.PagerSnapPositionalThreshold < 0.5f,
+        )
+        assertEquals(0.85f, ScheduleWeekMotionTokens.PagerSnapDampingRatio, 0.0001f)
+        assertEquals(700f, ScheduleWeekMotionTokens.PagerSnapStiffness, 0.0001f)
+        assertEquals(4, WEEK_PICKER_COLUMNS)
+        assertEquals("schedule.week-picker", SCHEDULE_WEEK_PICKER_OBJECT_ID)
+    }
 }

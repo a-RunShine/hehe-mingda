@@ -46,8 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.toneFor
 import edu.swun.aci.app.ui.app.cardShadow
-import edu.swun.aci.app.ui.app.courseColor
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.calendar.CalendarBoard
 import edu.swun.aci.campus.calendar.CalendarDayDetail
@@ -667,13 +667,7 @@ private fun CourseRow(row: CalendarCourseView) {
                 Modifier
                     .size(5.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(
-                        courseColor(
-                            row.name,
-                            0.55f,
-                            AppColors.CourseBlock.swatchLightness,
-                        ),
-                    ),
+                    .background(AppColors.CourseTones.toneFor(row.name).swatch),
             )
             Text(
                 row.name,

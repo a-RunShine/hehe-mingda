@@ -82,6 +82,15 @@ class UiPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_WEEKEND, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_WEEKEND, value).apply()
 
+    /**
+     * 课表是否隐藏非本周的淡化课程（「课表配置」与课表顶栏的快捷开关共用）。
+     *
+     * 默认显示；只影响课表页的显示，不参与签到判定。
+     */
+    var hideNonCurrentWeek: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_NON_CURRENT_WEEK, DEFAULT_HIDE_NON_CURRENT_WEEK)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_NON_CURRENT_WEEK, value).apply()
+
     /** 洞察统计天数（原型 `TCFG.days`，只在 5 / 7 两个口径里选）。 */
     var insightDays: Int
         get() = prefs.getInt(KEY_INSIGHT_DAYS, 7)
@@ -150,6 +159,8 @@ class UiPreferences(context: Context) {
     }
 
     companion object {
+        /** 默认显示非本周课程（#53）。 */
+        const val DEFAULT_HIDE_NON_CURRENT_WEEK: Boolean = false
         private const val FILE_NAME = "swun_ui_prefs"
         private const val KEY_ONBOARDED = "onboarded"
         private const val KEY_MAX_WEEK = "max_week"
@@ -160,6 +171,7 @@ class UiPreferences(context: Context) {
         private const val KEY_STUDENT_CLASS = "student_class"
         private const val KEY_APPEARANCE = "appearance"
         private const val KEY_SHOW_WEEKEND = "show_weekend"
+        private const val KEY_HIDE_NON_CURRENT_WEEK = "hide_non_current_week"
         private const val KEY_INSIGHT_DAYS = "insight_days"
         private const val KEY_COURSE_OVERRIDES = "course_overrides"
         private const val KEY_SCORE_REMINDER_TERM_ID = "score_reminder_term_id"

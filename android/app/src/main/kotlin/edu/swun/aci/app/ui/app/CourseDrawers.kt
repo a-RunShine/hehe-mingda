@@ -192,7 +192,7 @@ private fun CourseArchiveHeader(course: CourseScheduleItem) {
                 .width(4.dp)
                 .height(22.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(courseColor(course.kcm, 0.52f, AppColors.CourseBlock.swatchLightness)),
+                .background(AppColors.CourseTones.toneFor(course.kcm).swatch),
         )
         Text(
             course.kcm,

@@ -522,6 +522,8 @@ class MainActivity : ComponentActivity() {
     private var termCatalogLoaded by mutableStateOf(false)
     /** 正在拉取的浏览学期协程：切学期 / 刷新时取消上一轮。 */
     private var browsingJob: kotlinx.coroutines.Job? = null
+    /** 课表配置 / 课表顶栏 · 隐藏非本周课程（默认显示）。 */
+    private var hideNonCurrentWeekState by mutableStateOf(false)
     /** 洞察配置 · 统计天数（5 / 7，原型 `TCFG.days`）。 */
     private var insightDaysState by mutableStateOf(7)
     /** 通知点击 / 「去验证」要求打开晚打卡详情；根部弹层打开后清掉。 */
@@ -723,6 +725,7 @@ class MainActivity : ComponentActivity() {
         studentNameState = uiPrefs.studentName
         studentClassState = uiPrefs.studentClass
         showWeekendState = uiPrefs.showWeekend
+        hideNonCurrentWeekState = uiPrefs.hideNonCurrentWeek
         scoreReminderTermIdState = uiPrefs.scoreReminderTermId
         insightDaysState = uiPrefs.insightDays.takeIf { it == 5 || it == 7 } ?: 7
         courseOverridesState = parseCourseOverrides(uiPrefs.courseOverrides)
@@ -967,6 +970,12 @@ class MainActivity : ComponentActivity() {
                 else -> maxWeekState
             }
             browsingWeekState = week.coerceIn(1, maxWeek.coerceAtLeast(1))
+        }
+
+        override fun onToggleHideNonCurrentWeek() {
+            val next = !hideNonCurrentWeekState
+            hideNonCurrentWeekState = next
+            uiPrefs.hideNonCurrentWeek = next
         }
 
         override fun onToggleDuty(enabled: Boolean) {
@@ -2052,6 +2061,7 @@ class MainActivity : ComponentActivity() {
                 permGranted = grantedPermissionCount(),
                 duty = dutyModel,
                 showWeekend = showWeekendState,
+                hideNonCurrentWeek = hideNonCurrentWeekState,
                 insightDays = insightDaysState,
                 courseOverrides = courseOverridesState,
                 widgetInventory = widgetInventoryState,
@@ -3828,17 +3838,28 @@ class MainActivity : ComponentActivity() {
      */
     @Composable
     private fun TConfigSubContent(open: (MeSub) -> Unit) {
-        val dirty = !showWeekendState
+        val dirty = !showWeekendState || hideNonCurrentWeekState
         SubSection("课表显示") {
             SubSectionAction("恢复默认", active = dirty) {
                 showWeekendState = true
                 uiPrefs.showWeekend = true
+                hideNonCurrentWeekState = false
+                uiPrefs.hideNonCurrentWeek = false
             }
         }
         SubCard {
             SubSwitchRow("显示周末", checked = showWeekendState) {
                 showWeekendState = it
                 uiPrefs.showWeekend = it
+            }
+            SubSwitchRow(
+                title = "隐藏非本周课程",
+                subtitle = "默认显示；打开后课表只留下本周要上的课",
+                checked = hideNonCurrentWeekState,
+                divider = true,
+            ) {
+                hideNonCurrentWeekState = it
+                uiPrefs.hideNonCurrentWeek = it
             }
         }
 

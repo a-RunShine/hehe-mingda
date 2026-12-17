@@ -10,7 +10,7 @@ After a verified login the `首页` tab shows a greeting, two independent duty h
 - `home-dock` shows the five quick entries `校车` / `空教室` / `成绩` / `校历` / `一卡通` (`待接入` stub shows a light toast only).
 - `home-today` lists `今日课表` rows; tapping a row opens `这一节的签到进度`.
 - `home-warnings` shows the fixed `去处理 ›` warning slot and `待处理提醒 · 共 N 项` sheet.
-- `schedule-week` shows `课表`, `第 N 周`, week arrows `‹` / `›` and the `空教室` capsule; tapping a course opens `课程档案`.
+- `schedule-week` shows `课表`, `第 N 周`, week arrows `‹` / `›`, the `隐藏非本周课程` / `显示非本周课程` top-bar icon and the `空教室` capsule; swiping or tapping the arrows moves to the neighbouring week; tapping a course opens `课程档案`.
 - `sign-failure-entry` shows `没签上` on course rows and the shared failure popup.
 
 ## How to get to it (user POV)

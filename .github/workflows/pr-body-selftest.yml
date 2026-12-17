@@ -1,0 +1,49 @@
+name: PR body selftest
+
+# 只跑 PR 正文检查脚本自己的最小单测，不触发安卓构建。
+# 只在检查脚本、自测、自测包装脚本或这两个工作流变动时运行。
+on:
+  pull_request:
+    paths:
+      - scripts/check_pr_body.py
+      - scripts/run_pr_body_selftest.py
+      - tests/test_check_pr_body.py
+      - .github/workflows/pr-body.yml
+      - .github/workflows/pr-body-selftest.yml
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/check_pr_body.py
+      - scripts/run_pr_body_selftest.py
+      - tests/test_check_pr_body.py
+      - .github/workflows/pr-body.yml
+      - .github/workflows/pr-body-selftest.yml
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: PR 正文检查自测
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install test deps
+        run: python -m pip install -r requirements.txt
+
+      # 除退出码外还要求输出里出现 `N passed`：脚本导入期 sys.exit(0) 时退出码也是 0，
+      # 但一条测试都没跑；包装脚本会把这种假通过判红。
+      - name: 运行 PR 正文检查自测
+        run: python scripts/run_pr_body_selftest.py

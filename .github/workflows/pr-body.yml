@@ -1,0 +1,44 @@
+name: PR body
+
+# 独立轻量工作流：只校验 PR 正文模板，不触发安卓构建。
+# 触发 opened/edited/synchronize/reopened，所以改正文也会重新校验。
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-body:
+    name: PR 正文
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # 只检出 base 分支的提交，执行 base 分支上已经合并、经过评审的检查脚本：
+      # PR 自己改坏或替换 scripts/check_pr_body.py 也无法绕过这项检查。
+      # 不使用 pull_request_target，不保留凭据，fork PR 拿不到写权限。
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      # 正文从只读事件载荷落到临时文件，不让正文经过 shell 插值，也不读 PR 分支里的任何文件。
+      - name: 校验 PR 正文模板
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/check_pr_body.py ]; then
+            echo "错误：base 分支缺少 scripts/check_pr_body.py，无法校验 PR 正文。" >&2
+            exit 1
+          fi
+          body="$RUNNER_TEMP/pr-body.md"
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body"
+          python3 scripts/check_pr_body.py --file "$body"

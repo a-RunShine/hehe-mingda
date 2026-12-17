@@ -332,7 +332,12 @@ fun SubPickRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(value, color = AppColors.Ink3, fontSize = 13.sp)
             Spacer(Modifier.width(4.dp))
-            Text("›", color = AppColors.Ink5, fontSize = 14.sp)
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_RIGHT,
+                color = AppColors.Ink5,
+                size = 14.dp,
+                strokeWidth = 1.8.dp,
+            )
         }
     }
 }
@@ -634,14 +639,14 @@ fun SubInfoRow(label: String, value: String, warn: Boolean = false, divider: Boo
     }
 }
 
-/** 行尾的「›」（原型 `.ch`）：能点进去的行都要有，缺了整行读起来像纯文本。 */
+/** 行尾的矢量折角（原型 `.ch`）：能点进去的行都要有，缺了整行读起来像纯文本。 */
 @Composable
 fun SubChevron() {
-    Text(
-        "›",
+    LineSvgIcon(
+        pathData = LineIcons.CHEVRON_RIGHT,
         color = AppColors.Ink5,
-        fontSize = 15.sp,
-        fontWeight = FontWeight.Normal,
+        size = 15.dp,
+        strokeWidth = 1.8.dp,
         modifier = Modifier.padding(start = 6.dp),
     )
 }

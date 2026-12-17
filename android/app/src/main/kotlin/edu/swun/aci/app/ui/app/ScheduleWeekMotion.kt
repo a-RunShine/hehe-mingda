@@ -26,7 +26,7 @@ object ScheduleWeekMotionTokens {
     const val TitleRollFraction: Float = 1f
 
     /** 周次标题固定裁剪容器的高度（dp）。 */
-    const val TitleHeightDp: Float = 22f
+    const val TitleHeightDp: Float = 24f
 
     /** 顶栏「隐藏非本周课程」图标切换的 Crossfade 时长。 */
     const val QuickToggleCrossfadeMs: Int = 180

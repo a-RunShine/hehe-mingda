@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -256,23 +257,59 @@ fun ScheduleScreen(
     }
 
     Column(Modifier.fillMaxSize().background(AppColors.Page).statusBarsPadding()) {
+        if (isPreviewingOtherTerm) {
+            PreviewOtherTermBanner(
+                termLabel = headerTerm,
+                onClick = onReturnActiveTerm,
+            )
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("课表", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            // 左侧主标题组：‹ 第 X 周 ⌄ ›；学期胶囊紧贴在下一行。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeekArrow("‹", week > 1) { onWeekChange(week - 1) }
+                Spacer(Modifier.width(6.dp))
+                RollingWeekTitle(
+                    week = week,
+                    continuousPosition = continuousWeekPosition,
+                    maxWeek = safeMaxWeek,
+                    reducedMotion = reducedMotion,
+                    onClick = {
+                        popups.show(
+                            scheduleWeekPickerRequest(
+                                maxWeek = safeMaxWeek,
+                                viewingWeek = week,
+                                currentWeek = if (isPreviewingOtherTerm) -1 else currentWeek,
+                                isPreviewingOtherTerm = isPreviewingOtherTerm,
+                                onSelect = { picked ->
+                                    popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID)
+                                    if (!isPreviewingOtherTerm && picked == currentWeek) {
+                                        onJumpToday()
+                                    } else {
+                                        onWeekChange(picked)
+                                    }
+                                },
+                                onDismiss = { popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID) },
+                            ),
+                        )
+                    },
+                )
+                Spacer(Modifier.width(6.dp))
+                WeekArrow("›", week < safeMaxWeek) { onWeekChange(week + 1) }
+            }
             Spacer(Modifier.weight(1f))
-            if (headerTerm.isNotBlank()) {
-                if (onOpenTermPicker != null) {
-                    TermPill(
-                        label = headerTerm,
-                        previewing = isPreviewingOtherTerm,
-                        onClick = onOpenTermPicker,
-                    )
-                } else {
-                    Text(headerTerm, color = AppColors.Ink3, fontSize = 12.5.sp, maxLines = 1)
-                }
-                Spacer(Modifier.width(8.dp))
+            // 右侧操作组：回到本周（仅非本周出现）+ 隐藏非本周 + 空教室。
+            if (returnToCurrentWeekVisible(
+                    isPreviewingOtherTerm = isPreviewingOtherTerm,
+                    week = week,
+                    currentWeek = currentWeek,
+                )
+            ) {
+                ReturnToCurrentWeekPill(onClick = onJumpToday)
+                Spacer(Modifier.width(6.dp))
             }
             if (onToggleHideNonCurrentWeek != null) {
                 HideNonCurrentWeekToggle(
@@ -285,57 +322,24 @@ fun ScheduleScreen(
             EmptyRoomsCapsule(onClick = onOpenEmptyRooms)
         }
 
-        if (isPreviewingOtherTerm) {
-            PreviewOtherTermBanner(
-                termLabel = headerTerm,
-                onClick = onReturnActiveTerm,
-            )
+        if (headerTerm.isNotBlank()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (onOpenTermPicker != null) {
+                    TermPill(
+                        label = headerTerm,
+                        previewing = isPreviewingOtherTerm,
+                        onClick = onOpenTermPicker,
+                    )
+                } else {
+                    Text(headerTerm, color = AppColors.Ink3, fontSize = 12.5.sp, maxLines = 1)
+                }
+            }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RollingWeekTitle(
-                week = week,
-                continuousPosition = continuousWeekPosition,
-                maxWeek = safeMaxWeek,
-                reducedMotion = reducedMotion,
-                onClick = {
-                    popups.show(
-                        scheduleWeekPickerRequest(
-                            maxWeek = safeMaxWeek,
-                            viewingWeek = week,
-                            currentWeek = if (isPreviewingOtherTerm) -1 else currentWeek,
-                            isPreviewingOtherTerm = isPreviewingOtherTerm,
-                            onSelect = { picked ->
-                                popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID)
-                                if (!isPreviewingOtherTerm && picked == currentWeek) {
-                                    onJumpToday()
-                                } else {
-                                    onWeekChange(picked)
-                                }
-                            },
-                            onDismiss = { popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID) },
-                        ),
-                    )
-                },
-            )
-            Spacer(Modifier.weight(1f))
-            if (returnToCurrentWeekVisible(
-                    isPreviewingOtherTerm = isPreviewingOtherTerm,
-                    week = week,
-                    currentWeek = currentWeek,
-                )
-            ) {
-                ReturnToCurrentWeekPill(onClick = onJumpToday)
-                Spacer(Modifier.width(6.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                WeekArrow("‹", week > 1) { onWeekChange(week - 1) }
-                WeekArrow("›", week < safeMaxWeek) { onWeekChange(week + 1) }
-            }
-        }
+        Spacer(Modifier.height(10.dp))
 
         when {
             syncing -> ScheduleEmpty("正在同步课表", "请稍后，同步完成后这里就是本学期课表")
@@ -437,17 +441,17 @@ private fun WeekTitleText(week: Int) {
         Text(
             "第 $week 周",
             color = AppColors.Ink,
-            fontSize = 14.sp,
-            lineHeight = 18.sp,
+            fontSize = 17.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
         )
         Text(
             "⌄",
-            color = AppColors.Ink4,
-            fontSize = 12.sp,
-            lineHeight = 14.sp,
+            color = AppColors.Ink3,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 4.dp),
         )
@@ -482,10 +486,17 @@ private fun TermPill(
 ) {
     Row(
         modifier = Modifier
+            .widthIn(max = 260.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (previewing) AppColors.PrimarySoft else AppColors.Raised)
+            .border(
+                width = 1.dp,
+                color = if (previewing) AppColors.Primary else AppColors.Line,
+                shape = RoundedCornerShape(999.dp),
+            )
+            .semantics { contentDescription = "切换学期：$label" }
             .androidClickable(onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -494,14 +505,17 @@ private fun TermPill(
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             softWrap = false,
+            modifier = Modifier.weight(1f, fill = false),
         )
         Text(
-            "›",
-            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink4,
-            fontSize = 12.sp,
+            "▾",
+            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink3,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 2.dp),
+            modifier = Modifier.padding(start = 3.dp),
         )
     }
 }

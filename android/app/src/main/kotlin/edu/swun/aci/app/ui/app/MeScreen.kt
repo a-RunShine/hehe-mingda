@@ -287,10 +287,11 @@ private fun MeToggleRow(
             color = AppColors.Ink3,
             fontSize = 13.sp,
         )
-        Text(
-            if (expanded) "⌄" else "›",
+        LineSvgIcon(
+            pathData = if (expanded) LineIcons.CHEVRON_DOWN else LineIcons.CHEVRON_RIGHT,
             color = AppColors.Chevron,
-            fontSize = 16.sp,
+            size = 16.dp,
+            strokeWidth = 1.8.dp,
             modifier = Modifier.padding(start = 6.dp),
         )
     }
@@ -394,7 +395,13 @@ private fun MeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text("›", color = AppColors.Chevron, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp))
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_RIGHT,
+                color = AppColors.Chevron,
+                size = 16.dp,
+                strokeWidth = 1.8.dp,
+                modifier = Modifier.padding(start = 6.dp),
+            )
         }
     }
 }

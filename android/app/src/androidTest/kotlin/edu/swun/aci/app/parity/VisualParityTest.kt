@@ -198,8 +198,8 @@ class VisualParityTest {
                     }
                     // 返回键统一由真实主壳的宿主处理；截图夹具不重复挂 BackHandler
                     // （`test_android_popup_contract.py` 守这条纪律），所以点可见的返回按钮。
-                    val previewBack = device.wait(Until.findObject(By.text("‹ 返回")), 2_000)
-                        ?: error("预览层没有「‹ 返回」")
+                    val previewBack = device.wait(Until.findObject(By.text("返回")), 2_000)
+                        ?: error("预览层没有「返回」")
                     previewBack.click()
                     // 关闭有淡出动画，慢模拟器上 300ms 不够；按节点出现与否等，不定死睡眠。
                     check(device.wait(Until.findObject(By.text("签到")), 2_000) != null) {

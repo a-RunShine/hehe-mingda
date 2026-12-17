@@ -366,7 +366,16 @@ private fun WidgetPreviewLayer(
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("‹ 返回", color = AppColors.PreviewInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LineSvgIcon(
+                                pathData = LineIcons.CHEVRON_LEFT,
+                                color = AppColors.PreviewInk,
+                                size = 13.dp,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Text("返回", color = AppColors.PreviewInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     Text(
                         form.fullName,

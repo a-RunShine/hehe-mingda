@@ -53,6 +53,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.LineIcons
+import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.app.ui.app.pickup.ClipboardReadResult
 import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
@@ -569,7 +571,12 @@ private fun HubTopBar(onBack: () -> Unit) {
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("‹", color = AppColors.Ink2, fontSize = 26.sp, fontWeight = FontWeight.Light)
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_LEFT,
+                color = AppColors.Ink2,
+                size = 24.dp,
+                strokeWidth = 1.8.dp,
+            )
             Spacer(Modifier.width(2.dp))
             Text("我的", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
@@ -883,7 +890,12 @@ private fun YishoufaActionCard(onOpen: () -> Unit) {
                 lineHeight = 16.sp,
             )
         }
-        Text("›", color = AppColors.Chevron, fontSize = 18.sp)
+        LineSvgIcon(
+            pathData = LineIcons.CHEVRON_RIGHT,
+            color = AppColors.Chevron,
+            size = 18.dp,
+            strokeWidth = 1.8.dp,
+        )
     }
 }
 

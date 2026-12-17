@@ -191,8 +191,8 @@ data class AppPalette(
     /** 时间轴导轨。 */
     val timelineRail: Color,
 
-    /** 课表课块的明度参数；色相来自课程名，明度跟主题走。 */
-    val courseBlock: CourseBlockTone,
+    /** 课表课块的协调暖色调色板（浅色 / 深色各一套）。 */
+    val courseTones: CourseTonalPalette,
 
     /** 地图视图框底（底图未铺满或缺失时可见）。 */
     val mapCanvas: Color,
@@ -301,23 +301,31 @@ data class AppPalette(
 }
 
 /**
- * 课表课块的色相参数（#317）。
+ * 一组课表色槽（浅色 / 深色各自一套，见 [CourseTonalPalette]）。
  *
- * 色相来自课程名（页面持有 `COURSE_HUE`），**明度跟主题走**：浅色下是浅底深字，
- * 深色下是深底浅字；饱和度与色相无关，两套共用。把明度放在色板里，页面就不需要
- * 「现在是不是深色」的分支（见 DESIGN_STANDARDS「深色模式规则」）。
+ * 全部以民大暖红 / 陶土色为锚点做低饱和协调，页面只拿现成语义色，不再自己算色相或
+ * 判断深浅（见 DESIGN_STANDARDS「深色模式规则」）。
  */
-data class CourseBlockTone(
-    /** 课块底色的 HSL 明度。 */
-    val bgLightness: Float,
-    /** 课块课程名 / 教师 / 教室文字的 HSL 明度。 */
-    val inkLightness: Float,
-    /** 非本周课块描边的 HSL 明度。 */
-    val borderLightness: Float,
-    /** 课程档案头部色条的 HSL 明度。 */
-    val swatchLightness: Float,
-    /** 课块底部教师 / 教室条的叠加面：自带 alpha，禁止再 `.copy(alpha = …)`。 */
+data class CourseTone(
+    /** 课块底色。 */
+    val background: Color,
+    /** 课程名 / 教师 / 教室文字。 */
+    val ink: Color,
+    /** 课块底部教师 / 教室条的底色（不透明，避免再叠透明度造成文字对比漂移）。 */
     val footer: Color,
+    /** 非本周淡化课块的描边。 */
+    val border: Color,
+    /** 课程档案头部色条 / 校历有课圆点。 */
+    val swatch: Color,
+)
+
+/**
+ * 课表协调暖色调色板：6–8 组低饱和暖色槽，深浅两套各自给全色值。
+ *
+ * 课名到色槽的映射由 [CourseTones.kt] 的纯函数决定，同一门课跨周颜色稳定。
+ */
+data class CourseTonalPalette(
+    val tones: List<CourseTone>,
 )
 
 /**
@@ -588,12 +596,58 @@ object Palettes {
         badgeIdle = Color(0xFFF1F3F7),
         timelineRail = Color(0xFFDDE2EA),
 
-        courseBlock = CourseBlockTone(
-            bgLightness = 0.93f,
-            inkLightness = 0.27f,
-            borderLightness = 0.55f,
-            swatchLightness = 0.42f,
-            footer = Color(0x80FFFFFF),
+        courseTones = CourseTonalPalette(
+            tones = listOf(
+                CourseTone(
+                    background = Color(0xFFF2E6E3),
+                    ink = Color(0xFF54291C),
+                    footer = Color(0xFFE7D1CA),
+                    border = Color(0xFFA47465),
+                    swatch = Color(0xFF895443),
+                ),
+                CourseTone(
+                    background = Color(0xFFF2EAE3),
+                    ink = Color(0xFF54361C),
+                    footer = Color(0xFFE7D8CA),
+                    border = Color(0xFF997550),
+                    swatch = Color(0xFF896443),
+                ),
+                CourseTone(
+                    background = Color(0xFFF2EEE3),
+                    ink = Color(0xFF54431C),
+                    footer = Color(0xFFE7DFCA),
+                    border = Color(0xFF88784C),
+                    swatch = Color(0xFF897443),
+                ),
+                CourseTone(
+                    background = Color(0xFFEBF2E3),
+                    ink = Color(0xFF3A541C),
+                    footer = Color(0xFFDAE7CA),
+                    border = Color(0xFF6F8548),
+                    swatch = Color(0xFF688943),
+                ),
+                CourseTone(
+                    background = Color(0xFFE3F2EF),
+                    ink = Color(0xFF1C5449),
+                    footer = Color(0xFFCAE7E1),
+                    border = Color(0xFF4D897D),
+                    swatch = Color(0xFF43897B),
+                ),
+                CourseTone(
+                    background = Color(0xFFE3EAF2),
+                    ink = Color(0xFF1C3654),
+                    footer = Color(0xFFCAD8E7),
+                    border = Color(0xFF587392),
+                    swatch = Color(0xFF436489),
+                ),
+                CourseTone(
+                    background = Color(0xFFF2E3ED),
+                    ink = Color(0xFF541C41),
+                    footer = Color(0xFFE7CADE),
+                    border = Color(0xFF94547F),
+                    swatch = Color(0xFF894372),
+                ),
+            ),
         ),
 
         mapCanvas = Color(0xFFEEF1F6),
@@ -817,14 +871,59 @@ object Palettes {
         badgeIdle = Color(0xFF2A2323),
         timelineRail = Color(0xFF3A3232),
 
-        // 深色课块：深底浅字。浅色下的固定明度（0.93 底 / 0.27 字）在暖调深灰页面上
-        // 会变成一整片刺眼的浅色块，所以两套明度分开给。
-        courseBlock = CourseBlockTone(
-            bgLightness = 0.27f,
-            inkLightness = 0.92f,
-            borderLightness = 0.55f,
-            swatchLightness = 0.65f,
-            footer = Color(0x33000000),
+        // 深色课块：深底浅字，低饱和暖调；与浅色各自给全色值。
+        courseTones = CourseTonalPalette(
+            tones = listOf(
+                CourseTone(
+                    background = Color(0xFF4B322A),
+                    ink = Color(0xFFF0E0DB),
+                    footer = Color(0xFF362621),
+                    border = Color(0xFFB48374),
+                    swatch = Color(0xFFC58977),
+                ),
+                CourseTone(
+                    background = Color(0xFF4B3A2A),
+                    ink = Color(0xFFF0E5DB),
+                    footer = Color(0xFF362B21),
+                    border = Color(0xFFB49274),
+                    swatch = Color(0xFFC59C77),
+                ),
+                CourseTone(
+                    background = Color(0xFF4B412A),
+                    ink = Color(0xFFF0EADB),
+                    footer = Color(0xFF363021),
+                    border = Color(0xFFB4A174),
+                    swatch = Color(0xFFC5AE77),
+                ),
+                CourseTone(
+                    background = Color(0xFF3C4B2A),
+                    ink = Color(0xFFE6F0DB),
+                    footer = Color(0xFF2C3621),
+                    border = Color(0xFF96B474),
+                    swatch = Color(0xFFA1C577),
+                ),
+                CourseTone(
+                    background = Color(0xFF2A4B45),
+                    ink = Color(0xFFDBF0EC),
+                    footer = Color(0xFF213632),
+                    border = Color(0xFF74B4A7),
+                    swatch = Color(0xFF77C5B5),
+                ),
+                CourseTone(
+                    background = Color(0xFF2A3A4B),
+                    ink = Color(0xFFDBE5F0),
+                    footer = Color(0xFF212B36),
+                    border = Color(0xFF7492B4),
+                    swatch = Color(0xFF779CC5),
+                ),
+                CourseTone(
+                    background = Color(0xFF4B2A40),
+                    ink = Color(0xFFF0DBE9),
+                    footer = Color(0xFF36212F),
+                    border = Color(0xFFB4749F),
+                    swatch = Color(0xFFC577AB),
+                ),
+            ),
         ),
 
         mapCanvas = Color(0xFF2A2323),

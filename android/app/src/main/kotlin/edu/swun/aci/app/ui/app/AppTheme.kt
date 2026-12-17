@@ -173,8 +173,8 @@ object AppColors {
     val BadgeIdle: Color get() = p.badgeIdle
     val TimelineRail: Color get() = p.timelineRail
 
-    /** 课块明度参数：色相仍由课程名决定。 */
-    val CourseBlock: CourseBlockTone get() = p.courseBlock
+    /** 课表协调暖色调色板：页面按 [toneFor] 取色槽，不再自己算色相。 */
+    val CourseTones: CourseTonalPalette get() = p.courseTones
 
     val MapCanvas: Color get() = p.mapCanvas
     val MapChip: Color get() = p.mapChip

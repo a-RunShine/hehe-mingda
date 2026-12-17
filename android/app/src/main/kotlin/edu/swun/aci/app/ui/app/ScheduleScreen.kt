@@ -1,28 +1,25 @@
 package edu.swun.aci.app.ui.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,35 +32,41 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.InsightEngine
+import edu.swun.aci.signer.ScheduleGridPlanner
 import edu.swun.aci.signer.SemesterSchedule
 import java.time.LocalDate
-import kotlin.math.absoluteValue
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * 课块是否就是失败事实对应的那一段课（#223）。
@@ -106,7 +109,7 @@ private fun ScheduleFailureChip(
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         modifier = Modifier
-            .padding(start = 4.dp, top = 2.dp)
+            .padding(start = 3.dp, top = 1.dp)
             .alpha(if (morphHidden) 0f else 1f)
             .clip(RoundedCornerShape(5.dp))
             .background(AppColors.BadBg)
@@ -127,59 +130,15 @@ private fun ScheduleFailureChip(
     )
 }
 
-/** 一节课块的色相：与原型 COURSE_HUE 同一张表，红/橙留给课时最少的课。 */
-private val COURSE_HUE = mapOf(
-    "高等数学（上）" to 120, "资源库建设与智能处理实践" to 30, "线性代数" to 210,
-    "计算机组成原理" to 60, "软件项目管理" to 240, "计算机组成原理实验" to 270,
-    "数字逻辑与数字电路实验" to 90, "软件工程学期实训(二)" to 180,
-    "应用程序编程接口开发" to 300, "团队沟通与激励" to 0,
-    "软件质量保证与测试" to 150, "计算机科学与技术引论" to 330,
-)
-
-/**
- * 色相：先按原型那张表认课名，认不到就按课名散列到同一组色相里。
- *
- * 教务给的课名带课程号后缀（`高等数学Ⅰ（上）(13)`），所以匹配前先削掉尾部 `(13)`、
- * 去掉罗马数字序号，否则整张表都匹配不上，所有块一起掉进 210 的蓝里。
- */
-private fun hueFor(name: String): Float {
-    COURSE_HUE[name]?.let { return it.toFloat() }
-    val clean = name
-        .replace(Regex("""\(\d+[A-Za-z]?\)$"""), "")
-        .replace("Ⅰ", "")
-        .replace("Ⅱ", "")
-        .trim()
-    COURSE_HUE[clean]?.let { return it.toFloat() }
-    val palette = listOf(60, 90, 120, 150, 180, 210, 240, 270, 300, 330)
-    return palette[(clean.hashCode().absoluteValue) % palette.size].toFloat()
-}
-
-internal fun courseColor(name: String, s: Float, l: Float): Color = courseColorForHue(hueFor(name), s, l)
-
-/** 给定色相的课块颜色；明度由 [AppColors.CourseBlock] 按主题给出，对比度契约按全部色相跑。 */
-internal fun courseColorForHue(hue: Float, s: Float, l: Float): Color = hslToColor(hue, s, l)
-
-private fun hslToColor(h: Float, s: Float, l: Float): Color {
-    val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
-    val hp = h / 60f
-    val x = c * (1f - kotlin.math.abs(hp % 2f - 1f))
-    val (r1, g1, b1) = when (hp.toInt()) {
-        0 -> Triple(c, x, 0f)
-        1 -> Triple(x, c, 0f)
-        2 -> Triple(0f, c, x)
-        3 -> Triple(0f, x, c)
-        4 -> Triple(x, 0f, c)
-        else -> Triple(c, 0f, x)
-    }
-    val m = l - c / 2f
-    return Color(red = r1 + m, green = g1 + m, blue = b1 + m)
-}
-
 /**
  * 课表页：周次条 + 吸顶表头 + 11 节 × 7 天网格。
  *
- * 几何逐项照原型：左列 30、行高 52、表头 34、课块圆角 6、课名 9.5sp 最多 4 行、
- * 块底白 50% 遮罩写教室、今日整列转暖红、左右拖 40dp 切周。
+ * 几何沿用原型：左列 30、行高 52、表头 34、课块圆角 6。周切换改由原生
+ * [HorizontalPager] 承担（预渲染相邻周、1:1 跟手、相邻页轻微景深缩放），
+ * 顶部「第 X 周」在固定高度裁剪容器内做方向滚轮翻转。
+ *
+ * 比起旧版：色盘改由 [AppColors.CourseTones] 提供协调暖色槽，卡片内边距收紧、
+ * 标题与落款字号行高分层，避免常见中文课名每 3–4 字硬折行。
  */
 @Composable
 fun ScheduleScreen(
@@ -209,6 +168,10 @@ fun ScheduleScreen(
         edu.swun.aci.signer.CourseScheduleItem,
         androidx.compose.ui.focus.FocusRequester?,
     ) -> Unit = { _, _ -> },
+    /** 是否隐藏非本周的淡化课程（默认显示）。 */
+    hideNonCurrentWeek: Boolean = false,
+    /** 顶栏一键开关回调；`null` 表示宿主还没接线。 */
+    onToggleHideNonCurrentWeek: (() -> Unit)? = null,
     /** 正在预览的学期名（Spec #53 第一期）；只在 [isPreviewingOtherTerm] 为真时有值。 */
     browsingTermName: String? = null,
     /** 是否正在预览非在读学期：为真时隐藏「今天」高亮与实时失败徽标。 */
@@ -219,33 +182,64 @@ fun ScheduleScreen(
     onReturnActiveTerm: (() -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
-    // 连续周位置：整数落在某一周，拖动/切换动画在相邻两周之间连续插值。
-    // 保留当前位置改写目标即可无缝打断（快速连点不跳回起点）。
-    val weekPosition = remember { Animatable(week.toFloat()) }
-    var lastTargetWeek by remember { mutableStateOf(week) }
-    LaunchedEffect(week, reducedMotion) {
-        val plan = weekTurnPlan(lastTargetWeek, week, reducedMotion)
-        lastTargetWeek = week
-        if (plan.animated) {
-            weekPosition.animateTo(
-                targetValue = week.toFloat(),
-                animationSpec = tween(
-                    durationMillis = plan.durationMs,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
-        } else {
-            weekPosition.snapTo(week.toFloat())
+    val safeMaxWeek = maxOf(1, maxWeek)
+    val pageCount = pagerPageCount(safeMaxWeek)
+    val pagerState = rememberPagerState(
+        initialPage = pagerPageForWeek(week, safeMaxWeek),
+        pageCount = { pageCount },
+    )
+
+    // 程序滚动的目标页：滚动中间态落回旧页时不能反推 onWeekChange，
+    // 否则快速连点箭头会被 pager 的 settle 回推吃掉。
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    // 源周（箭头 / 回到今天 / 外部驱动）变化时把 pager 滚到对应页；
+    // 手指滑动时由 pager 自身的 settledPage 管周次，不在这里回推。
+    LaunchedEffect(week, safeMaxWeek, reducedMotion) {
+        val target = pagerPageForWeek(week, safeMaxWeek)
+        if (pagerState.currentPage != target || pagerState.targetPage != target) {
+            programmaticTarget = target
+            try {
+                if (reducedMotion) {
+                    pagerState.scrollToPage(target)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = target,
+                        animationSpec = tween(
+                            durationMillis = ScheduleWeekMotionTokens.TurnDurationMs,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                        ),
+                    )
+                }
+            } finally {
+                programmaticTarget = null
+            }
         }
     }
-    val titleLowerWeek by remember(weekPosition, maxWeek) {
-        derivedStateOf { weekTurnFrame(weekPosition.value, 1, maxWeek).lowerWeek }
+    LaunchedEffect(pagerState, safeMaxWeek) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                if (programmaticTarget != null) return@collect
+                // 落位页必须与 pager 自己的目标页一致：动画被打断时的旧 settle 不算。
+                if (settled != pagerState.targetPage) return@collect
+                val settledWeek = pagerWeekForPage(settled, safeMaxWeek)
+                if (settledWeek != week) onWeekChange(settledWeek)
+            }
     }
-    val titleUpperWeek by remember(weekPosition, maxWeek) {
+
+    val continuousWeekPosition by remember(pagerState) {
         derivedStateOf {
-            val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-            if (frame.fraction > 0.0001f) frame.upperWeek else null
+            pagerWeekPosition(
+                currentPage = pagerState.currentPage,
+                pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                minWeek = 1,
+            )
         }
+    }
+    val headerTerm = if (isPreviewingOtherTerm && !browsingTermName.isNullOrBlank()) {
+        browsingTermName!!
+    } else {
+        termName
     }
 
     Column(Modifier.fillMaxSize().background(AppColors.Page).statusBarsPadding()) {
@@ -255,53 +249,51 @@ fun ScheduleScreen(
         ) {
             Text("课表", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            if (termName.isNotBlank()) {
-                Text(
-                    termName,
-                    color = AppColors.Ink3,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    modifier = if (onOpenTermPicker != null) {
-                        Modifier.androidClickable(onOpenTermPicker)
-                    } else {
-                        Modifier
-                    },
-                )
+            if (headerTerm.isNotBlank()) {
+                if (onOpenTermPicker != null) {
+                    TermPill(
+                        label = headerTerm,
+                        previewing = isPreviewingOtherTerm,
+                        onClick = onOpenTermPicker,
+                    )
+                } else {
+                    Text(headerTerm, color = AppColors.Ink3, fontSize = 12.5.sp, maxLines = 1)
+                }
                 Spacer(Modifier.width(8.dp))
             }
+            if (onToggleHideNonCurrentWeek != null) {
+                HideNonCurrentWeekToggle(
+                    hidden = hideNonCurrentWeek,
+                    reducedMotion = reducedMotion,
+                    onClick = onToggleHideNonCurrentWeek,
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             EmptyRoomsCapsule(onClick = onOpenEmptyRooms)
+        }
+
+        if (isPreviewingOtherTerm) {
+            PreviewOtherTermBanner(
+                termLabel = headerTerm,
+                onClick = onReturnActiveTerm,
+            )
         }
 
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
-                key(titleLowerWeek) {
-                    WeekTitleLayer(
-                        week = titleLowerWeek,
-                        weekPosition = weekPosition,
-                        maxWeek = maxWeek,
-                        reducedMotion = reducedMotion,
-                        onClick = onJumpToday,
-                    )
-                }
-                titleUpperWeek?.let { upper ->
-                    key(upper) {
-                        WeekTitleLayer(
-                            week = upper,
-                            weekPosition = weekPosition,
-                            maxWeek = maxWeek,
-                            reducedMotion = reducedMotion,
-                            onClick = onJumpToday,
-                        )
-                    }
-                }
-            }
+            RollingWeekTitle(
+                week = week,
+                continuousPosition = continuousWeekPosition,
+                maxWeek = safeMaxWeek,
+                reducedMotion = reducedMotion,
+                onClick = onJumpToday,
+            )
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WeekArrow("‹", week > 1) { onWeekChange(week - 1) }
-                WeekArrow("›", week < maxWeek) { onWeekChange(week + 1) }
+                WeekArrow("›", week < safeMaxWeek) { onWeekChange(week + 1) }
             }
         }
 
@@ -311,52 +303,197 @@ fun ScheduleScreen(
             else -> WeekGrid(
                 semester = semester,
                 week = week,
-                maxWeek = maxWeek,
+                maxWeek = safeMaxWeek,
                 todayIndex = todayIndex,
                 currentWeek = currentWeek,
                 days = days,
                 failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
                 onOpenSignFailures = onOpenSignFailures,
-                onWeekChange = onWeekChange,
                 onOpenCourse = onOpenCourse,
-                weekPosition = weekPosition,
+                pagerState = pagerState,
+                hideNonCurrentWeek = hideNonCurrentWeek,
+                isPreviewingOtherTerm = isPreviewingOtherTerm,
                 reducedMotion = reducedMotion,
             )
         }
     }
 }
 
-/** 顶部「第 X 周」滚轮的一层：随连续周位置做轻微上下滚动与淡入淡出。 */
+/**
+ * 顶栏「第 X 周」：放在固定高度且裁剪的容器里做方向滚轮翻转。
+ *
+ * 连续周位置来自 pager 的 `currentPage + currentPageOffsetFraction`；上下两层标题
+ * 只在容器内部滚动，容器边界裁掉溢出部分，杜绝双层文字重叠重影。
+ * 减弱动画时不做滚轮，直接显示最接近的整数周。
+ */
 @Composable
-private fun WeekTitleLayer(
+private fun RollingWeekTitle(
     week: Int,
-    weekPosition: Animatable<Float, AnimationVector1D>,
+    continuousPosition: Float,
     maxWeek: Int,
     reducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-                val visual = weekTitleVisual(
-                    isLowerTitle = week == frame.lowerWeek,
-                    fraction = frame.fraction,
-                    reducedMotion = reducedMotion,
-                )
-                translationY = visual.verticalFraction * size.height
-                alpha = visual.alpha
-            }
-            .clip(RoundedCornerShape(8.dp))
+            .height(ScheduleWeekMotionTokens.TitleHeightDp.dp)
+            .clipToBounds()
             .androidClickable(onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
+            .padding(horizontal = 3.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (reducedMotion) {
+            WeekTitleText(week = week.coerceIn(1, maxOf(1, maxWeek)))
+        } else {
+            val frame = weekTurnFrame(continuousPosition, 1, maxWeek)
+            key(frame.lowerWeek) {
+                WeekTitleRollingLayer(
+                    week = frame.lowerWeek,
+                    frame = frame,
+                    isLower = true,
+                )
+            }
+            if (frame.fraction > 0.0001f && frame.upperWeek != frame.lowerWeek) {
+                key(frame.upperWeek) {
+                    WeekTitleRollingLayer(
+                        week = frame.upperWeek,
+                        frame = frame,
+                        isLower = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekTitleRollingLayer(
+    week: Int,
+    frame: WeekTurnFrame,
+    isLower: Boolean,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            val visual = weekTitleVisual(
+                isLowerTitle = isLower,
+                fraction = frame.fraction,
+                reducedMotion = false,
+            )
+            translationY = visual.verticalFraction * size.height
+            alpha = visual.alpha
+        },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        WeekTitleText(week = week)
+    }
+}
+
+@Composable
+private fun WeekTitleText(week: Int) {
+    Text(
+        "第 $week 周",
+        color = AppColors.Ink,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
+/** 顶栏学期胶囊：可点打开学期选择；预览态用主色浅底提示「不是本学期」。 */
+@Composable
+private fun TermPill(
+    label: String,
+    previewing: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (previewing) AppColors.PrimarySoft else AppColors.Raised)
+            .androidClickable(onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "第 $week 周",
-            color = AppColors.Ink,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            label,
+            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink2,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
         )
+        Text(
+            "›",
+            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink4,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 2.dp),
+        )
+    }
+}
+
+/** 预览非在读学期时的轻提示条：「正在预览 {term} · 回到本学期」。 */
+@Composable
+private fun PreviewOtherTermBanner(
+    termLabel: String,
+    onClick: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(AppColors.PrimarySoft)
+            .then(if (onClick != null) Modifier.androidClickable(onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "正在预览 $termLabel · 回到本学期",
+            color = AppColors.PrimaryInk,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 顶栏「隐藏非本周课程」一键开关：图标随状态柔和淡隐切换。 */
+@Composable
+private fun HideNonCurrentWeekToggle(
+    hidden: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = if (hidden) "显示非本周课程" else "隐藏非本周课程"
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.Line, CircleShape)
+            .semantics { contentDescription = label }
+            .androidClickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Crossfade(
+            targetState = hidden,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) 0 else ScheduleWeekMotionTokens.QuickToggleCrossfadeMs,
+            ),
+            label = "hideNonCurrentWeekToggle",
+        ) { isHidden ->
+            LineSvgIcon(
+                pathData = if (isHidden) LineIcons.EYE_OFF else LineIcons.EYE,
+                color = if (isHidden) AppColors.PrimaryInk else AppColors.Ink2,
+                size = 15.dp,
+                strokeWidth = 1.6.dp,
+            )
+        }
     }
 }
 
@@ -424,6 +561,13 @@ internal fun weekMonday(
 ): LocalDate = today.minusDays((todayIndex - 1).toLong())
     .plusWeeks((displayWeek - currentWeek).toLong())
 
+/**
+ * 周网格：吸顶日期表头 + 可纵向滚动的 11 节 × 7 天格子。
+ *
+ * 每一周是一页横向 pager（`beyondViewportPageCount = 1` 预渲染相邻周）；页面之间
+ * 按手指位移 1:1 跟随，离落位越远的页做轻微景深缩放（约 0.97f），不再用双层网格
+ * 叠加淡出，因此没有重影。
+ */
 @Composable
 private fun WeekGrid(
     semester: SemesterSchedule,
@@ -434,234 +578,95 @@ private fun WeekGrid(
     days: Int,
     failureRows: List<SignFailureRow>,
     onOpenSignFailures: (PopupTrigger) -> Unit,
-    onWeekChange: (Int) -> Unit,
-    onOpenCourse: (
-        edu.swun.aci.signer.CourseScheduleItem,
-        androidx.compose.ui.focus.FocusRequester?,
-    ) -> Unit,
-    weekPosition: Animatable<Float, AnimationVector1D>,
+    onOpenCourse: (CourseScheduleItem, FocusRequester?) -> Unit,
+    pagerState: PagerState,
+    hideNonCurrentWeek: Boolean,
+    isPreviewingOtherTerm: Boolean,
     reducedMotion: Boolean,
 ) {
     val density = LocalDensity.current
-    val densityPx = density.density
-    val scope = rememberCoroutineScope()
-    // 边界周的橡皮筋位移：只在第 1 周往右 / 末周往左拖时出现，松手弹回 0。
-    val edgeBounce = remember { Animatable(0f) }
-    // 只在跨过整周或开始/结束过渡时重组，帧内位移都放在 graphicsLayer 里读状态。
-    val lowerWeek by remember(weekPosition, maxWeek) {
-        derivedStateOf { weekTurnFrame(weekPosition.value, 1, maxWeek).lowerWeek }
-    }
-    val upperWeek by remember(weekPosition, maxWeek) {
-        derivedStateOf {
-            val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-            if (frame.fraction > 0.0001f) frame.upperWeek else null
-        }
-    }
+    val anchorMonday = weekMonday(LocalDate.now(), todayIndex, currentWeek, week)
+    val showLiveBadges = liveBadgesVisible(isPreviewingOtherTerm)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val timeCol = 30.dp
-        val colW = (maxWidth - 20.dp - timeCol) / days
+        val colW = (maxWidth - 16.dp - timeCol) / days
         val rowH = 52.dp
-        val viewportWidthPx = with(density) { maxWidth.toPx() }
-        val anchorMonday = weekMonday(LocalDate.now(), todayIndex, currentWeek, week)
-        val lowerMonday = anchorMonday.plusWeeks((lowerWeek - week).toLong())
-        val upperMonday = upperWeek?.let { anchorMonday.plusWeeks((it - week).toLong()) }
 
-        Column(Modifier.fillMaxSize()) {
-            // 吸顶表头：不随网格滚动；切周时整页日期与网格同节奏翻动。
-            Box(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp)) {
-                key(lowerWeek) {
-                    WeekDatesPage(
-                        week = lowerWeek,
-                        monday = lowerMonday,
-                        timeCol = timeCol,
-                        colW = colW,
-                        days = days,
-                        todayIndex = todayIndex,
-                        currentWeek = currentWeek,
-                        maxWeek = maxWeek,
-                        viewportWidthPx = viewportWidthPx,
-                        weekPosition = weekPosition,
-                        edgeBounce = edgeBounce,
-                        reducedMotion = reducedMotion,
-                        modifier = Modifier.matchParentSize(),
-                    )
-                }
-                upperWeek?.let { upper ->
-                    key(upper) {
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize(),
+            key = { page -> page },
+        ) { page ->
+            val pageWeek = pagerWeekForPage(page, maxWeek)
+            val monday = anchorMonday.plusWeeks((pageWeek - week).toLong())
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val depthScale = pagerPageDepthScale(pageOffset, reducedMotion)
+            key(page) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = depthScale
+                            scaleY = depthScale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                        },
+                ) {
+                    // 吸顶表头：不随网格滚动；跟随本页一起横向翻动。
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .padding(horizontal = 8.dp),
+                    ) {
                         WeekDatesPage(
-                            week = upper,
-                            monday = upperMonday ?: lowerMonday,
+                            week = pageWeek,
+                            monday = monday,
                             timeCol = timeCol,
                             colW = colW,
                             days = days,
                             todayIndex = todayIndex,
                             currentWeek = currentWeek,
-                            maxWeek = maxWeek,
-                            viewportWidthPx = viewportWidthPx,
-                            weekPosition = weekPosition,
-                            edgeBounce = edgeBounce,
-                            reducedMotion = reducedMotion,
+                            showTodayMarks = showLiveBadges,
                             modifier = Modifier.matchParentSize(),
                         )
                     }
-                }
-            }
 
-            // 网格本体：11 节 × 7 天，课块叠在格子之上。
-            // 横向拖动跟手预览周位置，纵向仍交给 verticalScroll，互不抢手势。
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .pointerInput(week, maxWeek, densityPx, viewportWidthPx, reducedMotion) {
-                        var totalDrag = 0f
-                        var startPosition = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                totalDrag = 0f
-                                startPosition = weekPosition.value
-                                scope.launch {
-                                    // 拖动接管时先停住正在播的切周动画，从脚下继续。
-                                    weekPosition.snapTo(startPosition)
-                                    edgeBounce.snapTo(0f)
-                                }
-                            },
-                            onHorizontalDrag = { change, amount ->
-                                change.consume()
-                                totalDrag += amount
-                                val preview = weekDragPreview(
-                                    anchorPosition = startPosition,
-                                    rawDragPx = totalDrag,
-                                    density = densityPx,
-                                    viewportWidthPx = viewportWidthPx,
-                                    maxWeek = maxWeek,
-                                )
-                                scope.launch {
-                                    weekPosition.snapTo(preview.position)
-                                    edgeBounce.snapTo(preview.edgeBouncePx)
-                                }
-                            },
-                            onDragEnd = {
-                                val result = weekSwipeTarget(
-                                    currentWeek = week,
-                                    totalDragPx = totalDrag,
-                                    density = densityPx,
-                                    maxWeek = maxWeek,
-                                )
-                                val target = result.targetWeek
-                                if (target != null) {
-                                    onWeekChange(target)
-                                } else {
-                                    scope.launch {
-                                        if (reducedMotion) {
-                                            weekPosition.snapTo(week.toFloat())
-                                            edgeBounce.snapTo(0f)
-                                        } else {
-                                            weekPosition.animateTo(
-                                                targetValue = week.toFloat(),
-                                                animationSpec = tween(
-                                                    durationMillis = 180,
-                                                    easing = FastOutSlowInEasing,
-                                                ),
-                                            )
-                                            edgeBounce.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(
-                                                    stiffness = 420f,
-                                                    dampingRatio = 0.72f,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    if (reducedMotion) {
-                                        weekPosition.snapTo(week.toFloat())
-                                        edgeBounce.snapTo(0f)
-                                    } else {
-                                        weekPosition.animateTo(
-                                            targetValue = week.toFloat(),
-                                            animationSpec = tween(
-                                                durationMillis = 180,
-                                                easing = FastOutSlowInEasing,
-                                            ),
-                                        )
-                                        edgeBounce.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(
-                                                stiffness = 420f,
-                                                dampingRatio = 0.72f,
-                                            ),
-                                        )
-                                    }
-                                }
-                            },
-                        )
-                    },
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(rowH * 11),
-                ) {
-                    key(lowerWeek) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                    ) {
                         WeekGridPage(
-                            week = lowerWeek,
-                            targetWeek = week,
+                            week = pageWeek,
                             semester = semester,
-                            maxWeek = maxWeek,
                             todayIndex = todayIndex,
                             currentWeek = currentWeek,
                             days = days,
                             failureRows = failureRows,
                             onOpenSignFailures = onOpenSignFailures,
                             onOpenCourse = onOpenCourse,
+                            hideNonCurrentWeek = hideNonCurrentWeek,
+                            showLiveBadges = showLiveBadges,
+                            reducedMotion = reducedMotion,
                             timeCol = timeCol,
                             colW = colW,
                             rowH = rowH,
-                            viewportWidthPx = viewportWidthPx,
-                            weekPosition = weekPosition,
-                            edgeBounce = edgeBounce,
-                            reducedMotion = reducedMotion,
-                            modifier = Modifier.matchParentSize(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(rowH * 11),
                         )
-                    }
-                    upperWeek?.let { upper ->
-                        key(upper) {
-                            WeekGridPage(
-                                week = upper,
-                                targetWeek = week,
-                                semester = semester,
-                                maxWeek = maxWeek,
-                                todayIndex = todayIndex,
-                                currentWeek = currentWeek,
-                                days = days,
-                                failureRows = failureRows,
-                                onOpenSignFailures = onOpenSignFailures,
-                                onOpenCourse = onOpenCourse,
-                                timeCol = timeCol,
-                                colW = colW,
-                                rowH = rowH,
-                                viewportWidthPx = viewportWidthPx,
-                                weekPosition = weekPosition,
-                                edgeBounce = edgeBounce,
-                                reducedMotion = reducedMotion,
-                                modifier = Modifier.matchParentSize(),
-                            )
-                        }
+                        // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
+                        BottomBarSafeSpacer()
                     }
                 }
-                // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
-                BottomBarSafeSpacer()
             }
         }
     }
 }
 
-/** 一周的日期表头页：日期随该周切换，整页按连续周位置做位移、微缩与淡出。 */
+/** 一周的日期表头页：日期随该周切换；预览其他学期时不画「今天」高亮与标记点。 */
 @Composable
 private fun WeekDatesPage(
     week: Int,
@@ -671,28 +676,11 @@ private fun WeekDatesPage(
     days: Int,
     todayIndex: Int,
     currentWeek: Int,
-    maxWeek: Int,
-    viewportWidthPx: Float,
-    weekPosition: Animatable<Float, AnimationVector1D>,
-    edgeBounce: Animatable<Float, AnimationVector1D>,
-    reducedMotion: Boolean,
+    showTodayMarks: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val isThisWeek = week == currentWeek
-    Row(
-        modifier = modifier.graphicsLayer {
-            val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-            val visual = weekPageVisual(
-                isLowerPage = week == frame.lowerWeek,
-                fraction = frame.fraction,
-                reducedMotion = reducedMotion,
-            )
-            translationX = visual.translationFraction * viewportWidthPx + edgeBounce.value
-            scaleX = visual.scale
-            scaleY = visual.scale
-            alpha = visual.alpha
-        },
-    ) {
+    Row(modifier = modifier.padding(horizontal = 2.dp)) {
         Box(Modifier.width(timeCol).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -708,7 +696,7 @@ private fun WeekDatesPage(
         }
         (0 until days).forEach { i ->
             val date = monday.plusDays(i.toLong())
-            val isToday = isThisWeek && (i + 1) == todayIndex
+            val isToday = showTodayMarks && isThisWeek && (i + 1) == todayIndex
             val otherMonth = date.monthValue != monday.monthValue
             Box(Modifier.width(colW).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -728,8 +716,7 @@ private fun WeekDatesPage(
                         fontFamily = MonoFont,
                         lineHeight = 11.sp,
                     )
-                    // 「今天」标记点：色板 Today（#D95852）只出现在这里；非今天留同高透明位，
-                    // 保持各列日期基线一致。
+                    // 「今天」标记点：只在非预览的其他学期里保留同高透明位，保持各列基线一致。
                     Spacer(Modifier.height(2.dp))
                     Box(
                         Modifier
@@ -743,212 +730,235 @@ private fun WeekDatesPage(
     }
 }
 
-/** 一周的网格页：背景格 + 课块，整页随连续周位置翻动，新周课块按列错峰浮现。 */
+/** 一周的网格页：背景格 + 课块；非本周淡化块按偏好柔和淡入淡出。 */
 @Composable
 private fun WeekGridPage(
     week: Int,
-    targetWeek: Int,
     semester: SemesterSchedule,
-    maxWeek: Int,
     todayIndex: Int,
     currentWeek: Int,
     days: Int,
     failureRows: List<SignFailureRow>,
     onOpenSignFailures: (PopupTrigger) -> Unit,
     onOpenCourse: (CourseScheduleItem, FocusRequester?) -> Unit,
+    hideNonCurrentWeek: Boolean,
+    showLiveBadges: Boolean,
+    reducedMotion: Boolean,
     timeCol: Dp,
     colW: Dp,
     rowH: Dp,
-    viewportWidthPx: Float,
-    weekPosition: Animatable<Float, AnimationVector1D>,
-    edgeBounce: Animatable<Float, AnimationVector1D>,
-    reducedMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    // 全学期都上格子，只有落在这一周的才是实的；其余淡化（原型 README，已归档于 `prototype-0.1.0`：非本周项降透明）。
+    // 全学期都上格子，只有落在这一周的才是实的；非本周默认淡化，
+    // 打开「隐藏非本周课程」后淡出收起。
     val blocks = remember(semester, week, days) {
-        edu.swun.aci.signer.ScheduleGridPlanner.blocks(semester, week, days)
+        ScheduleGridPlanner.blocks(semester, week, days)
     }
     val isThisWeek = week == currentWeek
-    val liftPx = with(LocalDensity.current) { ScheduleWeekMotionTokens.CardLiftDp.dp.toPx() }
 
-    Box(
-        modifier = modifier.graphicsLayer {
-            val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-            val visual = weekPageVisual(
-                isLowerPage = week == frame.lowerWeek,
-                fraction = frame.fraction,
-                reducedMotion = reducedMotion,
-            )
-            translationX = visual.translationFraction * viewportWidthPx + edgeBounce.value
-            scaleX = visual.scale
-            scaleY = visual.scale
-            alpha = visual.alpha
-        },
-    ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-            // 背景格
-            Column(Modifier.fillMaxSize()) {
-                (1..11).forEach { section ->
-                    Row(Modifier.fillMaxWidth().height(rowH)) {
-                        Box(Modifier.width(timeCol).fillMaxSize().padding(end = 3.dp), contentAlignment = Alignment.CenterEnd) {
-                            Column(horizontalAlignment = Alignment.End) {
+    Box(modifier = modifier.padding(horizontal = 8.dp)) {
+        // 背景格
+        Column(Modifier.fillMaxSize()) {
+            (1..11).forEach { section ->
+                Row(Modifier.fillMaxWidth().height(rowH)) {
+                    Box(Modifier.width(timeCol).fillMaxSize().padding(end = 3.dp), contentAlignment = Alignment.CenterEnd) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                "$section",
+                                color = AppColors.Ink3,
+                                fontSize = 10.5.sp,
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 11.6.sp,
+                            )
+                            val start = InsightEngine.periodStart(section)
+                            val end = InsightEngine.periodEnd(section)
+                            if (start != null && end != null) {
                                 Text(
-                                    "$section",
-                                    color = AppColors.Ink3,
-                                    fontSize = 10.5.sp,
+                                    InsightEngine.fmtClock(start),
+                                    color = AppColors.Ink4.copy(alpha = 0.8f),
+                                    fontSize = 8.5.sp,
                                     fontFamily = MonoFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 11.6.sp,
+                                    lineHeight = 9.4.sp,
                                 )
-                                val start = InsightEngine.periodStart(section)
-                                val end = InsightEngine.periodEnd(section)
-                                if (start != null && end != null) {
-                                    Text(
-                                        InsightEngine.fmtClock(start),
-                                        color = AppColors.Ink4.copy(alpha = 0.8f),
-                                        fontSize = 8.5.sp,
-                                        fontFamily = MonoFont,
-                                        lineHeight = 9.4.sp,
-                                    )
-                                }
                             }
                         }
-                        (1..days).forEach { _ ->
-                            Box(
-                                Modifier
-                                    .width(colW)
-                                    .fillMaxSize()
-                                    .padding(1.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(AppColors.Cell),
-                            )
-                        }
+                    }
+                    (1..days).forEach { _ ->
+                        Box(
+                            Modifier
+                                .width(colW)
+                                .fillMaxSize()
+                                .padding(0.5.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(AppColors.Cell),
+                        )
                     }
                 }
             }
+        }
 
-            // 课块：整学期都画，非本周的淡化（45% 不透明 + 同色描边）
-            blocks.forEach { block ->
-                val item = block.item
-                // 关闭课程档案后，焦点回到被点的那个课块。
-                val blockFocus = remember(item.kcm, item.skxq, item.ksjc, item.jsjc) {
-                    FocusRequester()
-                }
-                // 失败浮窗的神奇动画从这一个课块的矩形长出来（#223）。
-                var blockBounds by remember(item.kcm, item.skxq, item.ksjc, item.jsjc) {
-                    mutableStateOf<Rect?>(null)
-                }
-                val day = item.skxq
-                val start = block.startSection
-                val end = block.endSection
-                val span = end - start + 1
-                val baseAlpha = if (block.active) 1f else 0.45f
-                val courseTone = AppColors.CourseBlock
-                // 「没签上」只挂在今天、本周、真的有失败的那一行（#223）。
-                val failed = isThisWeek && block.active && day == todayIndex &&
-                    failureRows.any { row ->
-                        blockMatchesFailure(
-                            courseName = row.courseName.trim(),
-                            courseTime = row.courseTime.trim(),
-                            blockCourseName = item.kcm.trim(),
-                            blockStart = item.kssj.trim(),
-                            blockEnd = item.jssj.trim(),
+        // 课块：整学期都画，非本周默认淡化，开启隐藏后柔和淡出并移出点击层。
+        blocks.forEach { block ->
+            val item = block.item
+            val blockKey = "${item.kcm}|${item.skxq}|${item.ksjc}|${item.jsjc}|${block.active}"
+            key(blockKey) {
+                val showBlock = courseBlockVisible(block.active, hideNonCurrentWeek)
+                val blockModifier = Modifier
+                    .offset(
+                        x = timeCol + colW * (item.skxq - 1) + 0.5.dp,
+                        y = rowH * (block.startSection - 1) + 0.5.dp,
+                    )
+                    .width(colW - 1.dp)
+                    .height(rowH * (block.endSection - block.startSection + 1) - 1.dp)
+                if (reducedMotion) {
+                    if (showBlock) {
+                        WeekCourseBlock(
+                            block = block,
+                            modifier = blockModifier,
+                            colW = colW,
+                            rowH = rowH,
+                            isThisWeek = isThisWeek,
+                            todayIndex = todayIndex,
+                            failureRows = failureRows,
+                            showLiveBadges = showLiveBadges,
+                            onOpenSignFailures = onOpenSignFailures,
+                            onOpenCourse = onOpenCourse,
                         )
                     }
+                } else {
+                    AnimatedVisibility(
+                        visible = showBlock,
+                        enter = fadeIn(tween(ScheduleWeekMotionTokens.HideNonCurrentWeekFadeMs)),
+                        exit = fadeOut(tween(ScheduleWeekMotionTokens.HideNonCurrentWeekFadeMs)),
+                        modifier = blockModifier,
+                    ) {
+                        WeekCourseBlock(
+                            block = block,
+                            modifier = Modifier.fillMaxSize(),
+                            colW = colW,
+                            rowH = rowH,
+                            isThisWeek = isThisWeek,
+                            todayIndex = todayIndex,
+                            failureRows = failureRows,
+                            showLiveBadges = showLiveBadges,
+                            onOpenSignFailures = onOpenSignFailures,
+                            onOpenCourse = onOpenCourse,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 单个课程卡片：新暖色槽 + 收紧的内边距与字号层级。 */
+@Composable
+private fun WeekCourseBlock(
+    block: ScheduleGridPlanner.GridBlock,
+    modifier: Modifier,
+    colW: Dp,
+    rowH: Dp,
+    isThisWeek: Boolean,
+    todayIndex: Int,
+    failureRows: List<SignFailureRow>,
+    showLiveBadges: Boolean,
+    onOpenSignFailures: (PopupTrigger) -> Unit,
+    onOpenCourse: (CourseScheduleItem, FocusRequester?) -> Unit,
+) {
+    val item = block.item
+    val blockFocus = remember(item.kcm, item.skxq, item.ksjc, item.jsjc) { FocusRequester() }
+    // 失败浮窗的神奇动画从这一个课块的矩形长出来（#223）。
+    var blockBounds by remember(item.kcm, item.skxq, item.ksjc, item.jsjc) {
+        mutableStateOf<Rect?>(null)
+    }
+    val day = item.skxq
+    val span = block.endSection - block.startSection + 1
+    val tone = AppColors.CourseTones.toneFor(item.kcm)
+    val baseAlpha = if (block.active) 1f else ScheduleWeekMotionTokens.NonCurrentWeekCardAlpha
+    // 「没签上」只挂在今天、本周、真的有失败的那一行；预览其他学期时隐藏实时徽标。
+    val failed = showLiveBadges && isThisWeek && block.active && day == todayIndex &&
+        failureRows.any { row ->
+            blockMatchesFailure(
+                courseName = row.courseName.trim(),
+                courseTime = row.courseTime.trim(),
+                blockCourseName = item.kcm.trim(),
+                blockStart = item.kssj.trim(),
+                blockEnd = item.jssj.trim(),
+            )
+        }
+    Box(
+        modifier = modifier
+            .graphicsLayer { alpha = baseAlpha }
+            .clip(RoundedCornerShape(6.dp))
+            .background(tone.background)
+            .then(
+                if (block.active) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, tone.border, RoundedCornerShape(6.dp))
+                },
+            )
+            .focusRequester(blockFocus)
+            .androidClickable { onOpenCourse(item, blockFocus) }
+            .onGloballyPositioned { if (failed) blockBounds = it.boundsInWindow() }
+            .padding(top = 2.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Text(
+                item.kcm,
+                color = tone.ink,
+                fontSize = 9.sp,
+                lineHeight = 10.8.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.25).sp,
+                maxLines = if (span == 1) 2 else 5,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+            if (failed) {
+                ScheduleFailureChip(
+                    onClickWithTrigger = onOpenSignFailures,
+                    fallbackFocus = blockFocus,
+                ) { blockBounds }
+            }
+            Spacer(Modifier.weight(1f))
+            // 块底先教师、后教室；哪一行是空的就不占位。
+            if (item.jsxm.isNotBlank() || item.jasmc.isNotBlank()) {
                 Box(
                     Modifier
-                        .offset(x = timeCol + colW * (day - 1) + 1.dp, y = rowH * (start - 1) + 1.dp)
-                        .width(colW - 2.dp)
-                        .height(rowH * span - 2.dp)
-                        .graphicsLayer {
-                            val frame = weekTurnFrame(weekPosition.value, 1, maxWeek)
-                            val isLower = week == frame.lowerWeek
-                            val visibility = if (isLower) 1f - frame.fraction else frame.fraction
-                            val reveal = if (week == targetWeek) {
-                                weekCardRevealProgress(visibility, day, reducedMotion)
-                            } else {
-                                1f
-                            }
-                            alpha = baseAlpha * reveal
-                            translationY = (1f - reveal) * liftPx
-                        }
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(courseColor(item.kcm, 0.58f, courseTone.bgLightness))
-                        .then(
-                            if (block.active) {
-                                Modifier
-                            } else {
-                                Modifier.border(
-                                    1.dp,
-                                    courseColor(item.kcm, 0.45f, courseTone.borderLightness),
-                                    RoundedCornerShape(6.dp),
-                                )
-                            },
-                        )
-                        .focusRequester(blockFocus)
-                        .androidClickable { onOpenCourse(item, blockFocus) }
-                        .onGloballyPositioned { if (failed) blockBounds = it.boundsInWindow() }
-                        .padding(top = 4.dp),
+                        .fillMaxWidth()
+                        .background(tone.footer)
+                        .padding(horizontal = 1.5.dp, vertical = 1.5.dp),
                 ) {
-                    Column(Modifier.fillMaxSize()) {
-                        Text(
-                            item.kcm,
-                            color = courseColor(item.kcm, 0.52f, courseTone.inkLightness),
-                            fontSize = 9.5.sp,
-                            lineHeight = 11.2.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.2).sp,
-                            maxLines = if (span == 1) 2 else 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                        if (failed) {
-                            ScheduleFailureChip(
-                                onClickWithTrigger = onOpenSignFailures,
-                                fallbackFocus = blockFocus,
-                            ) { blockBounds }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (item.jsxm.isNotBlank()) {
+                            Text(
+                                item.jsxm,
+                                color = tone.ink,
+                                fontSize = 8.sp,
+                                lineHeight = 9.2.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
-                        Spacer(Modifier.weight(1f))
-                        // 块底先教师、后教室；哪一行是空的就不占位。
-                        if (item.jsxm.isNotBlank() || item.jasmc.isNotBlank()) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(courseTone.footer)
-                                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    if (item.jsxm.isNotBlank()) {
-                                        Text(
-                                            item.jsxm,
-                                            color = courseColor(item.kcm, 0.52f, courseTone.inkLightness),
-                                            fontSize = 8.5.sp,
-                                            lineHeight = 9.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (item.jasmc.isNotBlank()) {
-                                        Text(
-                                            item.jasmc,
-                                            color = courseColor(item.kcm, 0.52f, courseTone.inkLightness),
-                                            fontSize = 8.sp,
-                                            lineHeight = 9.2.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
-                            }
+                        if (item.jasmc.isNotBlank()) {
+                            Text(
+                                item.jasmc,
+                                color = tone.ink,
+                                fontSize = 7.6.sp,
+                                lineHeight = 8.8.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }

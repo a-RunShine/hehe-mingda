@@ -152,24 +152,25 @@ class AppPaletteContractTest {
         Pair("登录输入图标 / 输入框底", p.loginFieldGlyph, p.loginFieldBg, 3.0),
         Pair("登录按钮白字 / 登录主色深端", p.loginOnAccent, p.loginPrimaryEnd, 4.5),
         Pair("引导说明文字 / 须知底", p.loginSub, p.loginNoticeBg, 4.5),
-    ) + courseBlockPairs(p) + courseSurfacePairs(p)
+    ) + courseTonePairs(p) + courseSurfacePairs(p)
 
     /**
-     * 课表课块：浅色下是浅底深字，深色下是深底浅字（#317）。
+     * 课表协调暖色调色板（Spec #53）：每个色槽逐个验证，不是抽样。
      *
-     * 明度来自 [AppPalette.courseBlock]，色相来自课程名。逐个色相验证，不能只挑
-     * 一个「看起来最深」的：同一明度下黄色 / 橙色的相对亮度最高，是同类里最容易
-     * 掉到 4.5:1 以下的档位。
+     * - 课程名 / 教师 / 教室文字压在课块底、底部落款条上都要过正文 4.5:1；
+     * - 非本周淡化课块的描边不承载文字，按非文字 UI 元素 3:1，对格子底与课块底都验；
+     * - 课程档案色条 / 校历圆点对页面底 3:1；
+     * - 课块底色必须能从页面底上分辨出来（3:1 会过严，按相邻面 1.08:1 的最小区分度）。
      */
-    private fun courseBlockPairs(p: AppPalette): List<Pair> =
-        (0 until 360 step 30).map { hue ->
-            Pair(
-                "课块文字 / 课块底（色相 $hue）",
-                courseColorForHue(hue.toFloat(), 0.52f, p.courseBlock.inkLightness),
-                courseColorForHue(hue.toFloat(), 0.58f, p.courseBlock.bgLightness),
-                4.5,
-            )
-        }
+    private fun courseTonePairs(p: AppPalette): List<Pair> = p.courseTones.tones.flatMapIndexed { index, tone ->
+        listOf(
+            Pair("课块文字 / 课块底（色槽 $index）", tone.ink, tone.background, 4.5),
+            Pair("课块文字 / 落款条底（色槽 $index）", tone.ink, tone.footer, 4.5),
+            Pair("课块描边 / 格子底（色槽 $index）", tone.border, p.cell, 3.0),
+            Pair("课块描边 / 课块底（色槽 $index）", tone.border, tone.background, 3.0),
+            Pair("课程色条 / 页面底（色槽 $index）", tone.swatch, p.page, 3.0),
+        )
+    }
 
     /**
      * 进度抽屉与地图弹层里承载文字的语义色（#317）。
@@ -475,6 +476,52 @@ class AppPaletteContractTest {
         // 日常大卡不能退回旧蓝色体系的浅蓝（#E9F0FD 就是被删掉的 heroLive）。
         assertNotEquals(Color(0xFFE9F0FD), Palettes.Light.hero)
         assertNotEquals(Color(0x1F8AB4F8), Palettes.Dark.hero)
+    }
+
+    @Test
+    fun `课表协调暖色调色板每套有六到八组且深浅值不同`() {
+        val light = Palettes.Light.courseTones.tones
+        val dark = Palettes.Dark.courseTones.tones
+        assertTrue("浅色色槽应在 6–8 组：${light.size}", light.size in 6..8)
+        assertEquals("深浅两套色槽数量一致，保证同一门课换主题仍落在同一槽", light.size, dark.size)
+        light.indices.forEach { index ->
+            assertNotEquals("色槽 $index 深浅底色不能相同", light[index].background, dark[index].background)
+            assertNotEquals("色槽 $index 深色不能用浅色字色", light[index].ink, dark[index].ink)
+        }
+        // 相邻色槽底色必须能区分，避免「看着像同一块颜色」。
+        light.indices.forEach { index ->
+            val next = (index + 1) % light.size
+            assertNotEquals("相邻色槽 $index / $next 底色重复", light[index].background, light[next].background)
+        }
+    }
+
+    @Test
+    fun `同一门课跨周与别名变体落在同一色槽`() {
+        val palette = Palettes.Light.courseTones
+        val slot = courseToneSlot("高等数学（上）", palette.tones.size)
+        assertEquals(slot, courseToneSlot("高等数学（上）(13)", palette.tones.size))
+        assertEquals(slot, courseToneSlot("高等数学（上）Ⅰ", palette.tones.size))
+        assertEquals("同名列并不漂移", slot, courseToneSlot("高等数学（上）", palette.tones.size))
+        assertEquals("非法色槽数回退 0", 0, courseToneSlot("高等数学（上）", 0))
+        assertEquals(palette.tones[slot], palette.toneFor("高等数学（上）(13)"))
+    }
+
+    @Test
+    fun `注入不可读的课表色槽时契约会红`() {
+        val brokenTone = Palettes.Light.courseTones.tones.first().copy(
+            ink = Palettes.Light.courseTones.tones.first().background,
+        )
+        val broken = Palettes.Light.copy(
+            courseTones = Palettes.Light.courseTones.copy(
+                tones = listOf(brokenTone) + Palettes.Light.courseTones.tones.drop(1),
+            ),
+        )
+        val violations = contrastViolations(contractPairs(broken))
+        assertTrue("注入同色字/底后契约居然全绿：$violations", violations.isNotEmpty())
+        assertTrue(
+            "报错里没有指出课块文字：$violations",
+            violations.any { "课块文字 / 课块底" in it },
+        )
     }
 
     @Test

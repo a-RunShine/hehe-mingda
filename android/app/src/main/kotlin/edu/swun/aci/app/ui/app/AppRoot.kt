@@ -168,6 +168,8 @@ data class AppUiState(
     val duty: DutyStatusCardModel?,
     /** 「课表配置 · 显示周末」：关掉后课表页只剩 5 列。 */
     val showWeekend: Boolean = true,
+    /** 「课表配置 / 课表顶栏 · 隐藏非本周课程」：默认显示。 */
+    val hideNonCurrentWeek: Boolean = false,
     /** 「洞察配置 · 统计天数」（5 / 7）。 */
     val insightDays: Int = 7,
     /** 「洞察配置 · 课程标签与学分」的单门覆盖。 */
@@ -214,6 +216,9 @@ interface AppActions {
     fun onOpenJwc()
     fun onSelectTab(tab: MainTab)
     fun onWeekChange(week: Int)
+
+    /** 课表顶栏一键开关「隐藏非本周课程」（与「课表配置」共用同一份偏好）。 */
+    fun onToggleHideNonCurrentWeek() {}
     fun onToggleDuty(enabled: Boolean)
 
     /** 首页晚打卡半卡的独立开关（#355 / #356）：只切换晚打卡，不碰课堂值守。 */
@@ -790,6 +795,8 @@ fun AppRoot(
                                             syncing = state.syncing && !previewing,
                                             termName = screenTermName,
                                             days = if (state.showWeekend) 7 else 5,
+                                            hideNonCurrentWeek = state.hideNonCurrentWeek,
+                                            onToggleHideNonCurrentWeek = actions::onToggleHideNonCurrentWeek,
                                             // 预览别的学期时由 ScheduleScreen 按 isPreviewingOtherTerm 隐藏实时「没签上」徽标。
                                             failureRows = signFailure.list.rows,
                                             onOpenSignFailures = showSignFailures,

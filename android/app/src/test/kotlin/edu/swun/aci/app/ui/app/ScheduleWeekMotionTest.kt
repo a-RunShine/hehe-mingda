@@ -1,16 +1,37 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.signer.CourseScheduleItem
+import edu.swun.aci.signer.ScheduleGridPlanner
+import edu.swun.aci.signer.SemesterSchedule
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 课表切周动效纯逻辑：方向判定、边界拦截、手势阈值、拖动预览、错峰偏移与减弱动画降级。
+ * 课表翻周动效纯逻辑：方向判定、边界拦截、pager 页码换算、景深缩放、滚轮标题、
+ * 减弱动画降级，以及「隐藏非本周课程」与「预览其他学期」的显示过滤。
  */
 class ScheduleWeekMotionTest {
+
+    private fun course(
+        name: String,
+        day: Int,
+        start: String,
+        end: String,
+        weeks: String,
+    ) = CourseScheduleItem(
+        kcm = name,
+        kch = "TEST-" + name,
+        jasmc = "BX-202",
+        skxq = day,
+        ksjc = start,
+        jsjc = end,
+        zcmc = weeks,
+        jsxm = "测试教师",
+    )
 
     @Test
     fun `方向判定区分下一周上一周与原地`() {
@@ -55,159 +76,69 @@ class ScheduleWeekMotionTest {
     }
 
     @Test
-    fun `边界周拦截不越界`() {
-        val first = weekStepTarget(currentWeek = 1, delta = -1, maxWeek = 18)
-        assertNull(first.targetWeek)
-        assertTrue(first.blockedAtBoundary)
+    fun `pager 页码与展示周次双向对应且越界夹边`() {
+        assertEquals(18, pagerPageCount(18))
+        assertEquals(1, pagerPageCount(0))
+        assertEquals(1, pagerPageCount(-3))
 
-        val last = weekStepTarget(currentWeek = 18, delta = 1, maxWeek = 18)
-        assertNull(last.targetWeek)
-        assertTrue(last.blockedAtBoundary)
+        assertEquals(0, pagerPageForWeek(1, 18))
+        assertEquals(5, pagerPageForWeek(6, 18))
+        assertEquals(17, pagerPageForWeek(18, 18))
+        assertEquals("周次越界夹到末周", 17, pagerPageForWeek(99, 18))
+        assertEquals("周次小于 1 夹到第 1 周", 0, pagerPageForWeek(0, 18))
+        assertEquals("只有 1 周时只有 0 页", 0, pagerPageForWeek(5, 1))
 
-        val middleNext = weekStepTarget(currentWeek = 5, delta = 1, maxWeek = 18)
-        assertEquals(6, middleNext.targetWeek)
-        assertFalse(middleNext.blockedAtBoundary)
+        assertEquals(1, pagerWeekForPage(0, 18))
+        assertEquals(6, pagerWeekForPage(5, 18))
+        assertEquals(18, pagerWeekForPage(17, 18))
+        assertEquals("页码越界夹到末周", 18, pagerWeekForPage(99, 18))
+        assertEquals("页码为负夹到第 1 周", 1, pagerWeekForPage(-2, 18))
 
-        val middlePrev = weekStepTarget(currentWeek = 5, delta = -1, maxWeek = 18)
-        assertEquals(4, middlePrev.targetWeek)
-        assertFalse(middlePrev.blockedAtBoundary)
+        // 往返一致：1..maxWeek 每一周都能回到自己。
+        for (week in 1..18) {
+            assertEquals(week, pagerWeekForPage(pagerPageForWeek(week, 18), 18))
+        }
     }
 
     @Test
-    fun `只有一周时两个方向都被拦截且零步进不算撞边界`() {
-        assertTrue(weekStepTarget(currentWeek = 1, delta = -1, maxWeek = 1).blockedAtBoundary)
-        assertTrue(weekStepTarget(currentWeek = 1, delta = 1, maxWeek = 1).blockedAtBoundary)
-        val zero = weekStepTarget(currentWeek = 3, delta = 0, maxWeek = 10)
-        assertNull(zero.targetWeek)
-        assertFalse(zero.blockedAtBoundary)
+    fun `连续周位置按页码加偏移线性插值`() {
+        assertEquals(1f, pagerWeekPosition(currentPage = 0, pageOffsetFraction = 0f), 0.0001f)
+        assertEquals(5.5f, pagerWeekPosition(currentPage = 4, pageOffsetFraction = 0.5f), 0.0001f)
+        assertEquals(4.25f, pagerWeekPosition(currentPage = 4, pageOffsetFraction = -0.75f), 0.0001f)
+        // 跨过半页后 currentPage 已翻到下一页、偏移取负，位置仍连续（5.5）。
+        assertEquals(5.5f, pagerWeekPosition(currentPage = 5, pageOffsetFraction = -0.5f), 0.0001f)
+        assertEquals(1f, pagerWeekPosition(currentPage = 0, pageOffsetFraction = Float.NaN), 0.0001f)
+        // 连续位置交给 weekTurnFrame 时，整数落位不产生上页。
+        val settled = weekTurnFrame(pagerWeekPosition(4, 0f), 1, 18)
+        assertEquals(5, settled.lowerWeek)
+        assertEquals(6, settled.upperWeek)
+        assertTrue(settled.settled)
     }
 
     @Test
-    fun `大步跨界时夹到边界而不是越界`() {
-        assertEquals(20, weekStepTarget(currentWeek = 18, delta = 5, maxWeek = 20).targetWeek)
-        assertEquals(1, weekStepTarget(currentWeek = 3, delta = -5, maxWeek = 20).targetWeek)
-    }
-
-    @Test
-    fun `手势方向按 40dp 阈值与密度换算`() {
-        val density = 2f
-        // 40dp * 2 = 80px
-        assertEquals(1, weekSwipeDirection(-80.1f, density))
-        assertEquals(-1, weekSwipeDirection(80.1f, density))
-        assertEquals(0, weekSwipeDirection(-79.9f, density))
-        assertEquals(0, weekSwipeDirection(79.9f, density))
-        assertEquals(0, weekSwipeDirection(0f, density))
-        assertEquals(0, weekSwipeDirection(-500f, density = 0f))
-        // 刚好到阈值也触发，阈值边界稳定。
-        assertEquals(1, weekSwipeDirection(-80f, density))
-        assertEquals(-1, weekSwipeDirection(80f, density))
-    }
-
-    @Test
-    fun `手势松手目标受阈值与边界双重约束`() {
-        val density = 2f
-        // 未过阈值：空目标且不算撞边界。
-        val tooShort = weekSwipeTarget(5, totalDragPx = -30f, density = density, maxWeek = 18)
-        assertNull(tooShort.targetWeek)
-        assertFalse(tooShort.blockedAtBoundary)
-
-        // 左滑下一周。
-        val next = weekSwipeTarget(5, totalDragPx = -120f, density = density, maxWeek = 18)
-        assertEquals(6, next.targetWeek)
-        assertFalse(next.blockedAtBoundary)
-
-        // 右滑上一周。
-        val prev = weekSwipeTarget(5, totalDragPx = 120f, density = density, maxWeek = 18)
-        assertEquals(4, prev.targetWeek)
-
-        // 末周继续左滑：拦截。
-        val edgeLast = weekSwipeTarget(18, totalDragPx = -200f, density = density, maxWeek = 18)
-        assertNull(edgeLast.targetWeek)
-        assertTrue(edgeLast.blockedAtBoundary)
-
-        // 第 1 周继续右滑：拦截。
-        val edgeFirst = weekSwipeTarget(1, totalDragPx = 200f, density = density, maxWeek = 18)
-        assertNull(edgeFirst.targetWeek)
-        assertTrue(edgeFirst.blockedAtBoundary)
-    }
-
-    @Test
-    fun `拖动跟手预览左滑增加周位置右滑减少并夹在范围内`() {
-        val width = 1000f
-        val density = 2f
-        val forward = weekDragPreview(
-            anchorPosition = 5f,
-            rawDragPx = -100f,
-            density = density,
-            viewportWidthPx = width,
-            maxWeek = 18,
-        )
-        assertTrue("左滑应朝下一周推进", forward.position > 5f)
-        assertTrue("跟手应带阻力，不到一整周", forward.position < 5.5f)
-        assertEquals(0f, forward.edgeBouncePx, 0.0001f)
-
-        val backward = weekDragPreview(
-            anchorPosition = 5f,
-            rawDragPx = 100f,
-            density = density,
-            viewportWidthPx = width,
-            maxWeek = 18,
-        )
-        assertTrue("右滑应朝上一周回退", backward.position < 5f)
-        assertEquals(0f, backward.edgeBouncePx, 0.0001f)
-
-        // 一次超长拖动也不会越过首尾周，也不会一次跨过多个周次。
-        val clampedLast = weekDragPreview(17.8f, -5000f, density, width, maxWeek = 18)
-        assertEquals(18f, clampedLast.position, 0.0001f)
-        val clampedFirst = weekDragPreview(1.2f, 5000f, density, width, maxWeek = 18)
-        assertEquals(1f, clampedFirst.position, 0.0001f)
-        val oneStep = weekDragPreview(5f, -5000f, density, width, maxWeek = 18)
-        assertEquals(6f, oneStep.position, 0.0001f)
-        val oneStepBack = weekDragPreview(5f, 5000f, density, width, maxWeek = 18)
-        assertEquals(4f, oneStepBack.position, 0.0001f)
-    }
-
-    @Test
-    fun `边界周拖动不越界只给受限橡皮筋回弹`() {
-        val density = 2f
-        val atFirst = weekDragPreview(
-            anchorPosition = 1f,
-            rawDragPx = 1000f,
-            density = density,
-            viewportWidthPx = 1000f,
-            maxWeek = 18,
-        )
-        assertEquals(1f, atFirst.position, 0.0001f)
-        assertTrue("第 1 周右拖应出现正向回弹位移", atFirst.edgeBouncePx > 0f)
+    fun `相邻页景深缩放为 0_97 且减弱动画不平移不缩放`() {
+        assertEquals(1f, pagerPageDepthScale(0f, reducedMotion = false), 0.0001f)
         assertEquals(
-            "回弹位移不超过 10dp",
-            ScheduleWeekMotionTokens.BoundaryBounceDp * density,
-            atFirst.edgeBouncePx,
+            0.97f,
+            pagerPageDepthScale(1f, reducedMotion = false),
             0.0001f,
         )
-
-        val atLast = weekDragPreview(
-            anchorPosition = 18f,
-            rawDragPx = -1000f,
-            density = density,
-            viewportWidthPx = 1000f,
-            maxWeek = 18,
-        )
-        assertEquals(18f, atLast.position, 0.0001f)
-        assertTrue("末周左拖应出现负向回弹位移", atLast.edgeBouncePx < 0f)
         assertEquals(
-            -ScheduleWeekMotionTokens.BoundaryBounceDp * density,
-            atLast.edgeBouncePx,
+            0.97f,
+            pagerPageDepthScale(-1f, reducedMotion = false),
             0.0001f,
         )
-
-        // 非法视口 / 密度 / NaN 输入不产生越界或 NaN。
-        val invalid = weekDragPreview(5f, -100f, density = 0f, viewportWidthPx = 1000f, maxWeek = 18)
-        assertEquals(5f, invalid.position, 0.0001f)
-        assertEquals(0f, invalid.edgeBouncePx, 0.0001f)
-        val nan = weekDragPreview(5f, Float.NaN, density, 1000f, maxWeek = 18)
-        assertEquals(5f, nan.position, 0.0001f)
-        assertEquals(0f, nan.edgeBouncePx, 0.0001f)
+        val mid = pagerPageDepthScale(0.5f, reducedMotion = false)
+        assertTrue("半页处缩放应在 1 与 0.97 之间：$mid", abs(mid - 0.985f) < 0.001f)
+        // 超过一页仍按 0.97 夹住，不会继续缩到发虚。
+        assertEquals(0.97f, pagerPageDepthScale(3f, reducedMotion = false), 0.0001f)
+        assertEquals(1f, pagerPageDepthScale(0.7f, reducedMotion = false, adjacentScale = 1f), 0.0001f)
+        // 减弱动画时所有页恒为 1。
+        for (offset in listOf(-2f, -1f, -0.5f, 0f, 0.5f, 1f, 2f)) {
+            assertEquals(1f, pagerPageDepthScale(offset, reducedMotion = true), 0.0001f)
+        }
+        // NaN 偏移按最大页距处理，不产生 NaN。
+        assertEquals(0.97f, pagerPageDepthScale(Float.NaN, reducedMotion = false), 0.0001f)
     }
 
     @Test
@@ -236,64 +167,7 @@ class ScheduleWeekMotionTest {
     }
 
     @Test
-    fun `旧周向左微缩淡出新周从右滑入`() {
-        val outgoing = weekPageVisual(isLowerPage = true, fraction = 1f, reducedMotion = false)
-        assertEquals(-ScheduleWeekMotionTokens.OutgoingSlideFraction, outgoing.translationFraction, 0.0001f)
-        assertEquals(0.96f, outgoing.scale, 0.0001f)
-        assertEquals(0f, outgoing.alpha, 0.0001f)
-
-        val outgoingStart = weekPageVisual(isLowerPage = true, fraction = 0f, reducedMotion = false)
-        assertEquals(0f, outgoingStart.translationFraction, 0.0001f)
-        assertEquals(1f, outgoingStart.scale, 0.0001f)
-        assertEquals(1f, outgoingStart.alpha, 0.0001f)
-
-        val incomingStart = weekPageVisual(isLowerPage = false, fraction = 0f, reducedMotion = false)
-        assertEquals(ScheduleWeekMotionTokens.IncomingSlideFraction, incomingStart.translationFraction, 0.0001f)
-        assertEquals(ScheduleWeekMotionTokens.IncomingScaleStart, incomingStart.scale, 0.0001f)
-        assertEquals(0f, incomingStart.alpha, 0.0001f)
-
-        val incomingEnd = weekPageVisual(isLowerPage = false, fraction = 1f, reducedMotion = false)
-        assertEquals(0f, incomingEnd.translationFraction, 0.0001f)
-        assertEquals(1f, incomingEnd.scale, 0.0001f)
-        assertEquals(1f, incomingEnd.alpha, 0.0001f)
-    }
-
-    @Test
-    fun `旧周逐步淡出新周逐步显亮且进度越界被夹住`() {
-        var previousLower = 1f
-        var previousUpper = 0f
-        for (f in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
-            val lower = weekPageVisual(isLowerPage = true, fraction = f, reducedMotion = false)
-            val upper = weekPageVisual(isLowerPage = false, fraction = f, reducedMotion = false)
-            assertTrue("旧周透明度应单调递减", lower.alpha <= previousLower)
-            assertTrue("新周透明度应单调递增", upper.alpha >= previousUpper)
-            assertTrue(lower.alpha in 0f..1f)
-            assertTrue(upper.alpha in 0f..1f)
-            previousLower = lower.alpha
-            previousUpper = upper.alpha
-        }
-        val over = weekPageVisual(isLowerPage = true, fraction = 3f, reducedMotion = false)
-        assertEquals(0f, over.alpha, 0.0001f)
-        assertEquals(0.96f, over.scale, 0.0001f)
-        val under = weekPageVisual(isLowerPage = false, fraction = -2f, reducedMotion = false)
-        assertEquals(0f, under.alpha, 0.0001f)
-    }
-
-    @Test
-    fun `减弱动画时翻页退化为瞬间直切`() {
-        val lower = weekPageVisual(isLowerPage = true, fraction = 0.5f, reducedMotion = true)
-        assertEquals(0f, lower.translationFraction, 0.0001f)
-        assertEquals(1f, lower.scale, 0.0001f)
-        assertEquals(1f, lower.alpha, 0.0001f)
-
-        val upper = weekPageVisual(isLowerPage = false, fraction = 0.5f, reducedMotion = true)
-        assertEquals(0f, upper.translationFraction, 0.0001f)
-        assertEquals(1f, upper.scale, 0.0001f)
-        assertEquals(0f, upper.alpha, 0.0001f)
-    }
-
-    @Test
-    fun `周次标题上下滚轮与翻页同步且减弱动画直切`() {
+    fun `周次标题上下滚轮且减弱动画直切`() {
         val lowerStart = weekTitleVisual(isLowerTitle = true, fraction = 0f, reducedMotion = false)
         assertEquals(0f, lowerStart.verticalFraction, 0.0001f)
         assertEquals(1f, lowerStart.alpha, 0.0001f)
@@ -310,6 +184,16 @@ class ScheduleWeekMotionTest {
         assertEquals(0f, upperEnd.verticalFraction, 0.0001f)
         assertEquals(1f, upperEnd.alpha, 0.0001f)
 
+        // 滚轮只做单方向滚动：旧标题向上、新标题从下进，上下层位移支点错开，不致叠字。
+        assertTrue(
+            "旧标题应向上滚出",
+            weekTitleVisual(true, 0.6f, reducedMotion = false).verticalFraction < 0f,
+        )
+        assertTrue(
+            "新标题应从下滚入",
+            weekTitleVisual(false, 0.6f, reducedMotion = false).verticalFraction > 0f,
+        )
+        // 减弱动画时不滚动，直接显示落位周标题。
         val reducedLower = weekTitleVisual(isLowerTitle = true, fraction = 0.4f, reducedMotion = true)
         assertEquals(0f, reducedLower.verticalFraction, 0.0001f)
         assertEquals(1f, reducedLower.alpha, 0.0001f)
@@ -319,81 +203,39 @@ class ScheduleWeekMotionTest {
     }
 
     @Test
-    fun `每列错峰 12 到 16 毫秒且总时长落在 220 到 260 毫秒`() {
-        assertEquals(14, ScheduleWeekMotionTokens.CardStaggerPerColumnMs)
-        assertTrue(ScheduleWeekMotionTokens.CardStaggerPerColumnMs in 12..16)
-        assertTrue(
-            "错峰总时长 ${ScheduleWeekMotionTokens.CardStaggerTotalMs} 应在 220–260ms",
-            ScheduleWeekMotionTokens.CardStaggerTotalMs in 220..260,
+    fun `隐藏非本周开关默认显示且只收起非本周块`() {
+        assertFalse(
+            "默认必须显示非本周课程",
+            UiPreferences.DEFAULT_HIDE_NON_CURRENT_WEEK,
         )
-
-        val delays = (1..7).map { weekCardStaggerDelayMs(it, reducedMotion = false) }
-        assertEquals(listOf(0, 14, 28, 42, 56, 70, 84), delays)
-        // 列号越界被夹住，不产生负延迟或越界延迟。
-        assertEquals(0, weekCardStaggerDelayMs(0, reducedMotion = false))
-        assertEquals(84, weekCardStaggerDelayMs(8, reducedMotion = false))
-        // 减弱动画没有错峰。
-        assertEquals(0, weekCardStaggerDelayMs(7, reducedMotion = true))
+        assertTrue(courseBlockVisible(activeThisWeek = true, hideNonCurrentWeek = false))
+        assertTrue(courseBlockVisible(activeThisWeek = false, hideNonCurrentWeek = false))
+        assertTrue("开关打开后本周课仍要显示", courseBlockVisible(activeThisWeek = true, hideNonCurrentWeek = true))
+        assertFalse("开关打开后非本周块收起", courseBlockVisible(activeThisWeek = false, hideNonCurrentWeek = true))
     }
 
     @Test
-    fun `课程卡片浮现进度按列递增且在整页落位时全部完成`() {
-        // 同一可视进度下，越靠后的列浮现越少（轻错峰）。
-        val visibility = 0.35f
-        val progress = (1..7).map { weekCardRevealProgress(visibility, it, reducedMotion = false) }
-        for (i in 1 until progress.size) {
-            assertTrue(
-                "第 ${i + 1} 列进度应不高于第 $i 列：$progress",
-                progress[i] <= progress[i - 1],
-            )
-        }
-        // 刚开始时第一列也还没浮出来。
-        assertEquals(0f, weekCardRevealProgress(0f, 1, reducedMotion = false), 0.0001f)
-        // 整页落位（visibility = 1）时所有列包括最晚的第 7 列都完整显示。
-        for (column in 1..7) {
-            assertEquals(
-                "第 $column 列在落位时应完整显示",
-                1f,
-                weekCardRevealProgress(1f, column, reducedMotion = false),
-                0.0001f,
-            )
-        }
-        // 越界进度夹住，不产生负值或大于 1 的值。
-        assertEquals(0f, weekCardRevealProgress(-1f, 1, reducedMotion = false), 0.0001f)
-        assertEquals(1f, weekCardRevealProgress(4f, 7, reducedMotion = false), 0.0001f)
-        // 减弱动画直接瞬间显示，不等待错峰。
-        for (column in 1..7) {
-            assertEquals(1f, weekCardRevealProgress(0f, column, reducedMotion = true), 0.0001f)
-        }
+    fun `隐藏非本周开关按课块属性过滤且不影响本周课`() {
+        // 第 1 周与第 10 周各有一门课，当前查看第 1 周：前者 active、后者是淡化块。
+        val semester = SemesterSchedule(
+            theorySchedule = listOf(
+                course("本周课", day = 1, start = "1", end = "2", weeks = "1-16周"),
+                course("稍后课", day = 3, start = "3", end = "4", weeks = "10-16周"),
+            ),
+        )
+        val blocks = ScheduleGridPlanner.blocks(semester, week = 1, days = 7)
+        assertEquals(2, blocks.size)
+        val visibleDefault = blocks.filter { courseBlockVisible(it.active, hideNonCurrentWeek = false) }
+        assertEquals("默认显示全部课块", 2, visibleDefault.size)
+        val visibleHidden = blocks.filter { courseBlockVisible(it.active, hideNonCurrentWeek = true) }
+        assertEquals("隐藏后只剩本周课块", 1, visibleHidden.size)
+        assertEquals("本周课", visibleHidden.single().item.kcm)
+        assertNotNull(blocks.firstOrNull { !it.active })
     }
 
     @Test
-    fun `单列浮现完成时间点不晚于整页落位`() {
-        var lastColumnDone = 0f
-        for (step in 1..240) {
-            val visibility = step / 240f
-            if (weekCardRevealProgress(visibility, 7, reducedMotion = false) >= 1f) {
-                lastColumnDone = step.toFloat()
-                break
-            }
-        }
-        assertEquals(234f, lastColumnDone, 0.0001f)
-        assertTrue(lastColumnDone <= ScheduleWeekMotionTokens.TurnDurationMs)
-    }
-
-    @Test
-    fun `周次步进结果始终在有效范围内`() {
-        for (week in 1..18) {
-            for (delta in listOf(-1, 1)) {
-                val result = weekStepTarget(week, delta, maxWeek = 18)
-                val target = result.targetWeek
-                if (target != null) {
-                    assertNotNull(target)
-                    assertTrue(target in 1..18)
-                } else {
-                    assertTrue(result.blockedAtBoundary)
-                }
-            }
-        }
+    fun `预览其他学期时隐藏今天标记与实时失败徽标`() {
+        assertTrue(liveBadgesVisible(isPreviewingOtherTerm = false))
+        assertFalse(liveBadgesVisible(isPreviewingOtherTerm = true))
     }
 }

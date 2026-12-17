@@ -8,7 +8,7 @@ The `我的` tab holds the identity header, the `常用` primary group, the coll
 - `me-account` opens `教务账号` → `账号状态` page with fields `当前绑定姓名`, `学号`, `连接状态`, `上次同步课表时间` and actions `立即同步课表`, `重新验证密码（去登录）`, `退出登录 / 切换账号`.
 - `me-duty` opens `自动值守` with four auto-save switches (`自动值守`, `签上后通知我`, `四位数字签到`, `扫码签到`); debug builds also show `节奏（仅调试包）`.
 - `me-perms` opens `权限检查` with the three system permissions and their status.
-- `me-timetable` opens `课表配置`; `me-insight` opens `学期洞察`.
+- `me-timetable` opens `课表配置` with `显示周末` and `隐藏非本周课程` switches (both save immediately); `me-insight` opens `学期洞察`.
 - `me-widgets` opens the `桌面小组件` sheet with four widget forms (`签到 · 小`, `签到 · 大`, `普通 · 小`, `普通 · 大`) and add actions.
 - `me-appearance` opens `外观` with `浅色`, `深色`, `跟随系统`; selection marks `✓` and applies immediately.
 - `me-about` opens `关于` with version, `检查更新`, `重新阅读使用须知`, `重新看功能引导`, `上报问题` and logout confirmation (`退出登录？`).

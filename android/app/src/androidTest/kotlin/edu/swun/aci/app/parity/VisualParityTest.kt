@@ -166,14 +166,24 @@ class VisualParityTest {
                     device.swipe(540, 1900, 540, 600, 30)
                     Thread.sleep(400)
                     shot("me-lower")
-                    // Spec #41：正式版把「桌面小组件」收进了默认折叠的「高级 / 排障」。
+                    // 桌面小组件留在「我的」一级列表：不展开折叠区也能直接看到。
+                    val primaryWidgets = device.wait(Until.findObject(By.text("桌面小组件")), 2_000)
+                        ?: error("我的页一级列表没有「桌面小组件」")
                     val advanced = device.wait(Until.findObject(By.text("高级 / 排障")), 2_000)
                         ?: error("我的页没有「高级 / 排障」折叠入口")
+                    check(primaryWidgets.visibleBounds.top < advanced.visibleBounds.top) {
+                        "桌面小组件没有排在一级列表里（应在高级 / 排障折叠入口上方）"
+                    }
                     advanced.click()
                     Thread.sleep(600)
                     shot("me-advanced-expanded")
+                    // 展开折叠区后，桌面小组件仍只在上面的一级列表出现一次，不重复收进折叠区。
+                    val widgetsRows = device.findObjects(By.text("桌面小组件"))
+                    check(widgetsRows.size == 1) {
+                        "展开折叠区后桌面小组件出现 ${widgetsRows.size} 次（应只在一级列表出现一次）"
+                    }
                     // 桌面小组件弹层：分组、组件本体与手动路径都要真的画出来。
-                    device.wait(Until.findObject(By.text("桌面小组件")), 2000)?.click()
+                    widgetsRows.first().click()
                     Thread.sleep(600)
                     shot("me-widgets")
                     // 点整行看桌面原比例大图，返回后弹层还在。

@@ -1,0 +1,152 @@
+package edu.swun.aci.app.ui.app
+
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import kotlinx.coroutines.CancellationException
+
+/**
+ * 「我的」二级页导航：AppRoot 只需要记住这一个句柄，MeScreen 的回调只调用 open。
+ *
+ * 对外只有 `open` / `push` / `pop` / `clear` 四个动作；导航栈、预测性返回手势、
+ * 按钮返回、转场推进与退场清理全部藏在 [SecondaryNavModel] 与 [SecondaryPageHost]
+ * 里。调用方不再持有 `meSubStack`，也不需要同步目标帧或定时清理退场进度。
+ */
+@Stable
+class SecondaryNavigator internal constructor() {
+
+    private val model = SecondaryNavModel()
+
+    /** 当前要绘制的场景；宿主每次动作 / 每帧推进后刷新。 */
+    var scene by mutableStateOf(model.scene())
+        private set
+
+    internal var reducedMotion: Boolean = false
+
+    /** 从列表 / 外部入口打开 [sub]：栈收成单页，固定前进进入。 */
+    fun open(sub: MeSub) = mutate { model.open(sub) }
+
+    /** 栈内再深入一层（课表配置 → 洞察配置）：固定前进进入。 */
+    fun push(sub: MeSub) = mutate { model.push(sub) }
+
+    /** 返回一层：按钮返回与系统返回共用的唯一出口。 */
+    fun pop() = mutate { model.pop() }
+
+    /** 立刻清空栈与转场（切离「我的」/ 退出登录 / 打开独立全屏页）。 */
+    fun clear() = mutate { model.clear() }
+
+    internal fun drag(progress: Float) = mutate { model.drag(progress) }
+
+    internal fun cancelDrag() = mutate { model.cancelDrag() }
+
+    internal fun commitDrag() = mutate { model.commitDrag() }
+
+    internal fun advance(deltaMs: Float): Boolean {
+        model.reducedMotion = reducedMotion
+        val running = model.advance(deltaMs)
+        scene = model.scene()
+        return running
+    }
+
+    internal fun backLabelFor(frame: SecondaryFrame): String =
+        model.parentTitleAt(frame.depth) ?: if (frame.sub == MeSub.BUS) "首页" else "我的"
+
+    private inline fun mutate(block: () -> Unit) {
+        model.reducedMotion = reducedMotion
+        block()
+        scene = model.scene()
+    }
+}
+
+@Composable
+fun rememberSecondaryNavigator(): SecondaryNavigator = remember { SecondaryNavigator() }
+
+/**
+ * 二级页的唯一渲染宿主：按 [SecondaryNavigator.scene] 画当前页与转场 / 手势中的页面。
+ *
+ * 每个页面只做横向位移（`graphicsLayer`，保持不透明），没有 `AnimatedContent` 的隐式默认
+ * 转场，不存在落回 `scaleIn(0.92f)` 或叠加两套动画的路径。预测性返回手势、返回按钮、
+ * 转场帧循环与退场清理都在这里和状态机内部完成。
+ */
+@Composable
+fun SecondaryPageHost(
+    navigator: SecondaryNavigator,
+    modifier: Modifier = Modifier,
+    content: @Composable (sub: MeSub, backLabel: String, onBack: () -> Unit) -> Unit,
+) {
+    val reducedMotion = rememberReducedMotion()
+    SideEffect { navigator.reducedMotion = reducedMotion }
+
+    val scene = navigator.scene
+    val density = LocalDensity.current
+    // graphicsLayer.translationX 以像素为单位；偏移 1 正好移出整屏宽度。
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+
+    // 转场按帧推进：目标帧变化后从当前画面继续，到终点由状态机当场清场。
+    LaunchedEffect(navigator, scene.animating, scene.gestureActive) {
+        if (!scene.animating || scene.gestureActive) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000f).coerceAtMost(64f)
+            last = now
+            if (!navigator.advance(dt)) break
+        }
+    }
+
+    // 预测性返回：手势进度直接驱动页面；取消平滑回弹，松手沿用进度提交退场。
+    PredictiveBackHandler(enabled = scene.target != null) { flow ->
+        if (navigator.reducedMotion) {
+            flow.collect { }
+            navigator.pop()
+            return@PredictiveBackHandler
+        }
+        var committed = false
+        try {
+            flow.collect { event -> navigator.drag(event.progress) }
+            committed = true
+            navigator.commitDrag()
+        } catch (cancelled: CancellationException) {
+            if (!committed) navigator.cancelDrag()
+            throw cancelled
+        }
+    }
+
+    Box(modifier.fillMaxSize().clipToBounds()) {
+        scene.pages.forEach { page ->
+            key(page.frame) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = page.offsetFraction * screenWidthPx
+                            alpha = page.alpha.coerceIn(0f, 1f)
+                        },
+                ) {
+                    content(
+                        page.frame.sub,
+                        navigator.backLabelFor(page.frame),
+                        { navigator.pop() },
+                    )
+                }
+            }
+        }
+    }
+}

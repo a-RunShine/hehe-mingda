@@ -3,7 +3,6 @@ package edu.swun.aci.app.ui.app
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -38,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,7 +91,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import edu.swun.aci.app.data.AcceptanceLog
 import edu.swun.aci.app.ui.DutyStatusCardModel
@@ -362,9 +359,9 @@ fun AppRoot(
     /** 登录事务真正提交成功的次数；空教室「去验证」等它变化来判断验证是否完成。 */
     loginCommittedCount: Int = 0,
 ) {
-    // 「我的」的二级页：整屏滑入，盖住底栏（原型 subpage z-index 25 > pillnav 20）。
-    // 叠成栈是为了「课表配置 → 洞察配置」这层三级页（原型 .subpage2 z-index 26）。
-    val meSubStack = remember { mutableStateListOf<MeSub>() }
+    // 「我的」二级页的唯一导航句柄：栈、预测性返回手势与转场全在 SecondaryNavigator 内部，
+    // 这里只做动作分发（open / push / clear），不再手动同步目标帧或清理退场。
+    val meNav = rememberSecondaryNavigator()
     // 空闲教室二级页（#351）：课表右上角胶囊与首页图标坞（#356）共用同一个打开动作。
     var roomsOpen by remember { mutableStateOf(false) }
     // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
@@ -381,7 +378,7 @@ fun AppRoot(
     LaunchedEffect(state.pickupSharedText, pickupCodeEntryVisible) {
         val text = state.pickupSharedText ?: return@LaunchedEffect
         if (pickupCodeEntryVisible) {
-            meSubStack.clear()
+            meNav.clear()
             actions.onSelectTab(MainTab.ME)
             pendingPickupShare = text
             // 分享的落点是聚合页本身；即使刚才停在官方身份码内层页也先退回来。
@@ -410,12 +407,16 @@ fun AppRoot(
             meWidgetPreview = null
             // 二级页只属于「我的」：功能引导在值守步收尾时用 INTRO 的落点把用户带回
             // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
-            meSubStack.clear()
+            meNav.clear()
             pickupCodeOpen = false
             pickupOfficialOpen = false
             pendingPickupShare = null
             pickupZoomOpen = false
         }
+    }
+    // 退出登录 / 登录门接管时，二级页立即清空，不留在登录页后面。
+    LaunchedEffect(state.loggedIn) {
+        if (!state.loggedIn) meNav.clear()
     }
     BackHandler(enabled = meWidgetSheetOpen || meWidgetPreview != null) {
         if (meWidgetPreview != null) meWidgetPreview = null else meWidgetSheetOpen = false
@@ -455,8 +456,7 @@ fun AppRoot(
     }
     LaunchedEffect(pendingSub) {
         val sub = pendingSub ?: return@LaunchedEffect
-        meSubStack.clear()
-        meSubStack.add(sub)
+        meNav.open(sub)
         onPendingSubConsumed()
     }
     val popups = remember { popupController ?: PopupController() }
@@ -728,7 +728,7 @@ fun AppRoot(
                                         onToggleClockIn = actions::onToggleClockIn,
                                         onRefreshClockInHome = actions::onRefreshClockInHome,
                                         onOpenClockInVerify = actions::onOpenLogin,
-                                        onOpenBus = { meSubStack.clear(); meSubStack.add(MeSub.BUS) },
+                                        onOpenBus = { meNav.open(MeSub.BUS) },
                                         onOpenEmptyRooms = { roomsOpen = true },
                                         onOpenScores = { scoresOpen = true },
                                         onOpenCalendar = { calendarOpen = true },
@@ -769,20 +769,18 @@ fun AppRoot(
                                         widgetCount = widgetInventory.total,
                                         dutyEnabled = state.home.dutyEnabled,
                                         appearance = state.appearance,
-                                        onAccount = { meSubStack.clear(); meSubStack.add(MeSub.ACCOUNT) },
+                                        onAccount = { meNav.open(MeSub.ACCOUNT) },
                                         accountFocus = accountEntryFocus,
-                                        onOpenGuard = { meSubStack.clear(); meSubStack.add(MeSub.GUARD) },
-                                        onOpenPerms = { meSubStack.clear(); meSubStack.add(MeSub.PERMS) },
-                                        onOpenSim = { meSubStack.clear(); meSubStack.add(MeSub.SIM) },
-                                        onOpenRooms = { meSubStack.clear(); meSubStack.add(MeSub.ROOMS) },
-                                        onOpenSemesterInsight = {
-                                            meSubStack.clear(); meSubStack.add(MeSub.SEMESTER_INSIGHT)
-                                        },
-                                        onOpenTConfig = { meSubStack.clear(); meSubStack.add(MeSub.TCONFIG) },
-                                        onOpenLog = { meSubStack.clear(); meSubStack.add(MeSub.LOG) },
+                                        onOpenGuard = { meNav.open(MeSub.GUARD) },
+                                        onOpenPerms = { meNav.open(MeSub.PERMS) },
+                                        onOpenSim = { meNav.open(MeSub.SIM) },
+                                        onOpenRooms = { meNav.open(MeSub.ROOMS) },
+                                        onOpenSemesterInsight = { meNav.open(MeSub.SEMESTER_INSIGHT) },
+                                        onOpenTConfig = { meNav.open(MeSub.TCONFIG) },
+                                        onOpenLog = { meNav.open(MeSub.LOG) },
                                         onOpenWidgets = { meWidgetSheetOpen = true },
-                                        onOpenAppearance = { meSubStack.clear(); meSubStack.add(MeSub.APPEARANCE) },
-                                        onOpenAbout = { meSubStack.clear(); meSubStack.add(MeSub.ABOUT) },
+                                        onOpenAppearance = { meNav.open(MeSub.APPEARANCE) },
+                                        onOpenAbout = { meNav.open(MeSub.ABOUT) },
                                         pickupCodeEntryVisible = pickupCodeEntryVisible,
                                         debugBuild = pickupCodeEntryVisible,
                                         onOpenPickupCode = { pickupCodeOpen = true },
@@ -825,100 +823,21 @@ fun AppRoot(
                     }
                 }
 
-                // 二级页：统一水平 Shared Axis 转场（返回镜像），并接预测性返回（Spec #41）。
-                val backMotion = remember { SecondaryBackMotion() }
-                var backSnapshot by remember { mutableStateOf(backMotion.snapshot) }
-                val secondaryReducedMotion = rememberReducedMotion()
-                val popSub: () -> Unit = {
-                    if (meSubStack.size > 1) meSubStack.removeAt(meSubStack.size - 1) else meSubStack.clear()
-                }
-                val secondaryFrame = if (meSubStack.isNotEmpty() && state.loggedIn) {
-                    SecondaryFrame(meSubStack.last(), meSubStack.size)
-                } else {
-                    null
-                }
-                val popSubFromButton: () -> Unit = {
-                    val current = secondaryFrame
-                    if (current != null && !secondaryReducedMotion) {
-                        backMotion.commit(current)
-                        backSnapshot = backMotion.snapshot
-                    }
-                    popSub()
-                }
-                // 目标帧变化时同步状态机；提交产生的回退保留退场进度，同一帧重新进入才清掉。
-                LaunchedEffect(secondaryFrame) {
-                    backMotion.onTargetFrame(secondaryFrame)
-                    backSnapshot = backMotion.snapshot
-                }
-                // 取消手势时按帧平滑回弹到 0；提交后的退场由转场动画从当前进度继续。
-                LaunchedEffect(backSnapshot.phase, backSnapshot.frame) {
-                    if (backSnapshot.phase != SecondaryBackPhase.CANCELLING) return@LaunchedEffect
-                    var last = withFrameNanos { it }
-                    while (backMotion.snapshot.phase == SecondaryBackPhase.CANCELLING) {
-                        val now = withFrameNanos { it }
-                        val dt = ((now - last) / 1_000_000f).coerceAtMost(64f)
-                        last = now
-                        backMotion.advance(dt)
-                        backSnapshot = backMotion.snapshot
-                    }
-                }
-                // 退出转场完全结束后再清掉退场进度，避免退场层被回收前闪回原位 / 全不透明。
-                LaunchedEffect(backSnapshot.exitingFrame) {
-                    val exiting = backSnapshot.exitingFrame ?: return@LaunchedEffect
-                    val start = withFrameNanos { it }
-                    while (true) {
-                        val now = withFrameNanos { it }
-                        if (now - start >= (NavMotionTokens.SubPageExitMs + 80L) * 1_000_000L) break
-                    }
-                    backMotion.retireExiting(exiting)
-                    backSnapshot = backMotion.snapshot
-                }
-                if (secondaryFrame != null) {
-                    val gestureFrame = secondaryFrame
-                    // 预测性返回：手势进度驱动当前二级页横向回退；取消平滑归零，松手提交退出。
-                    PredictiveBackHandler(enabled = true) { flow ->
-                        if (secondaryReducedMotion) {
-                            flow.collect { }
-                            popSub()
-                            return@PredictiveBackHandler
-                        }
-                        var committed = false
-                        try {
-                            flow.collect { event ->
-                                backMotion.updateDrag(gestureFrame, event.progress)
-                                backSnapshot = backMotion.snapshot
-                            }
-                            committed = true
-                            backMotion.commit(gestureFrame)
-                            backSnapshot = backMotion.snapshot
-                            popSub()
-                        } catch (cancelled: CancellationException) {
-                            if (!committed) {
-                                backMotion.cancelDrag(gestureFrame)
-                                backSnapshot = backMotion.snapshot
-                            }
-                            throw cancelled
+                // 二级页：导航栈、预测性返回手势、按钮返回与转场清理全部封装在 SecondaryPageHost。
+                // 与旧壳一致：未验证登录时不露出任何二级页（退出登录 / 登录门接管立即隐藏）。
+                if (state.loggedIn) {
+                    SecondaryPageHost(meNav, Modifier.fillMaxSize()) { sub, backLabel, onBack ->
+                        MeSubPage(sub = sub, backLabel = backLabel, onBack = onBack) {
+                            meSubContent(
+                                sub,
+                                { next -> meNav.push(next) },
+                                {
+                                    meNav.clear()
+                                    actions.onSelectTab(MainTab.HOME)
+                                },
+                            )
                         }
                     }
-                }
-                SecondaryPageHost(
-                    frame = secondaryFrame,
-                    reducedMotion = secondaryReducedMotion,
-                    backSnapshot = backSnapshot,
-                    modifier = Modifier.fillMaxSize(),
-                ) { sub ->
-                    val parent = meSubStack.getOrNull(meSubStack.size - 2)
-                    MeSubPage(
-                        sub = sub,
-                        // 校车从首页图标坞进入，返回目标就是首页；其余二级页仍回「我的」。
-                        backLabel = parent?.title
-                            ?: if (sub == MeSub.BUS) "首页" else "我的",
-                        onBack = popSubFromButton,
-                        content = { meSubContent(sub, { next -> meSubStack.add(next) }, {
-                            meSubStack.clear()
-                            actions.onSelectTab(MainTab.HOME)
-                        }) },
-                    )
                 }
 
                 if (roomsOpen && state.loggedIn) {

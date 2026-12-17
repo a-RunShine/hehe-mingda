@@ -6,7 +6,7 @@ import org.junit.Test
 /**
  * 「我的」页入口投影（#245 / #41）。
  *
- * 只断言投影出口：一级 7 项、折叠区 3 项、调试包 2 项的顺序、可见性与每行文案，
+ * 只断言投影出口：一级 8 项、折叠区 2 项、调试包 2 项的顺序、可见性与每行文案，
  * 页面 Composables 不承载可见性判断。
  */
 class MeRowProjectorTest {
@@ -27,16 +27,16 @@ class MeRowProjectorTest {
     private fun List<MeRow>.row(id: MeRowId): MeRow = single { it.id == id }
 
     @Test
-    fun `正式包一级页固定七项且顺序固定`() {
+    fun `正式包一级页固定八项且顺序固定_桌面小组件留在常用区`() {
         val projection = project(normal(debugBuild = false))
         assertEquals(
-            listOf("教务账号", "自动值守", "权限检查", "课表配置", "学期洞察", "外观", "关于"),
+            listOf("教务账号", "自动值守", "权限检查", "课表配置", "学期洞察", "桌面小组件", "外观", "关于"),
             projection.primary.map { it.title },
         )
         assertEquals(
             listOf(
                 MeRowId.ACCOUNT, MeRowId.DUTY, MeRowId.PERMS, MeRowId.TIMETABLE,
-                MeRowId.SEMESTER_INSIGHT, MeRowId.APPEARANCE, MeRowId.ABOUT,
+                MeRowId.SEMESTER_INSIGHT, MeRowId.WIDGETS, MeRowId.APPEARANCE, MeRowId.ABOUT,
             ),
             projection.primary.map { it.id },
         )
@@ -58,26 +58,28 @@ class MeRowProjectorTest {
         assertEquals("测试模拟", projection.debug.row(MeRowId.SIM).title)
         assertEquals("快递驿站（仅调试包）", projection.debug.row(MeRowId.PICKUP).title)
         assertEquals(MeRowValue("仅调试包", MeValueTone.NORMAL), projection.debug.row(MeRowId.PICKUP).value)
-        // 正式包的 7 项不受调试包影响。
-        assertEquals(7, projection.primary.size)
+        // 正式包的 8 项不受调试包影响。
+        assertEquals(8, projection.primary.size)
     }
 
     @Test
-    fun `教学楼位置记录日志与桌面小组件收进折叠区`() {
+    fun `教学楼位置与记录日志收进折叠区_桌面小组件留在一级页`() {
         val projection = project(normal(debugBuild = false))
         assertEquals(
-            listOf("教学楼位置", "记录日志", "桌面小组件"),
+            listOf("教学楼位置", "记录日志"),
             projection.advanced.map { it.title },
         )
         assertEquals(
-            listOf(MeRowId.ROOMS, MeRowId.LOG, MeRowId.WIDGETS),
+            listOf(MeRowId.ROOMS, MeRowId.LOG),
             projection.advanced.map { it.id },
         )
-        // 折叠区三项不再出现在一级页。
+        // 折叠区只剩两项；桌面小组件回到一级列表，不再藏在折叠区里。
         val primaryIds = projection.primary.map { it.id }
+        val advancedIds = projection.advanced.map { it.id }
         assertEquals(false, MeRowId.ROOMS in primaryIds)
         assertEquals(false, MeRowId.LOG in primaryIds)
-        assertEquals(false, MeRowId.WIDGETS in primaryIds)
+        assertEquals(true, MeRowId.WIDGETS in primaryIds)
+        assertEquals(false, MeRowId.WIDGETS in advancedIds)
     }
 
     @Test
@@ -90,7 +92,7 @@ class MeRowProjectorTest {
         assertEquals(MeRowValue("6 栋", MeValueTone.NORMAL), projection.advanced.row(MeRowId.ROOMS).value)
         assertEquals(MeRowValue("12-04 13:07", MeValueTone.NORMAL), projection.primary.row(MeRowId.ACCOUNT).value)
         assertEquals(MeRowValue("20 周", MeValueTone.NORMAL), projection.primary.row(MeRowId.TIMETABLE).value)
-        assertEquals(MeRowValue("未添加", MeValueTone.NORMAL), projection.advanced.row(MeRowId.WIDGETS).value)
+        assertEquals(MeRowValue("未添加", MeValueTone.NORMAL), projection.primary.row(MeRowId.WIDGETS).value)
     }
 
     @Test
@@ -171,15 +173,15 @@ class MeRowProjectorTest {
     fun `组件数量决定入口行文案`() {
         assertEquals(
             MeRowValue("未添加", MeValueTone.NORMAL),
-            project(normal().copy(widgetCount = 0)).advanced.row(MeRowId.WIDGETS).value,
+            project(normal().copy(widgetCount = 0)).primary.row(MeRowId.WIDGETS).value,
         )
         assertEquals(
             MeRowValue("已添加 1 个", MeValueTone.OK),
-            project(normal().copy(widgetCount = 1)).advanced.row(MeRowId.WIDGETS).value,
+            project(normal().copy(widgetCount = 1)).primary.row(MeRowId.WIDGETS).value,
         )
         assertEquals(
             MeRowValue("已添加 3 个", MeValueTone.OK),
-            project(normal().copy(widgetCount = 3)).advanced.row(MeRowId.WIDGETS).value,
+            project(normal().copy(widgetCount = 3)).primary.row(MeRowId.WIDGETS).value,
         )
     }
 

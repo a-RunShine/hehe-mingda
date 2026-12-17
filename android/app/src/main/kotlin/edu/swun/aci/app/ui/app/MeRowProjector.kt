@@ -6,30 +6,30 @@ package edu.swun.aci.app.ui.app
  * 输入是已经判定完的事实（含「是否调试包」），输出是入口的分组、顺序、可见性与每行
  * 的「写什么字、用什么颜色」。页面只按投影绘制，不再自己判断版本、拼副标题或猜色调。
  *
- * 正式包一级页固定 7 项（教务账号、自动值守、权限检查、课表配置、学期洞察、外观、关于）；
- * 教学楼位置、记录日志、桌面小组件收进「高级 / 排障」折叠入口；测试模拟与快递驿站只在调试包出现。
+ * 正式包一级页固定 8 项（教务账号、自动值守、权限检查、课表配置、学期洞察、桌面小组件、外观、关于）；
+ * 教学楼位置、记录日志收进「高级 / 排障」折叠入口；测试模拟与快递驿站只在调试包出现。
  *
  * 这一页只在验证登录后可达（`VerifiedLoginGate.admitsHome` + `AppRoot` 的
  * `!loggedIn -> LoginEntryLayer`），所以这里没有「未登录」这一档。
  */
 object MeRowProjector {
 
-    /** 正式包一级页的固定顺序：一屏看清 7 个常用入口。 */
+    /** 正式包一级页的固定顺序：一屏看清 8 个常用入口，桌面小组件留在常用区。 */
     val PRIMARY_ORDER: List<MeRowId> = listOf(
         MeRowId.ACCOUNT,
         MeRowId.DUTY,
         MeRowId.PERMS,
         MeRowId.TIMETABLE,
         MeRowId.SEMESTER_INSIGHT,
+        MeRowId.WIDGETS,
         MeRowId.APPEARANCE,
         MeRowId.ABOUT,
     )
 
-    /** 「高级 / 排障」折叠入口里的 3 项，默认收起。 */
+    /** 「高级 / 排障」折叠入口里的 2 项，默认收起。 */
     val ADVANCED_ORDER: List<MeRowId> = listOf(
         MeRowId.ROOMS,
         MeRowId.LOG,
-        MeRowId.WIDGETS,
     )
 
     /** 仅调试包可见的 2 项。 */

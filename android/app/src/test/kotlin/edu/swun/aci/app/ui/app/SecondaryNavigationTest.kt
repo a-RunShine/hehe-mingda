@@ -489,6 +489,46 @@ class SecondaryNavigationTest {
     }
 
     @Test
+    fun `advance 忽略非有限与负增量且不被 NaN 污染`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.ACCOUNT)
+        for (delta in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -50f, 0f)) {
+            assertTrue("转场中 advance($delta) 应继续要帧", model.advance(delta))
+            val offset = model.scene().page(frameA).offsetFraction
+            assertTrue("advance($delta) 后偏移必须是有限值：$offset", offset.isFinite())
+            assertEquals("advance($delta) 不应改变画面", 1f, offset, epsilon)
+        }
+        // 坏增量不会卡死状态机：后续正常帧仍把它推到终点。
+        val timeline = settle(model)
+        timeline.forEach(::assertSceneValid)
+        assertEquals(listOf(SecondaryPageVisual(frameA, 0f, 1f)), timeline.last().pages)
+        assertFalse(model.advance(16f))
+    }
+
+    @Test
+    fun `大帧间隔一次收尾后快速重定目标仍收敛`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.ACCOUNT)
+        assertFalse("单帧给足时长应直接收尾", model.advance(10_000f))
+        assertFalse(model.scene().animating)
+        assertEquals(listOf(SecondaryPageVisual(frameA, 0f, 1f)), model.scene().pages)
+
+        // 掉帧后立刻连点不同二级页：目标是最后一个且最终不留幽灵页。
+        model.open(MeSub.TCONFIG)
+        assertTrue(model.advance(80f))
+        model.push(MeSub.INSIGHT)
+        assertFalse(model.advance(10_000f))
+        assertFalse(model.scene().animating)
+        model.open(MeSub.APPEARANCE)
+        val done = settle(model)
+        done.forEach(::assertSceneValid)
+        assertEquals(
+            listOf(SecondaryPageVisual(SecondaryFrame(MeSub.APPEARANCE, 1), 0f, 1f)),
+            done.last().pages,
+        )
+    }
+
+    @Test
     fun `空栈与合法边界动作没有副作用`() {
         val model = SecondaryNavModel()
         model.pop()

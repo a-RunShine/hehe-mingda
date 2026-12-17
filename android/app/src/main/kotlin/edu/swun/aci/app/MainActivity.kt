@@ -82,6 +82,7 @@ import edu.swun.aci.app.data.AppStateStoreProvider
 import edu.swun.aci.app.data.DataStoreStateStore
 import edu.swun.aci.app.data.DebugIntentCommand
 import edu.swun.aci.app.data.DebugIntentCommands
+import edu.swun.aci.app.data.DebugScheduleSeed
 import edu.swun.aci.app.data.DebugSignFailureInjection
 import edu.swun.aci.app.notify.AppForegroundState
 import edu.swun.aci.app.notify.NotificationDeepLinks
@@ -292,6 +293,12 @@ class MainActivity : ComponentActivity() {
     private val stateStore by lazy { AppStateStoreProvider.get(applicationContext) }
 
     private val scope = CoroutineScope(Dispatchers.Main)
+
+    /**
+     * onCreate 是否已经跑完。onNewIntent 里的演示夹具指令写入后需要 recreate() 重读偏好与
+     * 学期缓存；onCreate 内的同一指令必须同步写完后继续首次读取，不能在这里重建自己。
+     */
+    private var createCompleted = false
 
     /**
      * 轻提示的唯一入口。`showToast` 是 Activity 方法（不在 Composable 里），
@@ -750,6 +757,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        createCompleted = true
     }
 
     /**
@@ -2445,6 +2453,16 @@ class MainActivity : ComponentActivity() {
             DebugIntentCommand.OpenPopup -> {
                 pendingSignFailureOpenSource = edu.swun.aci.app.ui.app.SignFailurePopupSource.DEBUG
                 pendingSignFailureOpen = true
+            }
+            // 演示课表必须同步写完：onCreate 随后就会读偏好与学期缓存，异步写会读到旧状态。
+            // 已经在运行时从 onNewIntent 到达，写完重建 Activity 让组合重新加载演示状态。
+            DebugIntentCommand.SeedDemo -> {
+                if (DebugScheduleSeed.seed(applicationContext)) {
+                    // 旧安装残留的待播放引导会盖住刚解锁的壳层；启动壳是引导存储的合法持有者。
+                    functionGuideStore.clearPending()
+                    AcceptanceLog.event("demo_seeded")
+                    if (createCompleted) recreate()
+                }
             }
         }
         return true

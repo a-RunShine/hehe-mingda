@@ -25,5 +25,7 @@ Follow the proof standards in `SKILL.md`: capture action plus resulting state, r
 - [Home duty board and late check-in](./home-duty-late-checkin.md) covers the home hero, duty cards, late check-in sheet, dock, warning slot and timetable.
 - [Campus read-only pages](./campus-readonly.md) covers empty classrooms, campus bus, scores, calendar and their offline/empty states.
 - [Me and settings](./me-settings.md) covers the Me tab, account status, automatic duty, primary rows, folded advanced entries, test simulation, locations, timetable config, insight, logs, widgets, pickup, appearance and about.
+- [Navigation and motion](./navigation-motion.md) covers tab fade-through and pill spring, secondary page shared-axis enter/back, schedule week depth motion and crash-free rapid navigation stress.
+- [Logged-in schedule (demo fixture)](./logged-in-schedule.md) covers the debug-only `seed-demo` synthetic timetable, logged-in Home `今日课表`, Schedule week grid/navigation, course archive drawer and the demo-verifies-UI-only boundary.
 
 Feature files are checked by `tests/test_verify_skill_contract.py` (H1 + intro + four H2 in order, unique kebab-case IDs, index link here).

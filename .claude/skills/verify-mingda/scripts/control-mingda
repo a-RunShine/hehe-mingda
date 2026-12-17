@@ -32,6 +32,25 @@ DEFAULT_PORT = 5580
 ARTIFACTS_ROOT = REPO / "artifacts" / "verify-mingda"
 EXTRA_ACTION = "edu.swun.aci.app.extra.DEBUG_ACTION"
 EXTRA_REASON = "edu.swun.aci.app.extra.DEBUG_REASON"
+SEED_DEMO_ACTION = "seed_demo"
+
+
+def scan_crash_log(log_text: str) -> list[str]:
+    """Return logcat lines that prove a fatal crash / ANR of the app under test."""
+    problems: list[str] = []
+    for raw in (log_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        is_fatal = "FATAL EXCEPTION" in line
+        is_android_runtime_fatal = (
+            "AndroidRuntime" in line
+            and ("FATAL" in line or ("Process: " + PACKAGE) in line)
+        )
+        is_anr = ("ANR in " + PACKAGE) in line
+        if (is_fatal or is_android_runtime_fatal or is_anr) and line not in problems:
+            problems.append(line)
+    return problems
 
 
 def sdk_dir() -> Path:
@@ -532,6 +551,53 @@ def cmd_snapshot(args) -> int:
     return 0
 
 
+def cmd_seed_demo(args) -> int:
+    inst = read_instance(args.run_id)
+    art = artifact_dir(args.run_id)
+    art.mkdir(parents=True, exist_ok=True)
+    log_path = art / "seed-demo.log"
+    cmd = [
+        adb_bin(), "-s", serial_of(inst), "shell", "am", "start", "-W", "-n", ACTIVITY,
+        "--es", EXTRA_ACTION, SEED_DEMO_ACTION,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    lines = ["$ " + " ".join(cmd), proc.stdout.strip()]
+    if proc.stderr.strip():
+        lines.append(proc.stderr.strip())
+    if proc.returncode != 0:
+        log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print("ERROR: seed_demo debug intent failed; see %s" % log_path, file=sys.stderr)
+        return 1
+    ok, xml, hit_or_error = wait_for_text(
+        inst,
+        ["今日课表", "首页"],
+        timeout=45.0,
+        dump_path=art / "seed-demo-ui.xml",
+    )
+    lines.append("wait_shell: ok=%s hit=%s" % (ok, hit_or_error))
+    if not ok:
+        log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(
+            "ERROR: demo seed did not reach the logged-in shell (%s); see %s"
+            % (hit_or_error, log_path),
+            file=sys.stderr,
+        )
+        return 1
+    accept = subprocess.run(
+        [adb_bin(), "-s", serial_of(inst), "logcat", "-d", "-s", "SWUN_ACCEPT"],
+        capture_output=True,
+        text=True,
+    )
+    seeded = [line.strip() for line in accept.stdout.splitlines() if "demo_seeded" in line]
+    lines.append("demo_seeded_lines: %d" % len(seeded))
+    lines.extend(seeded[-3:])
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("SEEDED demo fixture on %s (run=%s)" % (serial_of(inst), args.run_id))
+    print("  shell text: %s" % hit_or_error)
+    print("  evidence:   %s" % log_path)
+    return 0
+
+
 def cmd_debug_intent(args) -> int:
     inst = read_instance(args.run_id)
     action = args.action
@@ -577,6 +643,33 @@ def cmd_logcat_clear(args) -> int:
         text=True,
     )
     print("cleared logcat buffer")
+    return 0
+
+
+def cmd_assert_no_crash(args) -> int:
+    inst = read_instance(args.run_id)
+    art = artifact_dir(args.run_id)
+    art.mkdir(parents=True, exist_ok=True)
+    out = Path(args.out) if args.out else art / "assert-no-crash.log"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [adb_bin(), "-s", serial_of(inst), "logcat", "-d"],
+        capture_output=True,
+        text=True,
+    )
+    out.write_text(proc.stdout, encoding="utf-8")
+    if proc.returncode != 0:
+        print("ERROR: could not read logcat: %s" % (proc.stderr.strip() or proc.returncode), file=sys.stderr)
+        return 1
+    problems = scan_crash_log(proc.stdout)
+    if problems:
+        print("CRASH DETECTED: %d fatal line(s) in logcat" % len(problems), file=sys.stderr)
+        for line in problems[:20]:
+            print("  " + line, file=sys.stderr)
+        print("Full logcat: %s" % out, file=sys.stderr)
+        return 1
+    print("NO CRASH: no FATAL EXCEPTION / AndroidRuntime fatal lines (%d log lines scanned)" % len(proc.stdout.splitlines()))
+    print("Logcat: %s" % out)
     return 0
 
 
@@ -704,6 +797,21 @@ def build_parser():
     p.add_argument("--action", required=True)
     p.add_argument("--reason", default=None)
     p.set_defaults(func=cmd_debug_intent)
+
+    p = sub.add_parser(
+        "seed-demo",
+        help="write the debug-only synthetic Schedule demo fixture and wait for the logged-in shell",
+    )
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(func=cmd_seed_demo)
+
+    p = sub.add_parser(
+        "assert-no-crash",
+        help="fail if logcat contains FATAL EXCEPTION or AndroidRuntime fatal errors",
+    )
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--out", default=None)
+    p.set_defaults(func=cmd_assert_no_crash)
 
     p = sub.add_parser("logcat", help="dump SWUN_ACCEPT (or --tag) logcat lines")
     p.add_argument("--run-id", required=True)

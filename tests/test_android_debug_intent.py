@@ -48,6 +48,7 @@ EVENTS = (
     "resolved",
     "expired",
     "cleared",
+    "demo_seeded",
 )
 
 # 每类事件必须由哪个接缝发出：只有写在对的文件里，日志才对应真实行为。
@@ -56,6 +57,7 @@ EVENT_SITES = {
     HOME: ("card_visible",),
     APP_ROOT: ("popup_opened",),
     NOTIFY: ("notification_posted",),
+    MAIN: ("demo_seeded",),
 }
 
 OPEN_POPUP_BRANCH = (
@@ -277,7 +279,7 @@ def popup_source_problems(sources: dict[str, str]) -> list[str]:
 
 
 def acceptance_event_problems(sources: dict[str, str]) -> list[str]:
-    """七类事件都要通过 AcceptanceLog 发出。"""
+    """八类事件都要通过 AcceptanceLog 发出。"""
     problems: list[str] = []
     combined = "\n".join(strip_comments(sources.get(rel, "")) for rel in EVENT_SITES)
     for event in EVENTS:
@@ -521,7 +523,7 @@ RULES = [
         expected="DEBUG",
     ),
     GuardRule(
-        name="七类验收事件都有日志",
+        name="八类验收事件都有日志",
         check=acceptance_event_problems,
         bad_sample=lambda: _with(
             _sources(),

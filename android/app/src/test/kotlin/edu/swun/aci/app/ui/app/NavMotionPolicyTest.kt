@@ -100,6 +100,64 @@ class NavMotionPolicyTest {
     }
 
     @Test
+    fun `非有限或非正帧间隔不推进弹簧也不产生 NaN`() {
+        val spring = PillSpring(0f)
+        spring.retarget(1f)
+        for (dt in listOf(0f, -0.1f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            spring.step(dt)
+            assertTrue("位置应为有限值（dt=$dt）：${spring.position}", spring.position.isFinite())
+            assertTrue("速度应为有限值（dt=$dt）：${spring.velocity}", spring.velocity.isFinite())
+            assertEquals("非法 dt=$dt 不应改写位置", 0f, spring.position, 0f)
+            assertEquals("非法 dt=$dt 不应改写速度", 0f, spring.velocity, 0f)
+        }
+        // 忽略坏帧后，后续正常帧仍要能收敛到目标。
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(1f, spring.position, 0.01f)
+    }
+
+    @Test
+    fun `超大有限帧间隔被钳位且不把弹簧积分发散`() {
+        for (dt in listOf(1f, 10f, 60f, Float.MAX_VALUE)) {
+            val spring = PillSpring(0f)
+            spring.retarget(1f)
+            spring.step(dt)
+            assertTrue("位置应为有限值（dt=$dt）：${spring.position}", spring.position.isFinite())
+            assertTrue("速度应为有限值（dt=$dt）：${spring.velocity}", spring.velocity.isFinite())
+            assertTrue("位置不应被单帧打飞（dt=$dt）：${spring.position}", abs(spring.position) < 4f)
+            assertFalse(
+                "单帧超大 dt 应钳到 0.25 秒上限而不是一次推完整段物理（dt=$dt）",
+                spring.settled(),
+            )
+        }
+        val spring = PillSpring(0f)
+        spring.retarget(1f)
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(1f, spring.position, 0.01f)
+    }
+
+    @Test
+    fun `掉帧后快速连续改目标仍收敛且位置速度连续`() {
+        val spring = PillSpring(0f)
+        spring.retarget(2f)
+        spring.step(10f)
+        val posBefore = spring.position
+        val velBefore = spring.velocity
+        assertTrue(posBefore.isFinite() && velBefore.isFinite())
+        spring.retarget(0f)
+        assertEquals(posBefore, spring.position, 0f)
+        assertEquals(velBefore, spring.velocity, 0f)
+        spring.retarget(2f)
+        spring.retarget(1f)
+        spring.step(Float.NaN)
+        assertEquals(posBefore, spring.position, 0f)
+        repeat(600) { spring.step(1f / 60f) }
+        assertTrue(spring.settled())
+        assertEquals(1f, spring.position, 0.01f)
+    }
+
+    @Test
     fun `拖拽期间弹簧不抢位置_释放后回到目标`() {
         val spring = PillSpring(0f)
         spring.grab(0.4f)

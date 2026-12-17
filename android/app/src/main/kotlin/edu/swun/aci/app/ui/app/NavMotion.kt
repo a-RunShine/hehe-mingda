@@ -117,8 +117,45 @@ object NavMotionPolicy {
     }
 }
 
+/**
+ * 二级页面的逻辑身份。
+ *
+ * 二级导航栈不只服务「我的」：首页图标坞 / 课表胶囊打开的校园只读页
+ * （空教室 / 成绩 / 校历）也走同一条转场、手势与返回路径。调用方只交出
+ * 「打开哪一页」，方向、手势、帧循环与栈都留在 [SecondaryNavModel] 里。
+ */
+sealed interface SecondaryPage {
+    /** 页面标题，也作为栈内更深一层时的父页返回标签。 */
+    val title: String
+
+    /** 栈底（depth = 1）时返回按钮上显示的父页名称。 */
+    val rootBackLabel: String
+
+    /** 「我的」下一级 / 二级页面，身份仍是 [MeSub]。 */
+    data class Me(val sub: MeSub) : SecondaryPage {
+        override val title: String get() = sub.title
+        override val rootBackLabel: String get() = if (sub == MeSub.BUS) "首页" else "我的"
+    }
+
+    /** 从首页图标坞或课表胶囊打开的校园只读页。 */
+    enum class Campus(override val title: String) : SecondaryPage {
+        EMPTY_ROOMS("空闲教室"),
+        SCORES("成绩查询"),
+        CALENDAR("校历"),
+        ;
+
+        override val rootBackLabel: String get() = "首页"
+    }
+}
+
 /** 二级页的帧标识：加载的是哪一页、在栈里的深度（用于页面身份与父页标题，不拿来猜方向）。 */
-data class SecondaryFrame(val sub: MeSub, val depth: Int)
+data class SecondaryFrame(val page: SecondaryPage, val depth: Int) {
+    /** 「我的」二级页的便捷构造：保留 `SecondaryFrame(MeSub.X, depth)` 的调用口径。 */
+    constructor(sub: MeSub, depth: Int) : this(SecondaryPage.Me(sub), depth)
+
+    /** 该帧对应的「我的」子页；校园只读页为 null。 */
+    val sub: MeSub? get() = (page as? SecondaryPage.Me)?.sub
+}
 
 /** 与 Compose `CubicBezierEasing` 同口径的纯函数缓动，供无 Android 环境的状态机使用。 */
 internal object NavMotionEasing {

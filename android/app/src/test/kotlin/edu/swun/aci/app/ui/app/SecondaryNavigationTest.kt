@@ -568,4 +568,105 @@ class SecondaryNavigationTest {
         settle(model)
         assertEquals(null, model.parentTitleAt(1))
     }
+
+    @Test
+    fun `首页校园三入口与我的二级页共用同一套进入与返回转场`() {
+        for (campus in SecondaryPage.Campus.entries) {
+            val model = SecondaryNavModel()
+            model.open(campus)
+            val frame = SecondaryFrame(campus, 1)
+            val enterStart = model.scene()
+            assertSceneValid(enterStart)
+            assertEquals(frame, enterStart.target)
+            assertTrue("$campus 应走转场而不是直切", enterStart.animating)
+            assertEquals(SecondaryPageVisual(frame, 1f, 1f), enterStart.page(frame))
+
+            val enter = settle(model)
+            enter.forEach(::assertSceneValid)
+            assertMonotonic(enter.valuesOf(frame).map { it.offsetFraction }, increasing = false, "$campus 进入位移")
+            assertEquals(listOf(SecondaryPageVisual(frame, 0f, 1f)), enter.last().pages)
+
+            model.pop()
+            val exitStart = model.scene()
+            assertSceneValid(exitStart)
+            assertNull(exitStart.target)
+            assertEquals(SecondaryPageVisual(frame, 0f, 1f), exitStart.page(frame))
+            val exit = settle(model)
+            exit.forEach(::assertSceneValid)
+            assertTrue("$campus 返回后应回到主壳", exit.last().pages.isEmpty())
+            assertMonotonic(exit.valuesOf(frame).map { it.offsetFraction }, increasing = true, "$campus 返回位移")
+        }
+    }
+
+    @Test
+    fun `校园页返回按钮标签是首页且慢滑返回按原进度提交`() {
+        val model = SecondaryNavModel()
+        val campus = SecondaryPage.Campus.EMPTY_ROOMS
+        val frame = SecondaryFrame(campus, 1)
+        model.open(campus)
+        settle(model)
+        assertEquals("首页", model.backLabelFor(frame))
+
+        model.drag(0.42f)
+        val dragging = model.scene()
+        assertSceneValid(dragging)
+        assertTrue(dragging.gestureActive)
+        assertEquals(SecondaryPageVisual(frame, 0.42f, 1f), dragging.page(frame))
+        model.commitDrag()
+        val committed = model.scene()
+        assertSceneValid(committed)
+        assertNull(committed.target)
+        assertEquals(dragging.page(frame), committed.page(frame))
+        val timeline = settle(model)
+        timeline.forEach(::assertSceneValid)
+        assertTrue(timeline.last().pages.isEmpty())
+        assertMonotonic(timeline.valuesOf(frame).map { it.offsetFraction }, increasing = true, "校园页提交后右退")
+    }
+
+    @Test
+    fun `校园页转场中途改开另一入口不跳变且减弱动画直切`() {
+        val model = SecondaryNavModel()
+        model.open(SecondaryPage.Campus.SCORES)
+        model.advance(96f)
+        val mid = model.scene()
+        assertTrue(mid.animating)
+        model.open(SecondaryPage.Campus.CALENDAR)
+        val retargeted = model.scene()
+        assertSceneValid(retargeted)
+        assertEquals(SecondaryFrame(SecondaryPage.Campus.CALENDAR, 1), retargeted.target)
+        assertEquals(mid.page(SecondaryFrame(SecondaryPage.Campus.SCORES, 1)), retargeted.page(SecondaryFrame(SecondaryPage.Campus.SCORES, 1)))
+        val done = settle(model)
+        done.forEach(::assertSceneValid)
+        assertEquals(
+            listOf(SecondaryPageVisual(SecondaryFrame(SecondaryPage.Campus.CALENDAR, 1), 0f, 1f)),
+            done.last().pages,
+        )
+
+        val reduced = SecondaryNavModel(reducedMotion = true)
+        reduced.open(SecondaryPage.Campus.CALENDAR)
+        assertFalse(reduced.scene().animating)
+        assertEquals(
+            listOf(SecondaryPageVisual(SecondaryFrame(SecondaryPage.Campus.CALENDAR, 1), 0f, 1f)),
+            reduced.scene().pages,
+        )
+        reduced.drag(0.5f)
+        assertFalse(reduced.scene().gestureActive)
+        reduced.pop()
+        assertTrue(reduced.scene().pages.isEmpty())
+    }
+
+    @Test
+    fun `校车与校园页各自独立打开且返回都回到首页`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.BUS)
+        settle(model)
+        assertEquals("首页", model.backLabelFor(SecondaryFrame(MeSub.BUS, 1)))
+        model.open(SecondaryPage.Campus.EMPTY_ROOMS)
+        settle(model)
+        assertEquals(listOf(SecondaryPage.Campus.EMPTY_ROOMS), model.stackSnapshot)
+        assertEquals("首页", model.backLabelFor(SecondaryFrame(SecondaryPage.Campus.EMPTY_ROOMS, 1)))
+        model.pop()
+        settle(model)
+        assertNull(model.target)
+    }
 }

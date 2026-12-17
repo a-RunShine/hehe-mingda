@@ -53,12 +53,12 @@ class SecondaryNavModel(
     var reducedMotion: Boolean = false,
 ) {
 
-    private val stack = mutableListOf<MeSub>()
+    private val stack = mutableListOf<SecondaryPage>()
     private var transition: Transition? = null
     private var gesture: Gesture? = null
 
     /** 当前导航栈的只读快照（从底到顶）。 */
-    val stackSnapshot: List<MeSub>
+    val stackSnapshot: List<SecondaryPage>
         get() = stack.toList()
 
     /** 逻辑目标帧：栈顶页面；栈空为主壳。 */
@@ -94,33 +94,39 @@ class SecondaryNavModel(
      * - 正在退场中重新点同一项：从当前位移平滑回位；
      * - 正在退场中改点另一项：旧页继续退场、新页从右侧进入，最终只留新页。
      */
-    fun open(sub: MeSub) {
+    fun open(sub: MeSub) = open(SecondaryPage.Me(sub))
+
+    /** 打开任意二级页（「我的」子页或首页 / 课表触发的校园只读页）：栈收成单页，方向固定前进。 */
+    fun open(page: SecondaryPage) {
         if (reducedMotion) {
             stack.clear()
-            stack.add(sub)
+            stack.add(page)
             transition = null
             gesture = null
             return
         }
-        if (stack.size == 1 && stack[0] == sub && transition == null && gesture == null) return
+        if (stack.size == 1 && stack[0] == page && transition == null && gesture == null) return
         val previous = currentPages()
         gesture = null
         stack.clear()
-        stack.add(sub)
+        stack.add(page)
         retarget(previous, SecondaryNavDirection.FORWARD)
     }
 
     /** 栈内继续深入一层（例如 课表配置 → 洞察配置），方向固定前进。 */
-    fun push(sub: MeSub) {
+    fun push(sub: MeSub) = push(SecondaryPage.Me(sub))
+
+    /** 栈内更深入一层，不关心是哪类页面。 */
+    fun push(page: SecondaryPage) {
         if (reducedMotion) {
-            stack.add(sub)
+            stack.add(page)
             transition = null
             gesture = null
             return
         }
         val previous = currentPages()
         gesture = null
-        stack.add(sub)
+        stack.add(page)
         retarget(previous, SecondaryNavDirection.FORWARD)
     }
 
@@ -273,6 +279,10 @@ class SecondaryNavModel(
     /** 某帧深度对应的父页标题，用于二级页左上角返回标签。 */
     fun parentTitleAt(depth: Int): String? =
         if (depth <= 1) null else stack.getOrNull(depth - 2)?.title
+
+    /** 某帧的返回按钮标签：栈内更深层用父页标题，栈底用页面自己的根返回标签。 */
+    fun backLabelFor(frame: SecondaryFrame): String =
+        parentTitleAt(frame.depth) ?: frame.page.rootBackLabel
 
     /** 当前该画什么：手势 > 转场插值 > 稳定单页。 */
     fun scene(): SecondaryScene {

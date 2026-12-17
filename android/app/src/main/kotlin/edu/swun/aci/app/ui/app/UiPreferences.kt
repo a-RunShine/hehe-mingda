@@ -149,6 +149,16 @@ class UiPreferences(context: Context) {
         get() = prefs.getString(KEY_UPDATE_AVAILABLE_PAGE_URL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_PAGE_URL, value).apply()
 
+    /**
+     * 空闲教室的收藏与最近使用（设备偏好，退出登录 / 换号时保留）。
+     *
+     * 存成 JSON 字符串：教室 + 整栋教学楼收藏、最多 5 条最近使用；每项都带校区。
+     * 解析与模型在 `ui/campus/rooms/EmptyRoomsPreferences.kt`；损坏时回退空列表。
+     */
+    var emptyRoomsFavorites: String
+        get() = prefs.getString(KEY_EMPTY_ROOMS_FAVORITES, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_EMPTY_ROOMS_FAVORITES, value).apply()
+
     /** 退出登录时清掉身份位：学号、姓名、班级一起消失，不留半条身份。 */
     fun clearIdentity() {
         prefs.edit()
@@ -182,5 +192,6 @@ class UiPreferences(context: Context) {
         private const val KEY_UPDATE_AVAILABLE_NAME = "update_available_name"
         private const val KEY_UPDATE_AVAILABLE_NOTES = "update_available_notes"
         private const val KEY_UPDATE_AVAILABLE_PAGE_URL = "update_available_page_url"
+        private const val KEY_EMPTY_ROOMS_FAVORITES = "empty_rooms_favorites"
     }
 }

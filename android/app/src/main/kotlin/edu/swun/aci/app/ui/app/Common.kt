@@ -124,6 +124,13 @@ object LineIcons {
     const val CHEVRON_DOWN = "M6 9l6 6 6-6"
     const val CHEVRON_LEFT = "M15 18l-6-6 6-6"
     const val CHEVRON_RIGHT = "M9 18l6-6-6-6"
+    const val SEARCH = "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.4 15.4L20 20"
+    const val FILTER = "M4 6h16M7 12h10M10 18h4"
+    const val CLOSE = "M6 6l12 12M18 6L6 18"
+    const val STAR =
+        "M12 2.8l2.86 5.8 6.4.93-4.63 4.51 1.09 6.38L12 17.41l-5.72 3.01 1.09-6.38L2.74 9.53l6.4-.93L12 2.8z"
+    const val BUILDING =
+        "M4 21V6.5L12 3l8 3.5V21M9 21v-4h6v4M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01"
 }
 
 @Composable
@@ -134,6 +141,7 @@ fun LineSvgIcon(
     size: Dp = 24.dp,
     strokeWidth: Dp = 1.8.dp,
     viewport: Float = 24f,
+    filled: Boolean = false,
 ) {
     val path = remember(pathData) {
         PathParser.createPathFromPathData(pathData)!!.asComposePath()
@@ -142,11 +150,15 @@ fun LineSvgIcon(
         val k = this.size.minDimension / viewport
         val sw = strokeWidth.toPx() / k
         withTransform({ scale(k, k, pivot = Offset.Zero) }) {
-            drawPath(
-                path,
-                color,
-                style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
+            if (filled) {
+                drawPath(path, color)
+            } else {
+                drawPath(
+                    path,
+                    color,
+                    style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
         }
     }
 }

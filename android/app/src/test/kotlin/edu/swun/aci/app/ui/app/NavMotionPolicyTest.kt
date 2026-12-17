@@ -171,4 +171,16 @@ class NavMotionPolicyTest {
         assertEquals(2f, spring.position, 0.01f)
         assertTrue(abs(spring.velocity) < 0.001f)
     }
+
+    @Test
+    fun `首屏落定后不在课表时就在后台预热课表页`() {
+        assertTrue(shouldPreWarmSchedule(MainTab.HOME, ScheduleFirstEntryPreWarmDelayMs))
+        assertTrue(shouldPreWarmSchedule(MainTab.HOME, ScheduleFirstEntryPreWarmDelayMs + 500))
+        assertTrue(shouldPreWarmSchedule(MainTab.ME, ScheduleFirstEntryPreWarmDelayMs))
+        // 还没等满延迟（首屏可能仍在冷启动）不预热，避免抢主线程。
+        assertFalse(shouldPreWarmSchedule(MainTab.HOME, ScheduleFirstEntryPreWarmDelayMs - 1))
+        // 已经停在课表说明它已组合，不再重复预热；页签事实为空时不预热。
+        assertFalse(shouldPreWarmSchedule(MainTab.SCHEDULE, ScheduleFirstEntryPreWarmDelayMs))
+        assertFalse(shouldPreWarmSchedule(null, ScheduleFirstEntryPreWarmDelayMs))
+    }
 }

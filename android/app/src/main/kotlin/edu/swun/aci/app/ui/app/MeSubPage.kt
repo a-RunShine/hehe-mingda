@@ -553,7 +553,7 @@ fun SubGap(height: Int = 16) {
  * 带输入框的行（原型 `.finp`）：标题在左，输入贴在行内。
  *
  * `numeric` 走数字键盘且右对齐（年学费 / 学分，`.tcredit` 宽 58）；纯文本左对齐
- * （学期名称 `.termone`）。输入是即时生效的：每敲一个字就回调（原型也是 input 事件直写）。
+ * （原型 `.termone`。课表配置里的学期名称别名已按 Spec #53 移除，现仅年学费使用）。
  */
 @Composable
 fun SubInputRow(

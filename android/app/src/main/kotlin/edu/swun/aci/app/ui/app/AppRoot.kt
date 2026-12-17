@@ -189,6 +189,14 @@ data class AppUiState(
     val appearance: Appearance = Appearance.SYSTEM,
     /** 通知点击 / 「去验证」动作要求打开晚打卡详情（#355 / #356）。 */
     val lateCheckInOpen: Boolean = false,
+    /** 浏览学期状态（Spec #53 第一期）：Idle = 课表页显示在读学期。 */
+    val browsing: edu.swun.aci.app.data.BrowsingUiState = edu.swun.aci.app.data.BrowsingUiState.Idle,
+    /** 浏览学期的展示周次（与在读学期的 viewWeek 分开）。 */
+    val browsingWeek: Int = 1,
+    /** 学期切换弹层的可选学期目录。 */
+    val termChoices: List<edu.swun.aci.app.data.ScheduleTermChoice> = emptyList(),
+    /** 当前在读 / 值守学期代号（[edu.swun.aci.app.data.SemesterCache] 的 term）。 */
+    val activeTermId: String = "",
     /**
      * 系统分享进来的取件通知原文（#13）。只存在于本次前台，不写日志、不落盘；
      * 根部消费后由 MainActivity 清空。release 构建恒为 null。
@@ -274,6 +282,18 @@ interface AppActions {
 
     /** 系统分享文本已经交给「快递驿站」：调用方清掉一次性状态，避免重复导入。 */
     fun onPickupShareConsumed() {}
+
+    /** 打开学期切换弹层前刷新学期目录（网关学期列表 + 在读学期 + 本地缓存）。 */
+    fun onRefreshTermCatalog() {}
+
+    /** 学期切换弹层选中某个学期：在读学期 = 回到 Active，其余走浏览协调器。 */
+    fun onSelectTerm(termId: String) {}
+
+    /** 「刷新该学期课表」：强制重拉当前预览的学期。 */
+    fun onRefreshScheduleTerm() {}
+
+    /** 浏览学期里翻周：只改浏览周次，不动在读学期的展示周。 */
+    fun onBrowsingWeekChange(week: Int) {}
 }
 
 /**
@@ -738,22 +758,70 @@ fun AppRoot(
                                         guideResidual = guidePlan.residual,
                                         onResumeGuide = { guideResumeRequest++ },
                                     )
-                                    MainTab.SCHEDULE -> ScheduleScreen(
-                                        semester = state.semester,
-                                        week = state.viewWeek,
-                                        maxWeek = state.maxWeek,
-                                        todayIndex = state.todayIndex,
-                                        currentWeek = state.currentWeek,
-                                        syncing = state.syncing,
-                                        termName = state.termName,
-                                        days = if (state.showWeekend) 7 else 5,
-                                        failureRows = signFailure.list.rows,
-                                        onOpenSignFailures = showSignFailures,
-                                        onWeekChange = actions::onWeekChange,
-                                        onJumpToday = { actions.onWeekChange(state.currentWeek) },
-                                        onOpenCourse = actions::onOpenCourse,
-                                        onOpenEmptyRooms = { roomsOpen = true },
-                                    )
+                                    MainTab.SCHEDULE -> {
+                                        val browsing = state.browsing
+                                        val previewedTermId = browsingTermIdOf(browsing)
+                                        val previewing = previewedTermId != null
+                                        val browsingLoaded = browsing as? edu.swun.aci.app.data.BrowsingUiState.Loaded
+                                        val screenSemester = if (previewing) {
+                                            browsingLoaded?.schedule
+                                        } else {
+                                            state.semester
+                                        }
+                                        val screenWeek = if (previewing) state.browsingWeek else state.viewWeek
+                                        val screenMaxWeek = if (previewing) {
+                                            browsingLoaded?.maxWeek ?: state.maxWeek
+                                        } else {
+                                            state.maxWeek
+                                        }
+                                        val screenTermName = if (previewing) {
+                                            state.termChoices.firstOrNull { it.id == previewedTermId }?.label
+                                                ?: edu.swun.aci.app.data.ScheduleTermCatalog.labelFor(previewedTermId)
+                                        } else {
+                                            state.termName
+                                        }
+                                        ScheduleScreen(
+                                            semester = screenSemester,
+                                            week = screenWeek.coerceIn(1, screenMaxWeek.coerceAtLeast(1)),
+                                            maxWeek = screenMaxWeek.coerceAtLeast(1),
+                                            // 预览别的学期时隐藏「今天」高亮（今天不是那个学期的今天）。
+                                            todayIndex = if (previewing) -1 else state.todayIndex,
+                                            currentWeek = if (previewing) -1 else state.currentWeek,
+                                            syncing = state.syncing && !previewing,
+                                            termName = screenTermName,
+                                            days = if (state.showWeekend) 7 else 5,
+                                            // 预览别的学期时由 ScheduleScreen 按 isPreviewingOtherTerm 隐藏实时「没签上」徽标。
+                                            failureRows = signFailure.list.rows,
+                                            onOpenSignFailures = showSignFailures,
+                                            onWeekChange = { week ->
+                                                if (previewing) actions.onBrowsingWeekChange(week) else actions.onWeekChange(week)
+                                            },
+                                            onJumpToday = { actions.onWeekChange(state.currentWeek) },
+                                            onOpenCourse = actions::onOpenCourse,
+                                            onOpenEmptyRooms = { roomsOpen = true },
+                                            browsingTermName = if (previewing) screenTermName else null,
+                                            isPreviewingOtherTerm = previewing,
+                                            onOpenTermPicker = {
+                                                actions.onRefreshTermCatalog()
+                                                popups.show(
+                                                    scheduleTermPickerRequest(
+                                                        choices = state.termChoices,
+                                                        browsing = state.browsing,
+                                                        activeTermId = state.activeTermId,
+                                                        onSelect = { termId ->
+                                                            popups.dismiss("schedule.term-picker")
+                                                            actions.onSelectTerm(termId)
+                                                        },
+                                                        onRefresh = {
+                                                            popups.dismiss("schedule.term-picker")
+                                                            actions.onRefreshScheduleTerm()
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            onReturnActiveTerm = { actions.onSelectTerm(state.activeTermId) },
+                                        )
+                                    }
                                     MainTab.ME -> MeScreen(
                                         username = state.username,
                                         studentName = state.studentName,

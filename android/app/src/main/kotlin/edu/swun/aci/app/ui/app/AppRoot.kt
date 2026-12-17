@@ -251,7 +251,7 @@ interface AppActions {
     fun onReportIssue(report: SignFailureReportContext? = null) {}
 
     /**
-     * 课表里点一门课：弹出「课程档案」抽屉（周次 / 时间 / 教室 / 教师 / 出勤）。
+     * 课表里点一门课：弹出「课程档案」抽屉（周次 / 时间 / 教室 / 教师 / 学分）。
      *
      * [triggerFocus] 是那个课块的焦点句柄：弹层关闭后焦点回到它，读屏用户不会
      * 被丢回页面顶部。

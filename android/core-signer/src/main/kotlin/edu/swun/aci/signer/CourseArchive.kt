@@ -1,98 +1,24 @@
 package edu.swun.aci.signer
 
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 /**
- * 课程抽屉里的纯判定：出勤统计、今日这一节的签到进度、周次文案。
+ * 课程抽屉里的纯判定：今日这一节的签到进度、周次文案。
  *
- * 为什么放在 `:core-signer`：这三件事都是「输入课表 + 今天 + 已签记录，输出一段可展示的结论」，
+ * 为什么放在 `:core-signer`：这两件事都是「输入课表 + 今天 + 已签记录，输出一段可展示的结论」，
  * 没有任何 Android 依赖。放在 Composable 里就只能靠肉眼看，放在这里能逐条钉住
- * （尤其是「一条记录都没有时不能写 0/11」这种会把「不知道」装成「全漏签」的边界）。
+ * （尤其是进度状态这种会把「不知道」装成「没签」的边界）。
  */
 object CourseArchivePlanner {
 
     /** 一条已签记录在判定里需要的两个事实：哪门课、哪一天。身份字段一概不参与。 */
     data class SignedOccurrence(val courseName: String, val date: LocalDate)
 
-    /** 出勤统计；[hasRecords] 为 false 时界面必须显示「—」，不能把「没有账」画成 0。 */
-    data class AttendanceStat(
-        val total: Int,
-        val done: Int,
-        val missed: Int,
-        val rate: Int,
-        val hasRecords: Boolean,
-    )
-
     /** 今日这一节此刻走到哪一步（原型 `#lessonSheet` 的 prog 档五种徽标）。 */
     enum class TodayProgressState { SIGNED, BLOCKED, MISSED, LIVE, WAITING }
 
     /** 时间轴上的一行。 */
     data class ProgressStep(val time: String, val title: String, val desc: String)
-
-    /** 课程所属周的周一：以「今天」为锚，倒推 (当前周 - 目标周) 周。 */
-    fun mondayOf(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value - 1).toLong())
-
-    /**
-     * 这门课在第 [week] 周的那一天；[currentWeek] 是今天所在的周次。
-     *
-     * 星期用 `skxq`（1 = 周一 … 7 = 周日），越界返回 null 不猜。
-     */
-    fun dateOf(currentWeek: Int, week: Int, weekday: Int, today: LocalDate): LocalDate? {
-        if (currentWeek <= 0 || weekday !in 1..7) return null
-        val monday = mondayOf(today)
-        return monday.minusWeeks((currentWeek - week).toLong()).plusDays((weekday - 1).toLong())
-    }
-
-    /** 这门课在 `1..currentWeek` 之间「已经发生过」的次数，以及其中签上的次数。 */
-    fun attendance(
-        course: CourseScheduleItem,
-        schedule: SemesterSchedule?,
-        currentWeek: Int,
-        today: LocalDate,
-        signed: List<SignedOccurrence>,
-    ): AttendanceStat {
-        if (currentWeek <= 0) return AttendanceStat(0, 0, 0, 0, signed.isNotEmpty())
-        val weeks = scheduledWeeks(course, schedule, currentWeek)
-        var total = 0
-        var done = 0
-        for (week in weeks) {
-            val date = dateOf(currentWeek, week, course.skxq, today) ?: continue
-            if (date.isAfter(today)) continue
-            total += 1
-            if (signed.any { it.courseName == course.kcm && it.date == date }) done += 1
-        }
-        val rate = if (total > 0) Math.round(done * 100f / total) else 0
-        return AttendanceStat(total, done, total - done, rate, signed.isNotEmpty())
-    }
-
-    /**
-     * 这门课在 `1..`[currentWeek]` 里**上过**的周次。
-     *
-     * 优先用课表里同一「课名 + 星期 + 起始节 + 教室」的课表项的周次规则（这样单双周、
-     * 调课都跟着课表走）；查不到就退回这门课自己的规则，仍解析不出就当作每周都有 ——
-     * 「解析不出」不该被当成「一次都没上」。
-     */
-    private fun scheduledWeeks(
-        course: CourseScheduleItem,
-        schedule: SemesterSchedule?,
-        currentWeek: Int,
-    ): List<Int> {
-        val siblings = schedule?.items().orEmpty().filter { sameSlot(it, course) }
-        val weeks = LinkedHashSet<Int>()
-        for (item in siblings) {
-            weeks.addAll(WeekResolver.resolve(item).weeks.filter { it in 1..currentWeek })
-        }
-        if (weeks.isEmpty()) weeks.addAll(WeekResolver.resolve(course).weeks.filter { it in 1..currentWeek })
-        return weeks.sorted()
-    }
-
-    /** 同一次排课：课名、星期、起始节、教室都相同（课号/教学班不参与，避免同课多班互相顶替）。 */
-    fun sameSlot(a: CourseScheduleItem, b: CourseScheduleItem): Boolean =
-        a.kcm == b.kcm &&
-            a.skxq == b.skxq &&
-            a.ksjc.trim() == b.ksjc.trim() &&
-            a.jasmc.trim() == b.jasmc.trim()
 
     /**
      * 周次文案：优先用教务 `zcmc`（可带 `(单)`/`(双)`），解析不出再退回 `skzc` 位图。

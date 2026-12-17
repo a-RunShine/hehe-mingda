@@ -2286,13 +2286,8 @@ class MainActivity : ComponentActivity() {
         }
         // 课表点一门课：「课程档案」底部抽屉（原型 lessonSheet 的 arch 档）。
         courseSheet?.let { course ->
-            val today = LocalDate.now()
             edu.swun.aci.app.ui.app.CourseArchiveSheet(
                 course = course,
-                schedule = semesterState,
-                currentWeek = cachedWeek,
-                today = today,
-                signed = signOccurrences,
                 credits = creditsByNameState[course.kcm],
                 onDismiss = {
                     courseSheet = null
@@ -2401,7 +2396,7 @@ class MainActivity : ComponentActivity() {
     /**
      * 本机全部已签记录换算成「哪门课、哪一天」。
      *
-     * 课程档案与今日进度都用这一份：同一个事实两处各读一次磁盘，迟早会出现
+     * 今日进度与首页已签计数都用这一份：同一个事实两处各读一次磁盘，迟早会出现
      * 「抽屉说签了、首页说没签」这种自相矛盾。读失败不吞：界面显示为空，
      * 但 `recordCorruption` 已经在别处把损坏横幅挂出来了。
      */
@@ -2449,7 +2444,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // 解锁回来重读日志：这就是「没有 adb logcat 也能看到刚才几轮」的入口。
         logRefreshTick++
-        // 抽屉里的「已签到」读的也是这份记录：后台签完回到前台，它必须跟着变。
+        // 今日进度与首页已签计数读的也是这份记录：后台签完回到前台，它必须跟着变。
         reloadSignOccurrences()
         // 用户可能刚在桌面上加/删了组件：回到前台重数一次。
         refreshWidgetState()

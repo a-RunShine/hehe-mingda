@@ -178,14 +178,10 @@ data class AppPalette(
     val previewCtaAddedBg: Color,
 
     // 课表 / 进度 / 地图（#317）
-    /** 进度轨底（出勤率条、时间轴底这类中性轨道）。 */
+    /** 进度轨底（时间轴底这类中性轨道）。 */
     val track: Color,
     /** 进度轨未填充段。 */
     val trackFill: Color,
-    /** 出勤率达标的数据条；只做色块，不承载文字。 */
-    val rateGood: Color,
-    /** 出勤率偏低的数据条；只做色块，不承载文字。 */
-    val rateWarn: Color,
     /** 未定状态的中性徽标底。 */
     val badgeIdle: Color,
     /** 时间轴导轨。 */
@@ -591,8 +587,6 @@ object Palettes {
 
         track = Color(0xFFEEF1F6),
         trackFill = Color(0xFFD8DDE4),
-        rateGood = Color(0xFF2FA36B),
-        rateWarn = Color(0xFFD99B1F),
         badgeIdle = Color(0xFFF1F3F7),
         timelineRail = Color(0xFFDDE2EA),
 
@@ -866,8 +860,6 @@ object Palettes {
 
         track = Color(0xFF332B2B),
         trackFill = Color(0xFF4A4141),
-        rateGood = Color(0xFF6FCB9F),
-        rateWarn = Color(0xFFF2B45C),
         badgeIdle = Color(0xFF2A2323),
         timelineRail = Color(0xFF3A3232),
 

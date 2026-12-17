@@ -4,12 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,30 +60,21 @@ import edu.swun.aci.signer.SemesterSchedule
 /**
  * 课表点一个色块：「这门课的档案」（原型 arch 档）。
  *
- * 三行事实（周次 / 时间 / 教室，有值时才加教师与学分）+ 两张统计卡 + 出勤率条。
- * 「已签到 / 出勤率」来自 CourseArchivePlanner.attendance：一条记录都没有时显示破折号，
- * 不把「本机没有账」画成 0 / 11。
+ * 三行事实（周次 / 时间 / 教室，有值时才加教师与学分）。
  *
  * 本片迁到统一弹窗系统的底部弹层变体：请求只描述内容，遮罩、滑入滑出、拖拽把手、
  * 关闭规则、焦点与读屏全部由 [PopupHost] 负责。原来的课程名 + 色条仍是自定义头部，
- * 固定在弹层顶部；统计信息在下面的滚动区里，内容与迁移前一致。
+ * 固定在弹层顶部；事实行在下面的滚动区里。
  */
 @Composable
 fun CourseArchiveSheet(
     course: CourseScheduleItem,
-    schedule: SemesterSchedule?,
-    currentWeek: Int,
-    today: java.time.LocalDate,
-    signed: List<CourseArchivePlanner.SignedOccurrence>,
     credits: Double?,
     onDismiss: () -> Unit,
     /** 关闭后焦点回到触发它的课块；课表以外打开时可以不给。 */
     triggerFocus: FocusRequester? = null,
 ) {
     val popups = LocalPopupController.current
-    val stat = remember(course, schedule, currentWeek, today, signed) {
-        CourseArchivePlanner.attendance(course, schedule, currentWeek, today, signed)
-    }
     val startSection = InsightEngine.sectionOf(course.ksjc)
     val endSection = InsightEngine.sectionOf(course.jsjc) ?: startSection
     val startClock = startSection?.let { InsightEngine.periodStart(it) }
@@ -123,53 +112,6 @@ fun CourseArchiveSheet(
                 if (course.jsxm.isNotBlank()) ArchiveMeta(LineIcons.GI_USER, course.jsxm)
                 credits?.let { ArchiveMeta(null, it.toString(), label = "学分") }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ArchiveStat(
-                    label = "已签到",
-                    value = if (stat.hasRecords) stat.done.toString() else "—",
-                    unit = if (stat.hasRecords) "/ " + stat.total + " 次" else "共 " + stat.total + " 节",
-                    modifier = Modifier.weight(1f),
-                )
-                ArchiveStat(
-                    label = "出勤率",
-                    value = if (stat.hasRecords) stat.rate.toString() else "—",
-                    unit = if (stat.hasRecords) "%" else "",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(AppColors.Track),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(if (stat.hasRecords) stat.rate / 100f else 0f)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (!stat.hasRecords) AppColors.TrackFill
-                            else if (stat.rate >= 90) AppColors.RateGood else AppColors.RateWarn,
-                        ),
-                )
-            }
-            Text(
-                if (stat.hasRecords) {
-                    "按第 " + currentWeek + " 周前已排课时统计 · 漏签 " + stat.missed + " 次"
-                } else {
-                    "本机还没有签到记录 · 按第 " + currentWeek + " 周前已排课时共 " + stat.total + " 节"
-                },
-                color = AppColors.Ink5,
-                fontSize = 11.5.sp,
-                lineHeight = 18.4.sp,
-                modifier = Modifier.padding(top = 10.dp),
-            )
         },
     )
     // 每次重组把最新内容写回同一个对象标识；已经关闭时不会再凭空弹一张。
@@ -224,32 +166,6 @@ private fun ArchiveMeta(icon: String?, value: String, label: String? = null) {
             Text(label, color = AppColors.Ink4, fontSize = 12.5.sp, modifier = Modifier.width(52.dp))
         }
         Text(value, color = AppColors.Ink2, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun ArchiveStat(
-    label: String,
-    value: String,
-    unit: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, AppColors.Line, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-    ) {
-        Text(label, color = AppColors.Ink3, fontSize = 12.sp)
-        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 5.dp)) {
-            Text(value, color = AppColors.Ink, fontSize = 21.sp, fontWeight = FontWeight(650))
-            Text(
-                unit,
-                color = AppColors.Ink4,
-                fontSize = 12.5.sp,
-                modifier = Modifier.padding(start = 3.dp, bottom = 2.dp),
-            )
-        }
     }
 }
 

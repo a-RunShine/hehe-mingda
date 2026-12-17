@@ -174,10 +174,6 @@ class AppPaletteContractTest {
 
     /**
      * 进度抽屉与地图弹层里承载文字的语义色（#317）。
-     *
-     * 出勤率条的 [AppPalette.rateGood] / [AppPalette.rateWarn] 不在成对断言里：它们是
-     * 4dp 数据条、不承载文字，浅色琥珀对轨道本就不到 3:1，属于既有视觉；本票只把它们
-     * 收进色板，不改浅色观感。
      */
     private fun courseSurfacePairs(p: AppPalette): List<Pair> = listOf(
         Pair("地图 chip 字 / chip 底", p.ink2, p.mapChip, 4.5),

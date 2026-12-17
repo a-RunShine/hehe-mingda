@@ -108,7 +108,6 @@ import edu.swun.aci.signer.MorningSyncOutcome
 import edu.swun.aci.signer.SessionLossReason
 import edu.swun.aci.signer.SignFailure
 import edu.swun.aci.signer.SignFailureReason
-import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -174,10 +173,6 @@ private fun Body(screen: String) {
         }
         "drawer-archive" -> CourseArchiveSheet(
             course = ParityFixture.archiveCourse,
-            schedule = ParityFixture.semester,
-            currentWeek = ParityFixture.WEEK,
-            today = LocalDate.of(2026, 12, 2),
-            signed = emptyList(),
             credits = 4.0,
             onDismiss = {},
         )

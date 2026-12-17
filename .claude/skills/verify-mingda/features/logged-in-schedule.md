@@ -34,7 +34,7 @@ Preconditions:
 - **Jump by week index.** Tap「第 N 周」to open the「跳转到周次」sheet, snapshot `demo-schedule-week-picker`, then tap「第 5 周」or「第 18 周」and snapshot `demo-schedule-week-jump-5`. The sheet closes and the week label shows the picked week immediately.
 - **Swipe weeks.** Swipe the grid left then right through the run's emulator and snapshot `demo-schedule-swiped`. The next/previous week appears with the depth motion and no crash.
 - **Short swipe threshold.** A short swipe of about 25% screen width (e.g. 250px on a 1080px wide screen) flips exactly one week; it no longer snaps back.
-- **Open a course block.** Tap a visible block text such as `演示课 · 高等数学` and wait for `学分` or `出勤率`. The `课程档案` drawer shows the course name, `1-20 周`, `周一 第 1-2 节 08:30-10:05`, classroom `BX-202`, teacher `演示教师`, credits `4.0` and attendance text; close it with back.
+- **Open a course block.** Tap a visible block text such as `演示课 · 高等数学` and wait for `学分`. The `课程档案` drawer shows the course name, `1-20 周`, `周一 第 1-2 节 08:30-10:05`, classroom `BX-202`, teacher `演示教师` and credits `4.0`; close it with back.
 - **Assert no crash.** Run `control-mingda assert-no-crash --run-id "$RUN_ID"` after the schedule pass; it exits `0` with `NO CRASH` and saves the logcat dump under the run's evidence directory.
 
 ## Gotchas
@@ -45,6 +45,6 @@ Preconditions:
 - Swipe gestures must start inside the grid (below the week header row), otherwise they land on the「回到本周」pill or arrows instead of the pager.
 - Do not run `seed-demo` on a release build; the release stub returns `false` and writes nothing. `control-mingda` talks only to the debug package `com.hehe.mingda.debug`.
 - The demo fixture leaves `dutyEnabled=false` and writes no credential vault, so no real foreground duty service or sign-in network call starts; if a switch was toggled manually during a run, restore it before cleanup.
-- `课表` appears on the bottom tab and the schedule header; use `--exact` when tapping the tab. The course archive drawer has no literal `课程档案` text; assert its visible fields (`学分`, `出勤率`, week/time/room/teacher) instead.
+- `课表` appears on the bottom tab and the schedule header; use `--exact` when tapping the tab. The course archive drawer has no literal `课程档案` text; assert its visible fields (`学分`, week/time/room/teacher) instead.
 - The fresh-install launch always shows `欢迎使用`; `launch` runs `pm clear` every time, so rerun `seed-demo` after every fresh launch.
 - `assert-no-crash` reads the current logcat buffer; clear it with `logcat-clear` before the demo pass if earlier debug commands produced noise.

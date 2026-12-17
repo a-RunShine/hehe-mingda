@@ -2,16 +2,12 @@ package edu.swun.aci.signer
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.LocalDate
 
 /** 课程档案 / 今日进度抽屉 / 周网格的纯判定契约。 */
 class CourseArchivePlannerTest {
-
-    private val today = LocalDate.of(2026, 11, 26) // 周四，第 13 周
 
     private fun course(
         name: String = "高等数学",
@@ -54,61 +50,6 @@ class CourseArchivePlannerTest {
         )
         assertEquals("周次待定", CourseArchivePlanner.weekText(course(weeks = null, bitmap = null)))
         assertEquals("周次待定", CourseArchivePlanner.weekText(course(weeks = "说不好", bitmap = "0")))
-    }
-
-
-    @Test
-    @DisplayName("出勤统计：只数本周之前真正排过的周，单双周与调课跟着课表走")
-    fun attendanceCountsOnlyPastScheduledWeeks() {
-        val odd = course(name = "单周课", weeks = null, bitmap = "101010101010101100000000000000")
-        val schedule = SemesterSchedule(theorySchedule = listOf(odd))
-        val signed = listOf(
-            courseArchiveSigned("单周课", LocalDate.of(2026, 9, 3)),
-            courseArchiveSigned("单周课", LocalDate.of(2026, 10, 29)),
-        )
-
-        val stat = CourseArchivePlanner.attendance(odd, schedule, 13, today, signed)
-
-        // 位图给出第 1、3、5、7、9、11、13、15、16 周；1–13 里的单周是 1/3/5/7/9/11/13，
-        // 「今天」正是第 13 周周四，所以第 13 周那一节也算已发生（当天过后才算漏）。
-        assertEquals(7, stat.total, "已过去的单周次数")
-        assertEquals(2, stat.done)
-        assertEquals(5, stat.missed)
-        assertEquals(29, stat.rate)
-        assertTrue(stat.hasRecords)
-    }
-
-    @Test
-    @DisplayName("出勤统计：一条记录都没有时 hasRecords=false，界面必须显示「—」而不是 0")
-    fun attendanceWithoutAnyRecordsIsUnknown() {
-        val item = course()
-        val stat = CourseArchivePlanner.attendance(
-            item, SemesterSchedule(theorySchedule = listOf(item)), 13, today, emptyList(),
-        )
-
-        assertTrue(stat.total > 0, "排过的课还是要数出来")
-        assertFalse(stat.hasRecords, "本机没有任何记录 = 不知道，不是全漏签")
-        assertEquals(0, stat.done)
-    }
-
-    @Test
-    @DisplayName("出勤统计：未来的周与今天之后的课不算「已发生」")
-    fun attendanceIgnoresFutureWeeks() {
-        val item = course()
-        val stat = CourseArchivePlanner.attendance(
-            item, SemesterSchedule(theorySchedule = listOf(item)), 13, today, emptyList(),
-        )
-        // 第 1–13 周的周四，第 13 周的周四是今天：都算发生过。
-        assertEquals(13, stat.total)
-    }
-
-    @Test
-    @DisplayName("调课表里的同一次排课也算进统计")
-    fun attendanceIncludesChangeSchedule() {
-        val item = course(name = "调过来的课", day = 2, weeks = "2周")
-        val schedule = SemesterSchedule(changeSchedule = listOf(item))
-        val stat = CourseArchivePlanner.attendance(item, schedule, 13, today, emptyList())
-        assertEquals(1, stat.total)
     }
 
 
@@ -259,25 +200,4 @@ class CourseArchivePlannerTest {
         assertTrue(ScheduleGridPlanner.blocks(null, 1).isEmpty())
         assertTrue(ScheduleGridPlanner.blocks(SemesterSchedule(), 1).isEmpty())
     }
-
-
-    @Test
-    @DisplayName("课程日期：按当前周倒推，星期越界返回 null")
-    fun dateOfWalksBackWeeks() {
-        // 2026-11-26 是第 13 周周四；第 1 周的周四是 2026-09-03。
-        assertEquals(
-            LocalDate.of(2026, 9, 3),
-            CourseArchivePlanner.dateOf(currentWeek = 13, week = 1, weekday = 4, today = today),
-        )
-        assertEquals(
-            LocalDate.of(2026, 11, 26),
-            CourseArchivePlanner.dateOf(currentWeek = 13, week = 13, weekday = 4, today = today),
-        )
-        assertNull(CourseArchivePlanner.dateOf(currentWeek = 13, week = 1, weekday = 0, today = today))
-        assertNull(CourseArchivePlanner.dateOf(currentWeek = 0, week = 1, weekday = 4, today = today))
-    }
 }
-
-/** 测试内的小构造器：出勤统计只认课名 + 日期。 */
-private fun courseArchiveSigned(name: String, date: LocalDate) =
-    CourseArchivePlanner.SignedOccurrence(name, date)

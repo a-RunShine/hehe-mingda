@@ -235,11 +235,11 @@ RULES = [
         check=app_root_scores_problems,
         bad_sample=lambda: _with(
             _load(), APPROOT_REL,
-            "                                    actions.onSetScoreReminder(selectedTermId)\n"
-            "                                    snackbars.show(\n"
-            "                                        edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.SUBSCRIBED_MESSAGE,\n"
-            "                                    )",
-            '                                    snackbars.show("已记录出分提醒，后续更新后会提示查看")',
+            "                                                    actions.onSetScoreReminder(selectedTermId)\n"
+            "                                                    snackbars.show(\n"
+            "                                                        edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.SUBSCRIBED_MESSAGE,\n"
+            "                                                    )",
+            '                                                    snackbars.show("已记录出分提醒，后续更新后会提示查看")',
         ),
         expected="出分后提醒我",
     ),

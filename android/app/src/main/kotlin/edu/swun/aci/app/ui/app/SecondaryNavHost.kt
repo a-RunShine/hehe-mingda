@@ -23,11 +23,14 @@ import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
 
 /**
- * 「我的」二级页导航：AppRoot 只需要记住这一个句柄，MeScreen 的回调只调用 open。
+ * 二级页导航：AppRoot 只需要记住这一个句柄，调用方只给「打开哪一页」。
  *
  * 对外只有 `open` / `push` / `pop` / `clear` 四个动作；导航栈、预测性返回手势、
  * 按钮返回、转场推进与退场清理全部藏在 [SecondaryNavModel] 与 [SecondaryPageHost]
  * 里。调用方不再持有 `meSubStack`，也不需要同步目标帧或定时清理退场进度。
+ *
+ * 「我的」子页（[MeSub]）与首页 / 课表打开的校园只读页（[SecondaryPage.Campus]）
+ * 共用同一条路径，入口侧不写任何方向或动画判断。
  */
 @Stable
 class SecondaryNavigator internal constructor() {
@@ -40,8 +43,11 @@ class SecondaryNavigator internal constructor() {
 
     internal var reducedMotion: Boolean = false
 
-    /** 从列表 / 外部入口打开 [sub]：栈收成单页，固定前进进入。 */
+    /** 从列表 / 外部入口打开「我的」子页 [sub]：栈收成单页，固定前进进入。 */
     fun open(sub: MeSub) = mutate { model.open(sub) }
+
+    /** 打开任意二级页（含首页图标坞 / 课表胶囊触发的校园只读页）：同样只前进进入。 */
+    fun open(page: SecondaryPage) = mutate { model.open(page) }
 
     /** 栈内再深入一层（课表配置 → 洞察配置）：固定前进进入。 */
     fun push(sub: MeSub) = mutate { model.push(sub) }
@@ -65,8 +71,7 @@ class SecondaryNavigator internal constructor() {
         return running
     }
 
-    internal fun backLabelFor(frame: SecondaryFrame): String =
-        model.parentTitleAt(frame.depth) ?: if (frame.sub == MeSub.BUS) "首页" else "我的"
+    internal fun backLabelFor(frame: SecondaryFrame): String = model.backLabelFor(frame)
 
     private inline fun mutate(block: () -> Unit) {
         model.reducedMotion = reducedMotion
@@ -89,7 +94,7 @@ fun rememberSecondaryNavigator(): SecondaryNavigator = remember { SecondaryNavig
 fun SecondaryPageHost(
     navigator: SecondaryNavigator,
     modifier: Modifier = Modifier,
-    content: @Composable (sub: MeSub, backLabel: String, onBack: () -> Unit) -> Unit,
+    content: @Composable (page: SecondaryPage, backLabel: String, onBack: () -> Unit) -> Unit,
 ) {
     val reducedMotion = rememberReducedMotion()
     SideEffect { navigator.reducedMotion = reducedMotion }
@@ -141,7 +146,7 @@ fun SecondaryPageHost(
                         },
                 ) {
                     content(
-                        page.frame.sub,
+                        page.frame.page,
                         navigator.backLabelFor(page.frame),
                         { navigator.pop() },
                     )

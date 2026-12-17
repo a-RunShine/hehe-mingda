@@ -387,11 +387,9 @@ fun AppRoot(
     // 「我的」二级页的唯一导航句柄：栈、预测性返回手势与转场全在 SecondaryNavigator 内部，
     // 这里只做动作分发（open / push / clear），不再手动同步目标帧或清理退场。
     val meNav = rememberSecondaryNavigator()
-    // 空闲教室二级页（#351）：课表右上角胶囊与首页图标坞（#356）共用同一个打开动作。
-    var roomsOpen by remember { mutableStateOf(false) }
-    // 成绩 / 校历（#353 / #354）：自带整屏外壳与返回，从首页图标坞直接全屏打开。
-    var scoresOpen by remember { mutableStateOf(false) }
-    var calendarOpen by remember { mutableStateOf(false) }
+    // 空教室 / 成绩 / 校历（#351 / #353 / #354）与「我的」二级页共用同一个导航句柄，
+    // 入口只交出要打开的页；转场、预测性返回与栈都留在 SecondaryNavigator 里。
+    val scoresOpen = meNav.scene.target?.page == SecondaryPage.Campus.SCORES
     // 快递驿站（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
     var pickupCodeOpen by remember { mutableStateOf(false) }
     // 驿站页里的「官方身份码」内层页；返回键优先回到驿站页。
@@ -430,8 +428,8 @@ fun AppRoot(
         if (tab != MainTab.ME) {
             meWidgetSheetOpen = false
             meWidgetPreview = null
-            // 二级页只属于「我的」：功能引导在值守步收尾时用 INTRO 的落点把用户带回
-            // 首页，这里必须把二级页栈一起清掉，否则回到首页后值守页还盖在最上面。
+            // 切走三页主壳上的「我的」/ 课表时把二级页栈一起清掉，避免值守页或校园页
+            // 盖在新标签上；校园页从首页 / 课表打开时本就不在这里触发（标签没变）。
             meNav.clear()
             pickupCodeOpen = false
             pickupOfficialOpen = false
@@ -754,9 +752,9 @@ fun AppRoot(
                                         onRefreshClockInHome = actions::onRefreshClockInHome,
                                         onOpenClockInVerify = actions::onOpenLogin,
                                         onOpenBus = { meNav.open(MeSub.BUS) },
-                                        onOpenEmptyRooms = { roomsOpen = true },
-                                        onOpenScores = { scoresOpen = true },
-                                        onOpenCalendar = { calendarOpen = true },
+                                        onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
+                                        onOpenScores = { meNav.open(SecondaryPage.Campus.SCORES) },
+                                        onOpenCalendar = { meNav.open(SecondaryPage.Campus.CALENDAR) },
                                         onDockCardStub = {
                                             snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
                                         },
@@ -805,7 +803,7 @@ fun AppRoot(
                                             },
                                             onJumpToday = { actions.onWeekChange(state.currentWeek) },
                                             onOpenCourse = actions::onOpenCourse,
-                                            onOpenEmptyRooms = { roomsOpen = true },
+                                            onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
                                             browsingTermName = if (previewing) screenTermName else null,
                                             isPreviewingOtherTerm = previewing,
                                             onOpenTermPicker = {
@@ -899,140 +897,141 @@ fun AppRoot(
                 }
 
                 // 二级页：导航栈、预测性返回手势、按钮返回与转场清理全部封装在 SecondaryPageHost。
+                // 「我的」子页与首页 / 课表触发的校园只读页共用同一宿主，方向与动画不在入口判断。
                 // 与旧壳一致：未验证登录时不露出任何二级页（退出登录 / 登录门接管立即隐藏）。
                 if (state.loggedIn) {
-                    SecondaryPageHost(meNav, Modifier.fillMaxSize()) { sub, backLabel, onBack ->
-                        MeSubPage(sub = sub, backLabel = backLabel, onBack = onBack) {
-                            meSubContent(
-                                sub,
-                                { next -> meNav.push(next) },
-                                {
-                                    meNav.clear()
-                                    actions.onSelectTab(MainTab.HOME)
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (roomsOpen && state.loggedIn) {
-                    BackHandler { roomsOpen = false }
-                    key(roomsReloadKey) {
-                        EmptyRoomsPage(
-                            load = roomsLoader,
-                            onBack = { roomsOpen = false },
-                            snackbars = snackbars,
-                            onVerify = {
-                                val committedBefore = latestLoginCommitted.value
-                                actions.onOpenLogin()
-                                // 先等登录页真的出现，再等它出结果；跳转瞬间不能立刻返回 false
-                                // 让页面误弹「验证还没完成」。
-                                snapshotFlow { latestOverlay.value }
-                                    .first { it == Overlay.LOGIN }
-                                snapshotFlow {
-                                    (latestLoginCommitted.value != committedBefore) to latestOverlay.value
-                                }
-                                    .first { (committed, current) -> committed || current != Overlay.LOGIN }
-                                    .let { (committed, _) -> committed }
-                            },
-                        )
-                    }
-                }
-
-                if (scoresOpen && state.loggedIn) {
-                    BackHandler { scoresOpen = false }
-                    var scoreTerms by remember { mutableStateOf<List<edu.swun.aci.campus.scores.ScoreTerm>>(emptyList()) }
-                    var selectedTermId by remember { mutableStateOf("") }
-                    LaunchedEffect(scoresOpen, scoresReloadSignal, scoreTermsLoader) {
-                        if (scoreTermsLoader != null) {
-                            val loaded = try {
-                                scoreTermsLoader()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                emptyList()
+                    SecondaryPageHost(meNav, Modifier.fillMaxSize()) { page, backLabel, onBack ->
+                        when (page) {
+                            is SecondaryPage.Me -> MeSubPage(
+                                sub = page.sub,
+                                backLabel = backLabel,
+                                onBack = onBack,
+                            ) {
+                                meSubContent(
+                                    page.sub,
+                                    { next -> meNav.push(next) },
+                                    {
+                                        meNav.clear()
+                                        actions.onSelectTab(MainTab.HOME)
+                                    },
+                                )
                             }
-                            if (loaded.isNotEmpty()) {
-                                scoreTerms = loaded
-                                if (selectedTermId.isBlank() || loaded.none { it.id == selectedTermId }) {
-                                    selectedTermId = loaded.first().id
-                                }
-                            }
-                        }
-                    }
-                    // 「出分后提醒我」没有后台轮询：打开成绩页时重查关注的学期，真的出分了才提示并清掉。
-                    LaunchedEffect(scoresOpen, scoreReminderTermId, scoresLoaderAsync) {
-                        if (!scoresOpen || scoreReminderTermId.isBlank() || scoresLoaderAsync == null) {
-                            return@LaunchedEffect
-                        }
-                        val readout = try {
-                            scoresLoaderAsync(scoreReminderTermId)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            null
-                        }
-                        val notice = edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.notice(
-                            remindedTermId = scoreReminderTermId,
-                            loadedTermId = scoreReminderTermId,
-                            readout = readout,
-                        )
-                        if (notice != null) {
-                            snackbars.show(notice)
-                            actions.onSetScoreReminder("")
-                        }
-                    }
-                    ScoresScreen(
-                        terms = scoreTerms,
-                        selectedTermId = selectedTermId,
-                        load = scoresLoader,
-                        loadAsync = scoresLoaderAsync,
-                        reloadSignal = scoresReloadSignal,
-                        onSelectTerm = { term -> selectedTermId = term.id },
-                        onAction = { kind ->
-                            when (kind) {
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.VERIFY ->
-                                    actions.onOpenLogin()
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REFRESH,
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.SYNC,
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.RETRY ->
-                                    scoresReloadSignal++
-                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REMIND -> {
-                                    actions.onSetScoreReminder(selectedTermId)
-                                    snackbars.show(
-                                        edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.SUBSCRIBED_MESSAGE,
+                            is SecondaryPage.Campus -> when (page) {
+                                SecondaryPage.Campus.EMPTY_ROOMS -> key(roomsReloadKey) {
+                                    EmptyRoomsPage(
+                                        load = roomsLoader,
+                                        onBack = onBack,
+                                        snackbars = snackbars,
+                                        onVerify = {
+                                            val committedBefore = latestLoginCommitted.value
+                                            actions.onOpenLogin()
+                                            // 先等登录页真的出现，再等它出结果；跳转瞬间不能立刻返回 false
+                                            // 让页面误弹「验证还没完成」。
+                                            snapshotFlow { latestOverlay.value }
+                                                .first { it == Overlay.LOGIN }
+                                            snapshotFlow {
+                                                (latestLoginCommitted.value != committedBefore) to latestOverlay.value
+                                            }
+                                                .first { (committed, current) -> committed || current != Overlay.LOGIN }
+                                                .let { (committed, _) -> committed }
+                                        },
                                     )
                                 }
+                                SecondaryPage.Campus.SCORES -> {
+                                    var scoreTerms by remember {
+                                        mutableStateOf<List<edu.swun.aci.campus.scores.ScoreTerm>>(emptyList())
+                                    }
+                                    var selectedTermId by remember { mutableStateOf("") }
+                                    LaunchedEffect(scoresOpen, scoresReloadSignal, scoreTermsLoader) {
+                                        if (scoreTermsLoader != null) {
+                                            val loaded = try {
+                                                scoreTermsLoader()
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                emptyList()
+                                            }
+                                            if (loaded.isNotEmpty()) {
+                                                scoreTerms = loaded
+                                                if (selectedTermId.isBlank() || loaded.none { it.id == selectedTermId }) {
+                                                    selectedTermId = loaded.first().id
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // 「出分后提醒我」没有后台轮询：打开成绩页时重查关注的学期，真的出分了才提示并清掉。
+                                    LaunchedEffect(scoresOpen, scoreReminderTermId, scoresLoaderAsync) {
+                                        if (!scoresOpen || scoreReminderTermId.isBlank() || scoresLoaderAsync == null) {
+                                            return@LaunchedEffect
+                                        }
+                                        val readout = try {
+                                            scoresLoaderAsync(scoreReminderTermId)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        val notice = edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.notice(
+                                            remindedTermId = scoreReminderTermId,
+                                            loadedTermId = scoreReminderTermId,
+                                            readout = readout,
+                                        )
+                                        if (notice != null) {
+                                            snackbars.show(notice)
+                                            actions.onSetScoreReminder("")
+                                        }
+                                    }
+                                    ScoresScreen(
+                                        terms = scoreTerms,
+                                        selectedTermId = selectedTermId,
+                                        load = scoresLoader,
+                                        loadAsync = scoresLoaderAsync,
+                                        reloadSignal = scoresReloadSignal,
+                                        onSelectTerm = { term -> selectedTermId = term.id },
+                                        onAction = { kind ->
+                                            when (kind) {
+                                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.VERIFY ->
+                                                    actions.onOpenLogin()
+                                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REFRESH,
+                                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.SYNC,
+                                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.RETRY ->
+                                                    scoresReloadSignal++
+                                                edu.swun.aci.app.ui.campus.scores.ScoresActionKind.REMIND -> {
+                                                    actions.onSetScoreReminder(selectedTermId)
+                                                    snackbars.show(
+                                                        edu.swun.aci.app.ui.campus.scores.ScoreReminderPolicy.SUBSCRIBED_MESSAGE,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onBack = onBack,
+                                    )
+                                }
+                                SecondaryPage.Campus.CALENDAR -> CalendarScreen(
+                                    today = java.time.LocalDate.now(),
+                                    build = calendarBuild,
+                                    buildAsync = calendarBuildAsync,
+                                    reloadSignal = calendarReloadSignal,
+                                    onBack = onBack,
+                                    onGoToSchedule = { target ->
+                                        onBack()
+                                        actions.onWeekChange(target.week)
+                                        actions.onSelectTab(MainTab.SCHEDULE)
+                                    },
+                                    onAction = { kind ->
+                                        when (kind) {
+                                            edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.VERIFY ->
+                                                actions.onOpenLogin()
+                                            edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.REFRESH,
+                                            edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.SYNC,
+                                            edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.RETRY ->
+                                                calendarReloadSignal++
+                                        }
+                                    },
+                                )
                             }
-                        },
-                        onBack = { scoresOpen = false },
-                    )
-                }
-
-                if (calendarOpen && state.loggedIn) {
-                    BackHandler { calendarOpen = false }
-                    CalendarScreen(
-                        today = java.time.LocalDate.now(),
-                        build = calendarBuild,
-                        buildAsync = calendarBuildAsync,
-                        reloadSignal = calendarReloadSignal,
-                        onBack = { calendarOpen = false },
-                        onGoToSchedule = { target ->
-                            calendarOpen = false
-                            actions.onWeekChange(target.week)
-                            actions.onSelectTab(MainTab.SCHEDULE)
-                        },
-                        onAction = { kind ->
-                            when (kind) {
-                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.VERIFY ->
-                                    actions.onOpenLogin()
-                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.REFRESH,
-                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.SYNC,
-                                edu.swun.aci.app.ui.campus.calendar.CalendarActionKind.RETRY ->
-                                    calendarReloadSignal++
-                            }
-                        },
-                    )
+                        }
+                    }
                 }
 
                 // 快递驿站：只有 debuggable 包才会打开；全屏盖住底栏。

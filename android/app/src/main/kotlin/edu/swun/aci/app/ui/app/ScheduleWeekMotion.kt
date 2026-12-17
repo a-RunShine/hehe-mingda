@@ -39,6 +39,23 @@ object ScheduleWeekMotionTokens {
 
     /** 课表最多显示 7 列（周一至周日）。 */
     const val MaxColumns: Int = 7
+
+    /**
+     * 翻周 pager 的位置阈值：拖动超过页面宽度 22% 就落下一周。
+     *
+     * Compose 默认是 0.5（要拖过半屏才翻页），轻快短扫会弹回原周；
+     * 0.22 让约四分之一屏宽的短扫也能稳稳翻到相邻一周。
+     */
+    const val PagerSnapPositionalThreshold: Float = 0.22f
+
+    /** 一次快扫最多翻过的周数（配合 [PagerSnapPositionalThreshold] 防止一甩跨多周）。 */
+    const val PagerSnapDistanceAtMost: Int = 1
+
+    /** 翻周落位弹簧的阻尼比：略欠阻尼但接近临界，收得干脆、几乎不回弹。 */
+    const val PagerSnapDampingRatio: Float = 0.85f
+
+    /** 翻周落位弹簧的刚度：比 Compose 默认 400 更硬，短扫后快速贴到相邻周。 */
+    const val PagerSnapStiffness: Float = 700f
 }
 
 /** 周次切换方向：+1 下一周（新周从右进），-1 上一周（镜像）。 */
@@ -134,6 +151,49 @@ fun courseBlockVisible(
     activeThisWeek: Boolean,
     hideNonCurrentWeek: Boolean,
 ): Boolean = activeThisWeek || !hideNonCurrentWeek
+
+/**
+ * 是否显示「回到本周」快捷入口。
+ *
+ * 只在读学期里、当前查看周不是本周时显示；已经在本周时不占位置，
+ * 预览其他学期时「本周」不适用（currentWeek 由宿主传 -1），同样隐藏。
+ */
+fun returnToCurrentWeekVisible(
+    isPreviewingOtherTerm: Boolean,
+    week: Int,
+    currentWeek: Int,
+): Boolean = !isPreviewingOtherTerm && currentWeek >= 1 && week != currentWeek
+
+/** 周次索引里的一周：用于「第 N 周」选择弹层的徽标与选中态。 */
+data class WeekPickerEntry(
+    val week: Int,
+    /** 是否是该学期真正的本周；预览其他学期时恒为 false。 */
+    val isCurrentWeek: Boolean,
+    /** 是否是当前正在查看的周（高亮选中态）。 */
+    val isViewing: Boolean,
+)
+
+/**
+ * 周次索引列表：1..maxWeek 每周一条，查看周越界时夹到范围内。
+ *
+ * 「本周」徽标只在读学期出现；预览其他学期时 currentWeek 无意义，不标本周。
+ */
+fun weekPickerEntries(
+    maxWeek: Int,
+    viewingWeek: Int,
+    currentWeek: Int,
+    isPreviewingOtherTerm: Boolean,
+): List<WeekPickerEntry> {
+    val count = pagerPageCount(maxWeek)
+    val viewing = viewingWeek.coerceIn(1, count)
+    return (1..count).map { week ->
+        WeekPickerEntry(
+            week = week,
+            isCurrentWeek = !isPreviewingOtherTerm && week == currentWeek,
+            isViewing = week == viewing,
+        )
+    }
+}
 
 /** 连续周位置拆成相邻两周与 0..1 的切换进度。 */
 data class WeekTurnFrame(

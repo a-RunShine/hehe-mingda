@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +63,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
+import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.InsightEngine
@@ -188,6 +192,7 @@ fun ScheduleScreen(
         initialPage = pagerPageForWeek(week, safeMaxWeek),
         pageCount = { pageCount },
     )
+    val popups = LocalPopupController.current
 
     // 程序滚动的目标页：滚动中间态落回旧页时不能反推 onWeekChange，
     // 否则快速连点箭头会被 pager 的 settle 回推吃掉。
@@ -197,15 +202,23 @@ fun ScheduleScreen(
     LaunchedEffect(week, safeMaxWeek, reducedMotion) {
         val target = pagerPageForWeek(week, safeMaxWeek)
         if (pagerState.currentPage != target || pagerState.targetPage != target) {
+            val currentWeekOnScreen = pagerWeekForPage(pagerState.currentPage, safeMaxWeek)
+            // 相邻周步进播 240ms 翻页；跨多周跳转（周次索引、回到本周）直接落位，
+            // 避免逐页刷过中间周造成闪烁与多余重建。
+            val plan = weekTurnPlan(
+                fromWeek = currentWeekOnScreen,
+                toWeek = week,
+                reducedMotion = reducedMotion,
+            )
             programmaticTarget = target
             try {
-                if (reducedMotion) {
+                if (!plan.animated) {
                     pagerState.scrollToPage(target)
                 } else {
                     pagerState.animateScrollToPage(
                         page = target,
                         animationSpec = tween(
-                            durationMillis = ScheduleWeekMotionTokens.TurnDurationMs,
+                            durationMillis = plan.durationMs,
                             easing = androidx.compose.animation.core.FastOutSlowInEasing,
                         ),
                     )
@@ -288,9 +301,36 @@ fun ScheduleScreen(
                 continuousPosition = continuousWeekPosition,
                 maxWeek = safeMaxWeek,
                 reducedMotion = reducedMotion,
-                onClick = onJumpToday,
+                onClick = {
+                    popups.show(
+                        scheduleWeekPickerRequest(
+                            maxWeek = safeMaxWeek,
+                            viewingWeek = week,
+                            currentWeek = if (isPreviewingOtherTerm) -1 else currentWeek,
+                            isPreviewingOtherTerm = isPreviewingOtherTerm,
+                            onSelect = { picked ->
+                                popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID)
+                                if (!isPreviewingOtherTerm && picked == currentWeek) {
+                                    onJumpToday()
+                                } else {
+                                    onWeekChange(picked)
+                                }
+                            },
+                            onDismiss = { popups.dismiss(SCHEDULE_WEEK_PICKER_OBJECT_ID) },
+                        ),
+                    )
+                },
             )
             Spacer(Modifier.weight(1f))
+            if (returnToCurrentWeekVisible(
+                    isPreviewingOtherTerm = isPreviewingOtherTerm,
+                    week = week,
+                    currentWeek = currentWeek,
+                )
+            ) {
+                ReturnToCurrentWeekPill(onClick = onJumpToday)
+                Spacer(Modifier.width(6.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WeekArrow("‹", week > 1) { onWeekChange(week - 1) }
                 WeekArrow("›", week < safeMaxWeek) { onWeekChange(week + 1) }
@@ -338,6 +378,7 @@ private fun RollingWeekTitle(
         modifier = Modifier
             .height(ScheduleWeekMotionTokens.TitleHeightDp.dp)
             .clipToBounds()
+            .semantics { contentDescription = "第 ${week} 周，打开周次选择" }
             .androidClickable(onClick)
             .padding(horizontal = 3.dp),
         contentAlignment = Alignment.CenterStart,
@@ -373,7 +414,9 @@ private fun WeekTitleRollingLayer(
     isLower: Boolean,
 ) {
     Box(
-        modifier = Modifier.fillMaxSize().graphicsLayer {
+        // 只包住标题文字本身：若用 fillMaxSize，标题会在 Row 里吃掉整行宽度，
+        // 把右侧的「回到本周」和翻周箭头挤出屏幕。
+        modifier = Modifier.graphicsLayer {
             val visual = weekTitleVisual(
                 isLowerTitle = isLower,
                 fraction = frame.fraction,
@@ -390,14 +433,43 @@ private fun WeekTitleRollingLayer(
 
 @Composable
 private fun WeekTitleText(week: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "第 $week 周",
+            color = AppColors.Ink,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            "⌄",
+            color = AppColors.Ink4,
+            fontSize = 12.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
+/** 周次条上的「回到本周」快捷胶囊：仅在读学期且查看周不是本周时出现。 */
+@Composable
+private fun ReturnToCurrentWeekPill(onClick: () -> Unit) {
     Text(
-        "第 $week 周",
-        color = AppColors.Ink,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.Bold,
+        "回到本周",
+        color = AppColors.PrimaryInk,
+        fontSize = 10.5.sp,
+        lineHeight = 13.sp,
+        fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         softWrap = false,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(AppColors.PrimarySoft)
+            .androidClickable(onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
     )
 }
 
@@ -596,6 +668,18 @@ private fun WeekGrid(
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
+            // 轻扫短拖即翻一周：位置阈值降到 22%，单次最多翻一页，落位用低回弹硬弹簧。
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pagerState,
+                pagerSnapDistance = PagerSnapDistance.atMost(
+                    ScheduleWeekMotionTokens.PagerSnapDistanceAtMost,
+                ),
+                snapAnimationSpec = spring(
+                    dampingRatio = ScheduleWeekMotionTokens.PagerSnapDampingRatio,
+                    stiffness = ScheduleWeekMotionTokens.PagerSnapStiffness,
+                ),
+                snapPositionalThreshold = ScheduleWeekMotionTokens.PagerSnapPositionalThreshold,
+            ),
             modifier = Modifier.fillMaxSize(),
             key = { page -> page },
         ) { page ->

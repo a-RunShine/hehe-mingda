@@ -121,6 +121,9 @@ object LineIcons {
     const val CARD =
         "M6 5H18A3 3 0 0 1 21 8V16A3 3 0 0 1 18 19H6A3 3 0 0 1 3 16V8A3 3 0 0 1 6 5Z" +
             "M3 9.6h18M6.4 14.4h3.2"
+    const val CHEVRON_DOWN = "M6 9l6 6 6-6"
+    const val CHEVRON_LEFT = "M15 18l-6-6 6-6"
+    const val CHEVRON_RIGHT = "M9 18l6-6-6-6"
 }
 
 @Composable

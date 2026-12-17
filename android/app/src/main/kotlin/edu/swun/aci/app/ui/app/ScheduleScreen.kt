@@ -268,9 +268,9 @@ fun ScheduleScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左侧主标题组：‹ 第 X 周 ⌄ ›；学期胶囊紧贴在下一行。
+            // 左侧主标题组：上一周 第 X 周（附下拉矢量箭头） 下一周；学期胶囊紧贴在下一行。
             Row(verticalAlignment = Alignment.CenterVertically) {
-                WeekArrow("‹", week > 1) { onWeekChange(week - 1) }
+                WeekArrow(LineIcons.CHEVRON_LEFT, "上一周", week > 1) { onWeekChange(week - 1) }
                 Spacer(Modifier.width(6.dp))
                 RollingWeekTitle(
                     week = week,
@@ -298,7 +298,7 @@ fun ScheduleScreen(
                     },
                 )
                 Spacer(Modifier.width(6.dp))
-                WeekArrow("›", week < safeMaxWeek) { onWeekChange(week + 1) }
+                WeekArrow(LineIcons.CHEVRON_RIGHT, "下一周", week < safeMaxWeek) { onWeekChange(week + 1) }
             }
             Spacer(Modifier.weight(1f))
             // 右侧操作组：回到本周（仅非本周出现）+ 隐藏非本周 + 空教室。
@@ -447,12 +447,11 @@ private fun WeekTitleText(week: Int) {
             maxLines = 1,
             softWrap = false,
         )
-        Text(
-            "⌄",
-            color = AppColors.Ink3,
-            fontSize = 13.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Bold,
+        LineSvgIcon(
+            pathData = LineIcons.CHEVRON_DOWN,
+            color = AppColors.Ink2,
+            size = 16.dp,
+            strokeWidth = 1.8.dp,
             modifier = Modifier.padding(start = 4.dp),
         )
     }
@@ -509,13 +508,12 @@ private fun TermPill(
             softWrap = false,
             modifier = Modifier.weight(1f, fill = false),
         )
-        Text(
-            "▾",
-            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink3,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 3.dp),
+        LineSvgIcon(
+            pathData = LineIcons.CHEVRON_DOWN,
+            color = if (previewing) AppColors.PrimaryInk else AppColors.Ink2,
+            size = 13.dp,
+            strokeWidth = 1.8.dp,
+            modifier = Modifier.padding(start = 4.dp),
         )
     }
 }
@@ -602,21 +600,22 @@ private fun EmptyRoomsCapsule(onClick: () -> Unit) {
 }
 
 @Composable
-private fun WeekArrow(symbol: String, enabled: Boolean, onClick: () -> Unit) {
+private fun WeekArrow(pathData: String, label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(30.dp)
             .clip(CircleShape)
             .background(AppColors.Card)
             .border(1.dp, AppColors.Line, CircleShape)
+            .semantics { contentDescription = label }
             .androidClickable { if (enabled) onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            symbol,
+        LineSvgIcon(
+            pathData = pathData,
             color = if (enabled) AppColors.Ink2 else AppColors.Ink5,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
+            size = 15.dp,
+            strokeWidth = 1.8.dp,
         )
     }
 }

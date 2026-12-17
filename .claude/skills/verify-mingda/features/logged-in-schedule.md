@@ -7,9 +7,9 @@ The debug APK can load a synthetic logged-in Schedule fixture through `seed-demo
 - `demo-seed` writes synthetic preferences and a semester timetable in the debug build only; release builds contain a no-op stub with no demo constants.
 - `schedule-demo-home` lands on `首页` with `今日课表` rows from the synthetic timetable for every weekday.
 - `schedule-week-grid` shows `课表`, `第 N 周`, the `空教室` capsule and course blocks across the week.
-- `schedule-week-navigation` changes weeks with the `‹` / `›` arrows, a horizontal swipe or tapping the week title.
+- `schedule-week-navigation` changes weeks with the vector chevron arrows（无障碍描述 `上一周` / `下一周`）, a horizontal swipe or tapping the week title.
 - `schedule-return-current-week` shows a「回到本周」pill whenever the viewed week is not the current week (hidden on the current week or while previewing another term) and returns to the current week on tap.
-- `schedule-week-jump` opens the week picker sheet from the「第 N 周 ⌄」title; it lists weeks `1..maxWeek` with「本周」and「当前查看」badges and tapping a week jumps straight to it.
+- `schedule-week-jump` opens the week picker sheet from the「第 N 周」title（带矢量下拉折角）; it lists weeks `1..maxWeek` with「本周」and「当前查看」badges and tapping a week jumps straight to it.
 - `schedule-course-drawer` opens `课程档案` from a course block with week, time, room and teacher fields.
 - `demo-boundary` keeps the fixture explicitly labeled as synthetic UI data, not a real account or network session.
 
@@ -17,7 +17,7 @@ The debug APK can load a synthetic logged-in Schedule fixture through `seed-demo
 
 - On a fresh debug install after `control-mingda launch`, run `control-mingda seed-demo --run-id "$RUN_ID"`; the app reloads into the logged-in shell with demo student `演示同学` and demo term `2026-2027学年 第1学期（演示）`.
 - Bottom tab `首页` shows `今日课表`; bottom tab `课表` shows the week grid; bottom tab `我的` shows the demo identity and settings rows.
-- Tap `‹` / `›` around `第 N 周`, swipe the grid horizontally, or tap a course block to open `课程档案`.
+- Tap the left / right chevron buttons around `第 N 周`, swipe the grid horizontally, or tap a course block to open `课程档案`.
 
 ## Driving it with control-mingda
 
@@ -29,7 +29,7 @@ Preconditions:
 
 - **Seed and land on home.** Run `control-mingda seed-demo --run-id "$RUN_ID"`, `control-mingda wait --run-id "$RUN_ID" --text "今日课表"`, and `control-mingda snapshot --run-id "$RUN_ID" --label "demo-home"`. The shell shows `首页` / `课表` / `我的`, the duty half cards, the dock and at least one `今日课表` row with a built-in classroom (for example `BX-202` or `H-110`).
 - **Open the schedule week grid.** Run `control-mingda tap --run-id "$RUN_ID" --text "课表" --exact`, `control-mingda wait --run-id "$RUN_ID" --text "第 "`, and `control-mingda snapshot --run-id "$RUN_ID" --label "demo-schedule"`. The screen shows `课表`, `第 N 周`, the `空教室` capsule, the week arrows and course blocks such as `演示课 · 高等数学`.
-- **Change weeks with arrows.** Tap `›` and `‹` around the week label, then snapshot `demo-schedule-next-week`. The week number moves and the grid re-renders; tapping the week title opens the week picker instead of jumping directly.
+- **Change weeks with arrows.** The arrows are vector icons with content descriptions `上一周` / `下一周` (no text glyph); tap their centers by `adb shell input tap` coordinates from the snapshot bounds, then snapshot `demo-schedule-next-week`. The week number moves and the grid re-renders; tapping the week title opens the week picker instead of jumping directly.
 - **Return to the current week.** After leaving the current week, tap「回到本周」and snapshot `demo-schedule-return-current-week`. The week label snaps back to the current week and the pill disappears.
 - **Jump by week index.** Tap「第 N 周」to open the「跳转到周次」sheet, snapshot `demo-schedule-week-picker`, then tap「第 5 周」or「第 18 周」and snapshot `demo-schedule-week-jump-5`. The sheet closes and the week label shows the picked week immediately.
 - **Swipe weeks.** Swipe the grid left then right through the run's emulator and snapshot `demo-schedule-swiped`. The next/previous week appears with the depth motion and no crash.

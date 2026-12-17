@@ -10,7 +10,7 @@ After a verified login the `首页` tab shows a greeting, two independent duty h
 - `home-dock` shows the five quick entries `校车` / `空教室` / `成绩` / `校历` / `一卡通` (`待接入` stub shows a light toast only).
 - `home-today` lists `今日课表` rows; tapping a row opens `这一节的签到进度`.
 - `home-warnings` shows the fixed `去处理 ›` warning slot and `待处理提醒 · 共 N 项` sheet.
-- `schedule-week` shows `课表`, `第 N 周`, week arrows `‹` / `›`, the `隐藏非本周课程` / `显示非本周课程` top-bar icon and the `空教室` capsule; swiping or tapping the arrows moves to the neighbouring week; tapping a course opens `课程档案`.
+- `schedule-week` shows `课表`, `第 N 周`, vector chevron week arrows（无障碍描述 `上一周` / `下一周`）, the `隐藏非本周课程` / `显示非本周课程` top-bar icon and the `空教室` capsule; swiping or tapping the arrows moves to the neighbouring week; tapping a course opens `课程档案`.
 - `sign-failure-entry` shows `没签上` on course rows and the shared failure popup.
 
 ## How to get to it (user POV)
@@ -31,7 +31,7 @@ Preconditions:
 - **Land on home.** Run `control-mingda wait --run-id "$RUN_ID" --text "今日课表"` and `control-mingda snapshot --run-id "$RUN_ID" --label "home"`. UI shows `首页` / `课表` / `我的`, the two half cards and dock labels `校车`, `空教室`, `成绩`, `校历`, `一卡通`.
 - **Open late check-in sheet.** Run `control-mingda tap --run-id "$RUN_ID" --text "晚打卡"` and `control-mingda wait --run-id "$RUN_ID" --text "只在晚打卡时段内、用你选定的校园围栏内坐标提交一次"`. The sheet shows the five-state status and `立即打卡` or the matching closed/verify copy.
 - **Toggle late check-in.** Use the switch inside the sheet; the first enable shows `打开晚打卡自动值守？`. Confirm or cancel, snapshot `late-checkin-sheet`, and restore the switch afterwards.
-- **Switch to schedule.** Run `control-mingda tap --run-id "$RUN_ID" --text "课表" --exact`, `control-mingda wait --run-id "$RUN_ID" --text "第 "`, and snapshot `schedule`; UI shows `课表`, `第 N 周`, arrows `‹` / `›` and the `空教室` capsule.
+- **Switch to schedule.** Run `control-mingda tap --run-id "$RUN_ID" --text "课表" --exact`, `control-mingda wait --run-id "$RUN_ID" --text "第 "`, and snapshot `schedule`; UI shows `课表`, `第 N 周`, the chevron week arrows and the `空教室` capsule.
 - **Open a warning slot.** With warnings present, run `control-mingda tap --run-id "$RUN_ID" --text "去处理 ›" --exact` and wait for `待处理提醒`. Without pending warnings the slot is absent; report it skipped.
 - **Open a today course row.** Tap the visible course row text and wait for `这一节的签到进度`; with no courses today report the empty `今日课表` state instead of faking one.
 - **Check debug failure entry.** With a login shell and an injected failure, run `control-mingda debug-intent --run-id "$RUN_ID" --action open_popup`, wait for the failure popup, and snapshot `sign-failure-home`.

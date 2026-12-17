@@ -17,6 +17,10 @@ from pathlib import Path
 REQUIRED_HEADINGS = ("## Summary", "## Evidence", "## Merge Danger")
 DOOR_RE = re.compile(r"\*\*Door:\*\*\s*(one-way|two-way)\b")
 BLAST_RE = re.compile(r"\*\*Blast Radius:\*\*\s*\S+")
+DECLARATION_TOKEN_RE = re.compile(r"\b(?:Closes|Refs)\s+#\d+")
+DECLARATION_LINE_RE = re.compile(
+    r"^(?:Closes|Refs)\s+#\d+(?:\s*,\s*#\d+)*\s*$"
+)
 
 
 def check_pr_body(body: str) -> list[str]:
@@ -41,6 +45,15 @@ def check_pr_body(body: str) -> list[str]:
         problems.append("Merge Danger 缺少 `**Door:** one-way` 或 `**Door:** two-way`")
     if not BLAST_RE.search(text):
         problems.append("Merge Danger 缺少 `**Blast Radius:** <范围>`")
+
+    if DECLARATION_TOKEN_RE.search(text):
+        first_line = next(
+            (line.strip() for line in text.splitlines() if line.strip()), ""
+        )
+        if not DECLARATION_LINE_RE.match(first_line):
+            problems.append(
+                "`Closes`/`Refs` 声明必须单独写在 PR 正文第一行（GitHub 只认第一行的关闭声明）"
+            )
     return problems
 
 

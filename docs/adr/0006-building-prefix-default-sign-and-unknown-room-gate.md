@@ -52,7 +52,7 @@
   因此被拒，用户仍可进地图微调到单间 —— 这条路径没有被移除。
 - **没有放宽的部分**：单一坐标系纠偏出口、`BuildingRegistry.all` 坐标必须是
   `CampusMap.points` 的子集、不猜同前缀（`MY-101` 不会因为 `M` 在册就被当成明德楼），
-  这三条全部保留，由 `tests/test_android_campus_map.py` 与 `RoomScanContractTest` 守门。
+  这三条全部保留，由 `RoomScanContractTest`、`BuildingDefaultSignContractTest`、`BuildingLocationEngineTest` 与 `CampusMapTest` 守门。
 
 ## 回滚条件
 

@@ -68,6 +68,7 @@ def build_steps(with_gradle: bool = False) -> list[Step]:
         Step("源码守门", [PY, "-m", "pytest", "tests", "-q"], fast_ok=False),
         Step("公开凭据守门", [PY, str(REPO / "scripts" / "check_public_secrets.py"), str(REPO)]),
         Step("文档链接", [PY, str(REPO / "scripts" / "check_docs_links.py")]),
+        Step("文档路径", [PY, str(REPO / "scripts" / "check_docs_refs.py")]),
         Step("结尾换行", [PY, str(REPO / "scripts" / "check_eof_newlines.py")]),
     ]
     if with_gradle and shutil.which("gradle"):

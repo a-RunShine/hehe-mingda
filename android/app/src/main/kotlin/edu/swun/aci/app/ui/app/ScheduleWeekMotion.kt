@@ -56,7 +56,20 @@ object ScheduleWeekMotionTokens {
 
     /** 翻周落位弹簧的刚度：比 Compose 默认 400 更硬，短扫后快速贴到相邻周。 */
     const val PagerSnapStiffness: Float = 700f
+
+    /**
+     * 切到课表后多久才打开相邻周的预渲染（毫秒）。
+     *
+     * 进入那一帧只组合当前周，首屏落位后再补相邻周，避免切页那一帧把三周网格一起组合。
+     */
+    const val AdjacentWarmDelayMs: Long = 250L
 }
+
+/**
+ * 切到课表首帧的 pager 预渲染页数：先 0 只组合当前周，等 [ScheduleWeekMotionTokens.AdjacentWarmDelayMs]
+ * 后再回到 1 预渲染相邻周（跟手翻周仍立即有下一周可露）。
+ */
+fun pagerBeyondViewportCount(warmed: Boolean): Int = if (warmed) 1 else 0
 
 /** 周次切换方向：+1 下一周（新周从右进），-1 上一周（镜像）。 */
 enum class WeekTurnDirection(val step: Int) {

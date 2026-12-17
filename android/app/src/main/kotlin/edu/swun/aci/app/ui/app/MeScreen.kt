@@ -48,8 +48,8 @@ import edu.swun.aci.app.ui.app.guide.guideAnchor
  * （`docs/prototype-0.2.0/index.html` 的 `.mehead` / `.label` / `.card` / `.row`）。
  *
  * 「哪几项可见、在哪个分组、写什么字、用什么颜色」全部由 [MeRowProjector] 决定，这里只负责画。
- * 正式包一级页固定 7 项，教学楼位置 / 记录日志 / 桌面小组件收进默认收起的「高级 / 排障」，
- * 测试模拟与快递驿站只在调试包出现（Spec #41）。
+ * 正式包一级页固定 8 项（桌面小组件留在常用区），教学楼位置 / 记录日志收进默认收起的
+ * 「高级 / 排障」，测试模拟与快递驿站只在调试包出现（Spec #41）。
  */
 @Composable
 fun MeScreen(
@@ -174,7 +174,7 @@ fun MeScreen(
                 ConnPill(projection.connection)
             }
 
-            // 一级页：固定 7 项，从投影里逐项取，页面不再自己判断顺序。
+            // 一级页：固定 8 项，从投影里逐项取，页面不再自己判断顺序。
             MeLabel("常用")
             MeGroup {
                 projection.primary.forEachIndexed { index, row ->

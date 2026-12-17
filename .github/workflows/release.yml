@@ -60,6 +60,10 @@ jobs:
           echo "$KEYSTORE_B64" | base64 --decode > "$HEHE_MINGDA_KEYSTORE_FILE"
           gradle -p android :app:assembleRelease --stacktrace
 
+      - name: 确认正式包不含调试版演示数据
+        run: |
+          python3 scripts/check_release_apk.py android/app/build/outputs/apk/release/app-release*.apk
+
       - name: 清理临时密钥文件
         if: always()
         run: rm -f /tmp/hehe-mingda-release.jks

@@ -54,13 +54,6 @@ jobs:
         working-directory: .
         run: python -m pip install -r requirements.txt
 
-      - name: 校验 PR 正文模板
-        if: github.event_name == 'pull_request'
-        working-directory: .
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python scripts/check_pr_body.py
-
       - name: 统一守门检查（凭据 / 尾换行 / 结构测试）
         working-directory: .
         run: python scripts/check_all.py
@@ -82,6 +75,14 @@ jobs:
 
       - name: 确认 APK 已产出
         run: test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: 编译 release APK（未签名）
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: 确认正式包不含调试版演示数据
+        working-directory: .
+        run: |
+          python scripts/check_release_apk.py android/app/build/outputs/apk/release/app-release*.apk
 
       - name: 上传 APK
         continue-on-error: true

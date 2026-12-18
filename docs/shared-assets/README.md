@@ -7,7 +7,7 @@
 | 文件 | 是什么 | 谁在用 |
 |---|---|---|
 | `campus-map.jpg` | 中大尺寸校园底图（5344×4080） | `android/app/src/main/assets/campus-map.jpg` 必须与它逐字节一致（`tests/test_shared_assets.py` 守门） |
-| `app-icon.png` | 1024×1024 高清启动图标母版（红墙灰瓦，圆角方） | 生成 Android 各密度启动图标与 `swun_app_icon.png` 的母版，不直接打包 |
+| `app-icon.png` | 1024×1024 高清启动图标母版（红底 `#C2433C` + 白色图形，满幅方图） | 生成 Android 各密度启动图标与 `swun_app_icon.png` 的母版，不直接打包 |
 | `buildings.js` | 22 个楼栋 / 场馆点位（`window.SWUN_BUILDINGS`） | `CampusMap.points` 与 `BuildingRegistry` 的坐标基准；`tests/test_shared_assets.py` 逐字段对拍 |
 
 `buildings.js` 里的 `x` / `y` 是底图上的百分比坐标，`lon` / `lat` 是地图标注原始点；

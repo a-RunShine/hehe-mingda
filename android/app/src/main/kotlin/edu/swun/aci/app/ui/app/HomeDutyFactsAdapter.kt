@@ -1,10 +1,14 @@
 package edu.swun.aci.app.ui.app
 
 import edu.swun.aci.app.probe.DutyStatus
+import edu.swun.aci.clockin.ClockInPlan
+import edu.swun.aci.clockin.ClockInPoint
+import edu.swun.aci.clockin.ClockInWindow
 import edu.swun.aci.clockin.home.ClassroomDutyFacts
 import edu.swun.aci.clockin.home.ClassroomStatus
 import edu.swun.aci.clockin.home.ClockInFacts
 import edu.swun.aci.clockin.home.ClockInStatus
+import edu.swun.aci.clockin.home.ClockInStatusMapper
 import edu.swun.aci.clockin.home.HomeAlertFact
 import edu.swun.aci.clockin.home.HomeAlertSeverity
 import edu.swun.aci.clockin.home.HomeCourseFacts
@@ -134,23 +138,30 @@ object HomeDutyFactsAdapter {
      * 时段型的三态（未到 / 可打卡 / 已截止）跟着当前时刻走；已完成与需验证是账本结论，
      * 不随闹钟翻面。这样首页开着不动也会在 21:30 自己从「未到时段」变成「可以打卡」。
      */
-    private fun liveClockIn(facts: ClockInFacts, now: LocalDateTime) = ClockInFacts(
-        enabled = facts.enabled,
-        status = liveStatus(facts, now),
-        windowStart = facts.windowStart,
-        windowEnd = facts.windowEnd,
-        remaining = if (liveStatus(facts, now) == ClockInStatus.READY) {
-            facts.windowEnd?.let { end ->
-                java.time.Duration.between(now.toLocalTime(), end).takeIf { !it.isNegative && !it.isZero }
-            }
-        } else {
-            facts.remaining
-        },
-        doneAt = facts.doneAt,
-        detail = facts.detail,
-        pollingActive = facts.pollingActive,
-    )
+    private fun liveClockIn(facts: ClockInFacts, now: LocalDateTime): ClockInFacts {
+        val status = liveStatus(facts, now)
+        return ClockInFacts(
+            enabled = facts.enabled,
+            status = status,
+            windowStart = facts.windowStart,
+            windowEnd = facts.windowEnd,
+            remaining = if (status == ClockInStatus.READY) {
+                facts.windowEnd?.let { end ->
+                    java.time.Duration.between(now.toLocalTime(), end).takeIf { !it.isNegative && !it.isZero }
+                }
+            } else {
+                facts.remaining
+            },
+            doneAt = facts.doneAt,
+            detail = facts.detail,
+            pollingActive = facts.pollingActive,
+        )
+    }
 
+    /**
+     * 时间翻面不在这里重写一套比较：把已知时段交给 [ClockInStatusMapper.of]，与首页、
+     * 详情的三态（未到 / 可打卡 / 已截止）共用同一份判定。
+     */
     private fun liveStatus(facts: ClockInFacts, now: LocalDateTime): ClockInStatus {
         val start = facts.windowStart ?: return facts.status
         val end = facts.windowEnd ?: return facts.status
@@ -163,12 +174,13 @@ object HomeDutyFactsAdapter {
         ) {
             return facts.status
         }
-        val time = now.toLocalTime()
-        return when {
-            time.isBefore(start) -> ClockInStatus.NOT_YET
-            time.isAfter(end) -> ClockInStatus.CLOSED
-            else -> ClockInStatus.READY
-        }
+        val plan = ClockInPlan.Ready(
+            date = now.toLocalDate(),
+            window = ClockInWindow(start, end),
+            targetAt = LocalDateTime.of(now.toLocalDate(), start),
+            point = ClockInPoint.DEFAULT,
+        )
+        return ClockInStatusMapper.of(plan = plan, now = now)
     }
 
     private fun String.toLocalTimeOrNull(): LocalTime? =

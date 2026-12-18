@@ -15,6 +15,7 @@ import edu.swun.aci.clockin.ClockInWindow
 import edu.swun.aci.clockin.DefaultLateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInDuty
 import edu.swun.aci.clockin.LateCheckInPollingSession
+import edu.swun.aci.clockin.LateCheckInSchedule
 import edu.swun.aci.clockin.home.ClockInFacts
 import edu.swun.aci.clockin.home.ClockInStatus
 import edu.swun.aci.clockin.home.ClockInStatusMapper
@@ -316,11 +317,10 @@ object LateCheckInRuntime {
                 now = now,
                 zoneId = ZoneId.systemDefault(),
             )
-            val planned = runCatching { planAndCache(duty, store, today, now) }
-                .getOrNull() as? ClockInPlan.Ready
-            val window = planned?.window
+            val initialPlan = runCatching { planAndCache(duty, store, today, now) }.getOrNull()
+            val window = (initialPlan as? ClockInPlan.Ready)?.window
                 ?: runCatching { store.cachedWindow(today) }.getOrNull()
-            val deadline = LateCheckInPollingSession.resolveDeadline(window, today)
+            val deadline = LateCheckInSchedule.resolveDeadline(window, today)
         onProgress("晚打卡进行中…")
             RecentRunLogStore.append(appContext, "晚打卡轮询开始（截止 $deadline）")
             val session = LateCheckInPollingSession(
@@ -329,7 +329,8 @@ object LateCheckInRuntime {
                 sleeper = Sleeper { millis -> delay(millis) },
                 runLog = RunLog { text -> RecentRunLogStore.append(appContext, text) },
             )
-            val result = session.runPolling(today, deadline)
+            // 首轮复用刚查到的计划，避免 21:30 准点唤醒后重复查一遍时段与状态。
+            val result = session.runPolling(today, deadline, initialPlan = initialPlan)
             val pointName = runCatching { store.loadPoint()?.name }.getOrNull().orEmpty()
             notifier.notifyOutcome(today, result.outcome, pointName)
             val doneAt = Clock.system().currentLocalDateTime()

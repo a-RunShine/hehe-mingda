@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import edu.swun.aci.clockin.ClockInGateway
 import edu.swun.aci.clockin.ClockInHumanReason
+import edu.swun.aci.clockin.ClockInPayloadParser
+import edu.swun.aci.clockin.ClockInPayloadParser.toGatewayOutcome
 import edu.swun.aci.clockin.ClockInPoint
 import edu.swun.aci.clockin.ClockInRecord
 import edu.swun.aci.clockin.ClockInSessionExpired
@@ -16,7 +18,6 @@ import edu.swun.aci.signer.session.SiteReadiness
 import edu.swun.aci.app.web.ProbeReply
 import java.security.GeneralSecurityException
 import java.time.LocalDate
-import java.time.LocalTime
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -34,9 +35,10 @@ import org.json.JSONObject
  * 「发脚本 → 解析回包 → 映射成模块的值」。
  *
  * **验证边界**：本适配器没有在真机业务会话下跑通过。`getClockTimeRange` 等接口的字段名
- * 在接口图谱里仍是未知（只有接口名），所以解析器按「字段名含 start/end、布尔名含
- * needclock/isclock」做保守提取；提取不到就返回 null / 让模块转 `WINDOW_NOT_PUBLISHED`
- * 或 `Failed`，**不猜一个时间**。
+ * 在接口图谱里仍是未知（只有接口名），解析统一交给纯 JVM 的 [ClockInPayloadParser]
+ * 做保守提取：`code == 0` 但回包非空且解析不出起止时间时，按失败抛
+ * [ClockInWindowUnavailable]（模块转 `WINDOW_NOT_PUBLISHED` 继续重试），只有服务端
+ * 明确返回空数据才当作今天无时段（`WINDOW_ABSENT`）。**不猜一个时间**。
  */
 class AndroidClockInGateway internal constructor(
     private val session: ClockInPageSession,
@@ -77,8 +79,15 @@ class AndroidClockInGateway internal constructor(
             logger("时段查询失败：code=$code, msg=$msg")
             throw ClockInWindowUnavailable("时段查询返回 code=$code（$msg）")
         }
-        // code == 0 但解析不到时段 = 服务端明确说今天没有时段（周末 / 节假日）。
-        return parseWindow(payload)
+        // 服务端明确返回空数据（周末 / 节假日）才是「今天没有时段」（null）；
+        // 回包非空却解析失败会抛 [ClockInWindowUnavailable]，由模块归为可重试的
+        // WINDOW_NOT_PUBLISHED，绝不按 WINDOW_ABSENT 停止轮询。
+        return try {
+            ClockInPayloadParser.parseWindow(payload.toString()).toGatewayOutcome()
+        } catch (failed: ClockInWindowUnavailable) {
+            logger("时段回包解析失败：${failed.message.orEmpty()}")
+            throw failed
+        }
     }
 
     override suspend fun status(): ClockInStatusFacts {
@@ -96,7 +105,7 @@ class AndroidClockInGateway internal constructor(
             logger("晚打卡状态查询失败：code=$code, msg=$msg")
             throw IllegalStateException("晚打卡状态查询失败：code=$code（$msg）")
         }
-        return parseStatus(payload) ?: run {
+        return ClockInPayloadParser.parseStatus(payload.toString()) ?: run {
             logger("晚打卡状态字段不可识别")
             throw IllegalStateException("晚打卡状态字段不可识别")
         }
@@ -240,7 +249,7 @@ class AndroidClockInGateway internal constructor(
             return null
         }
         val status = payload.optJSONObject("status")
-        val facts = status?.let { parseStatus(it) }
+        val facts = status?.let { ClockInPayloadParser.parseStatus(it.toString()) }
         if (facts?.isClock == true) {
             return ClockInRecord(clockAt = null, pointName = null)
         }
@@ -277,29 +286,6 @@ class AndroidClockInGateway internal constructor(
         findString(payload, "msg")?.let { return it }
         findString(payload, "message")?.let { return it }
         return "业务返回非 0"
-    }
-
-    private fun parseStatus(payload: JSONObject): ClockInStatusFacts? {
-        val body = payload.optJSONObject("json") ?: payload
-        val need = findBoolean(body, "isneedclock") ?: findBoolean(body, "needclock")
-        val done = findBoolean(body, "isclock") ?: findBoolean(body, "clocked")
-        if (need == null || done == null) return null
-        return ClockInStatusFacts(isNeedClock = need, isClock = done)
-    }
-
-    private fun parseWindow(payload: JSONObject): ClockInWindow? {
-        val body = payload.optJSONObject("json") ?: payload
-        val start = findTimeByKey(body, listOf("start", "begin"))
-        val end = findTimeByKey(body, listOf("end", "stop", "finish"))
-        if (start != null && end != null) return ClockInWindow(start, end)
-        // 字段名不可识别时，退而求其次：把回包里所有 HH:mm(:ss) 取最早与最晚。
-        val times = mutableListOf<LocalTime>()
-        collectTimes(body, times)
-        if (times.size < 2) return null
-        val startFallback = times.minOrNull() ?: return null
-        val endFallback = times.maxOrNull() ?: return null
-        if (!endFallback.isAfter(startFallback)) return null
-        return ClockInWindow(startFallback, endFallback)
     }
 
     private fun containsClockRecord(json: JSONObject): Boolean {
@@ -357,72 +343,6 @@ class AndroidClockInGateway internal constructor(
         return null
     }
 
-    private fun findBoolean(json: JSONObject, normalizedKey: String): Boolean? {
-        for (name in json.keys()) {
-            val normalized = name.lowercase().replace("_", "")
-            if (normalized == normalizedKey) {
-                return when (val value = json.opt(name)) {
-                    is Boolean -> value
-                    is Number -> value.toInt() != 0
-                    is String -> value.equals("true", ignoreCase = true) || value == "1"
-                    else -> null
-                }
-            }
-        }
-        for (name in json.keys()) {
-            when (val value = json.opt(name)) {
-                is JSONObject -> findBoolean(value, normalizedKey)?.let { return it }
-                is JSONArray -> for (i in 0 until value.length()) {
-                    (value.opt(i) as? JSONObject)?.let { findBoolean(it, normalizedKey)?.let { found -> return found } }
-                }
-                else -> Unit
-            }
-        }
-        return null
-    }
-
-    private fun findTimeByKey(json: JSONObject, keyParts: List<String>): LocalTime? {
-        for (name in json.keys()) {
-            val normalized = name.lowercase()
-            if (keyParts.none { normalized.contains(it) }) continue
-            val text = json.optString(name)
-            parseTime(text)?.let { return it }
-        }
-        for (name in json.keys()) {
-            when (val value = json.opt(name)) {
-                is JSONObject -> findTimeByKey(value, keyParts)?.let { return it }
-                is JSONArray -> for (i in 0 until value.length()) {
-                    (value.opt(i) as? JSONObject)?.let { findTimeByKey(it, keyParts)?.let { found -> return found } }
-                }
-                else -> Unit
-            }
-        }
-        return null
-    }
-
-    private fun collectTimes(json: JSONObject, out: MutableList<LocalTime>) {
-        for (name in json.keys()) {
-            when (val value = json.opt(name)) {
-                is String -> parseTime(value)?.let { out.add(it) }
-                is JSONObject -> collectTimes(value, out)
-                is JSONArray -> for (i in 0 until value.length()) {
-                    val item = value.opt(i)
-                    if (item is String) parseTime(item)?.let { out.add(it) }
-                    if (item is JSONObject) collectTimes(item, out)
-                }
-                else -> Unit
-            }
-        }
-    }
-
-    private fun parseTime(raw: String): LocalTime? {
-        val match = TIME.find(raw) ?: return null
-        val hour = match.groupValues[1].toIntOrNull() ?: return null
-        val minute = match.groupValues[2].toIntOrNull() ?: return null
-        if (hour > 23 || minute > 59) return null
-        return LocalTime.of(hour, minute)
-    }
-
     private fun encryptAesEcbPkcs7(plain: String, aesKey: String): String {
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
         val keySpec = SecretKeySpec(aesKey.toByteArray(Charsets.UTF_8), "AES")
@@ -434,6 +354,5 @@ class AndroidClockInGateway internal constructor(
     private companion object {
         const val TAG = "AndroidClockInGateway"
         const val CLOCK_IN_AES_KEY = "appcoChangeLocat"
-        val TIME = Regex("(\\d{1,2}):(\\d{2})")
     }
 }

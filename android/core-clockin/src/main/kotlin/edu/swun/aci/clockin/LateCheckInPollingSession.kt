@@ -19,7 +19,7 @@ import java.time.LocalTime
  *     （仅继续核验，绝不再次提交）、提交传输失败或进程中断（下轮先查状态确认未打卡再补提）；
  *  3. **立刻停止并告警**：登录失效、风控/验证码、提交点在围栏外、
  *     服务端业务明确拒绝（`code != 0`，绝不自动补异常）、本地账本损坏且核验不到记录、
- *     到达当天时段截止时刻（查不到截止时刻时由调用方按 23:50 兜底传入 [deadline]）。
+ *     到达当天时段截止时刻（查不到截止时刻时由 [LateCheckInSchedule] 按 23:50 兜底）。
  *
  * 本类不决定 [deadline]：时段截止来自服务端当天时段，查不到时调用方按 23:50 兜底
  * （见 [resolveDeadline]）。本类只保证：`now >= deadline` 时绝不再提交，直接收口。
@@ -42,9 +42,16 @@ class LateCheckInPollingSession(
         date: LocalDate,
         deadline: LocalDateTime,
         pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
+        /**
+         * 调用方在拉起轮询前已经查到的本轮计划（例如 [LateCheckInRuntime.runPolling] 为算
+         * 截止时刻刚查过）。首轮直接消费它，避免 21:30 准点醒来后连续查两遍时段 / 状态
+         * 白白拉长首次提交的时间；之后每轮仍由本轮查询决定，不信任过期计划。
+         */
+        initialPlan: ClockInPlan? = null,
     ): PollResult {
         var rounds = 0
         var last: ClockInOutcome? = null
+        var pendingPlan: ClockInPlan? = initialPlan
         while (true) {
             val now = clock.currentLocalDateTime()
             if (!now.isBefore(deadline)) {
@@ -56,7 +63,9 @@ class LateCheckInPollingSession(
                 )
             }
             rounds += 1
-            when (val step = round(date, now)) {
+            val planForRound = pendingPlan
+            pendingPlan = null
+            when (val step = round(date, now, planForRound)) {
                 is PollStep.Stop -> {
                     return PollResult(outcome = step.outcome, rounds = rounds, stoppedAt = now)
                 }
@@ -79,8 +88,12 @@ class LateCheckInPollingSession(
         }
     }
 
-    private suspend fun round(date: LocalDate, now: LocalDateTime): PollStep {
-        val plan = try {
+    private suspend fun round(
+        date: LocalDate,
+        now: LocalDateTime,
+        precomputedPlan: ClockInPlan? = null,
+    ): PollStep {
+        val plan = precomputedPlan ?: try {
             duty.plan(date, now)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -169,11 +182,11 @@ class LateCheckInPollingSession(
     }
 
     companion object {
-        /** 轮询节拍：每 1 分钟一轮。 */
-        const val POLL_INTERVAL_MILLIS: Long = 60_000L
+        /** 轮询节拍：每 1 分钟一轮（唯一来源见 [LateCheckInSchedule]）。 */
+        const val POLL_INTERVAL_MILLIS: Long = LateCheckInSchedule.POLL_INTERVAL_MILLIS
 
-        /** 查不到当天时段截止时刻时的兜底收工时刻。 */
-        val FALLBACK_END_TIME: LocalTime = LocalTime.of(23, 50)
+        /** 查不到当天时段截止时刻时的兜底收工时刻（唯一来源见 [LateCheckInSchedule]）。 */
+        val FALLBACK_END_TIME: LocalTime = LateCheckInSchedule.FALLBACK_END_TIME
 
         /**
          * 按当天时段（或 23:50 兜底）算出本轮轮询的截止时刻。
@@ -182,6 +195,6 @@ class LateCheckInPollingSession(
          * 避免半夜无休止轮询。
          */
         fun resolveDeadline(window: ClockInWindow?, date: LocalDate): LocalDateTime =
-            LocalDateTime.of(date, window?.end ?: FALLBACK_END_TIME)
+            LateCheckInSchedule.resolveDeadline(window, date)
     }
 }

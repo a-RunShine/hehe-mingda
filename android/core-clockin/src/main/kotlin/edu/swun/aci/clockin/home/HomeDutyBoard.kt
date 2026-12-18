@@ -1,5 +1,6 @@
 package edu.swun.aci.clockin.home
 
+import edu.swun.aci.clockin.LateCheckInCopy
 import java.time.format.DateTimeFormatter
 
 /**
@@ -174,7 +175,8 @@ object HomeDutyBoard {
                 id = "clockIn",
                 title = "晚打卡",
                 status = "已关闭",
-                bottom = facts.windowText()?.let { it + " 可手动打卡" } ?: "时段未取到",
+                bottom = facts.windowText()?.let { it + " 可手动打卡" }
+                    ?: LateCheckInCopy.noWindow(enabled = false, now = now).bottom,
                 tone = DutyTone.IDLE,
                 enabled = false,
                 actionId = null,
@@ -185,11 +187,7 @@ object HomeDutyBoard {
                 // 21:30 之前开着开关且尚未拉取当天时段：不误报「时段未取到」，
                 // 直接写「21:30 自动开始」（状态行已经是「未到时段」）。
                 val bottom = facts.windowText()?.let { it + " 可打卡" }
-                    ?: if (now.toLocalTime().isBefore(POLLING_START)) {
-                        "21:30 自动开始"
-                    } else {
-                        "今晚时段还没公布"
-                    }
+                    ?: LateCheckInCopy.noWindow(enabled = true, now = now).bottom
                 card(
                     "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
                     bottom,
@@ -229,9 +227,6 @@ object HomeDutyBoard {
         val end = windowEnd ?: return null
         return start.format(HHMM) + "–" + end.format(HHMM)
     }
-
-    /** 每天固定 21:30 开始轮询（与平台闹钟同一时刻，界面只做展示）。 */
-    private val POLLING_START: java.time.LocalTime = java.time.LocalTime.of(21, 30)
 
     private fun card(
         id: String,

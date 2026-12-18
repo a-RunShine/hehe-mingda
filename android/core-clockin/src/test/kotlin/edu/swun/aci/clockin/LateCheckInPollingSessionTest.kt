@@ -223,4 +223,46 @@ class LateCheckInPollingSessionTest {
             LateCheckInPollingSession.resolveDeadline(null, date),
         )
     }
+
+    @Test
+    @DisplayName("首轮复用调用方已查到的计划：不重复查询时段，立刻提交")
+    fun 首轮复用预查计划() {
+        val gateway = ScriptedClockInGateway()
+        val store = InMemoryClockInStore()
+        val clock = MutableClock(LocalDateTime.of(date, LocalTime.of(21, 30)))
+        val sleeper = AdvancingSleeper(clock)
+        val session = session(gateway, store, clock, sleeper)
+        val precomputed = ClockInPlan.Ready(
+            date = date,
+            window = window,
+            targetAt = LocalDateTime.of(date, LocalTime.of(21, 30)),
+            point = ClockInPoint.DEFAULT,
+        )
+        val result = runBlocking {
+            session.runPolling(date, deadline, initialPlan = precomputed)
+        }
+        assertTrue(result.outcome is ClockInOutcome.Submitted, "应首轮提交：${result.outcome}")
+        assertEquals(1, result.rounds)
+        assertEquals(0, sleeper.sleeps, "首轮成功后不得再休眠")
+        // 只走 duty.run 内部的一次重新校验（ADR-0018：plan 不是提交授权）；
+        // 轮询入口不再为同一轮额外查一遍 plan。
+        assertEquals(1, gateway.windowCalls, "时段查询次数应为 1（run 内校验），不是 2")
+    }
+
+    @Test
+    @DisplayName("预查计划失败：首轮按失败继续重试，恢复后提交")
+    fun 预查失败继续重试() {
+        val gateway = ScriptedClockInGateway().apply { windowFailFirstCalls = 1 }
+        val store = InMemoryClockInStore()
+        val clock = MutableClock(LocalDateTime.of(date, LocalTime.of(21, 30)))
+        val sleeper = AdvancingSleeper(clock)
+        val session = session(gateway, store, clock, sleeper)
+        val precomputed = ClockInPlan.Unavailable(ClockInUnavailable.WINDOW_NOT_PUBLISHED)
+        val result = runBlocking {
+            session.runPolling(date, deadline, initialPlan = precomputed)
+        }
+        // 第 1 轮消费预查失败结果继续等；第 2 轮查询失败继续等；第 3 轮恢复并提交。
+        assertTrue(result.outcome is ClockInOutcome.Submitted, "第 3 轮恢复后应提交：${result.outcome}")
+        assertEquals(3, result.rounds)
+    }
 }

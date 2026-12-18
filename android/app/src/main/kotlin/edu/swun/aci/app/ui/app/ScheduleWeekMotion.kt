@@ -140,6 +140,21 @@ fun pagerWeekPosition(
 }
 
 /**
+ * 某一页相对当前落位页的页距：落位页 0，相邻页 ±1，随手指连续变化。
+ *
+ * 仅供 pager 页的 `graphicsLayer` 在绘制阶段读取 `pagerState` 后计算景深，
+ * 不参与 Composition；`NaN` 偏移按 0 处理。
+ */
+fun pagerPageOffset(
+    currentPage: Int,
+    pageOffsetFraction: Float,
+    page: Int,
+): Float {
+    val fraction = if (pageOffsetFraction.isNaN()) 0f else pageOffsetFraction
+    return (currentPage - page) + fraction
+}
+
+/**
  * 单页相对落位中心的景深缩放：落位页 1.0，相邻页 0.97，离得更远仍按 0.97 下限夹住。
  *
  * `pageOffsetFraction` 是「该页与当前落位页的页距」（0 = 落位页，±1 = 相邻页）。
@@ -243,6 +258,40 @@ fun weekTurnFrame(
         fraction = fraction,
     )
 }
+
+/**
+ * 标题滚轮在组合阶段只关心的整数边界：低周 / 高周 / 是否正在滚动中。
+ *
+ * 与 [weekTurnFrame] 的区别是刻意不携带连续 `fraction`：把它放进 `derivedStateOf` 后，
+ * 拖动期间只有跨过整周或进出滚动状态时才触发标题重组，逐帧位移交给 `graphicsLayer`。
+ */
+data class WeekTurnBoundary(
+    val lowerWeek: Int,
+    val upperWeek: Int,
+    val rolling: Boolean,
+)
+
+/** 连续周位置 -> 标题滚轮需要的整数边界与滚动状态。 */
+fun weekTurnBoundary(
+    position: Float,
+    minWeek: Int = 1,
+    maxWeek: Int? = null,
+): WeekTurnBoundary {
+    val frame = weekTurnFrame(position, minWeek, maxWeek)
+    val rolling = !frame.settled && frame.upperWeek != frame.lowerWeek
+    return WeekTurnBoundary(
+        lowerWeek = frame.lowerWeek,
+        upperWeek = frame.upperWeek,
+        rolling = rolling,
+    )
+}
+
+/** 连续周位置里当前相邻两周的切换进度（0..1），供 `graphicsLayer` 逐帧读取。 */
+fun weekTurnFraction(
+    position: Float,
+    minWeek: Int = 1,
+    maxWeek: Int? = null,
+): Float = weekTurnFrame(position, minWeek, maxWeek).fraction
 
 /** 周次标题滚轮的位移与透明度（位移相对标题高度）。 */
 data class WeekTitleVisual(

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自适应图标。前景只有红楼，底是透明的；楼体落在 108dp 画布中心的 66dp 安全圆里。 -->
+<!-- 自适应图标。前景是白色图形（透明底），底色取原图实测红 #C2433C；
+         图形落在 108dp 画布中心的 66dp 安全圆里，圆形 / 圆角矩形 / 水滴裁切都不切主体。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />

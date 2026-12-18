@@ -246,15 +246,6 @@ fun ScheduleScreen(
             }
     }
 
-    val continuousWeekPosition by remember(pagerState) {
-        derivedStateOf {
-            pagerWeekPosition(
-                currentPage = pagerState.currentPage,
-                pageOffsetFraction = pagerState.currentPageOffsetFraction,
-                minWeek = 1,
-            )
-        }
-    }
     val headerTerm = if (isPreviewingOtherTerm && !browsingTermName.isNullOrBlank()) {
         browsingTermName!!
     } else {
@@ -279,7 +270,7 @@ fun ScheduleScreen(
                 Spacer(Modifier.width(6.dp))
                 RollingWeekTitle(
                     week = week,
-                    continuousPosition = continuousWeekPosition,
+                    pagerState = pagerState,
                     maxWeek = safeMaxWeek,
                     reducedMotion = reducedMotion,
                     onClick = {
@@ -378,11 +369,26 @@ fun ScheduleScreen(
 @Composable
 private fun RollingWeekTitle(
     week: Int,
-    continuousPosition: Float,
+    pagerState: PagerState,
     maxWeek: Int,
     reducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
+    // 拖动期间只在跨过整周（低周/高周变化）或进出滚动状态时重组标题；
+    // 逐帧位移与透明度由 WeekTitleRollingLayer 的 graphicsLayer 在绘制阶段读取。
+    val boundary by remember(pagerState, maxWeek) {
+        derivedStateOf {
+            weekTurnBoundary(
+                position = pagerWeekPosition(
+                    currentPage = pagerState.currentPage,
+                    pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                    minWeek = 1,
+                ),
+                minWeek = 1,
+                maxWeek = maxWeek,
+            )
+        }
+    }
     Box(
         modifier = Modifier
             .height(ScheduleWeekMotionTokens.TitleHeightDp.dp)
@@ -395,19 +401,32 @@ private fun RollingWeekTitle(
         if (reducedMotion) {
             WeekTitleText(week = week.coerceIn(1, maxOf(1, maxWeek)))
         } else {
-            val frame = weekTurnFrame(continuousPosition, 1, maxWeek)
-            key(frame.lowerWeek) {
+            key(boundary.lowerWeek) {
                 WeekTitleRollingLayer(
-                    week = frame.lowerWeek,
-                    frame = frame,
+                    week = boundary.lowerWeek,
+                    position = {
+                        pagerWeekPosition(
+                            currentPage = pagerState.currentPage,
+                            pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                            minWeek = 1,
+                        )
+                    },
+                    maxWeek = maxWeek,
                     isLower = true,
                 )
             }
-            if (frame.fraction > 0.0001f && frame.upperWeek != frame.lowerWeek) {
-                key(frame.upperWeek) {
+            if (boundary.rolling) {
+                key(boundary.upperWeek) {
                     WeekTitleRollingLayer(
-                        week = frame.upperWeek,
-                        frame = frame,
+                        week = boundary.upperWeek,
+                        position = {
+                            pagerWeekPosition(
+                                currentPage = pagerState.currentPage,
+                                pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                                minWeek = 1,
+                            )
+                        },
+                        maxWeek = maxWeek,
                         isLower = false,
                     )
                 }
@@ -419,16 +438,18 @@ private fun RollingWeekTitle(
 @Composable
 private fun WeekTitleRollingLayer(
     week: Int,
-    frame: WeekTurnFrame,
+    position: () -> Float,
+    maxWeek: Int,
     isLower: Boolean,
 ) {
     Box(
         // 只包住标题文字本身：若用 fillMaxSize，标题会在 Row 里吃掉整行宽度，
         // 把右侧的「回到本周」和翻周箭头挤出屏幕。
         modifier = Modifier.graphicsLayer {
+            val fraction = weekTurnFraction(position(), minWeek = 1, maxWeek = maxWeek)
             val visual = weekTitleVisual(
                 isLowerTitle = isLower,
-                fraction = frame.fraction,
+                fraction = fraction,
                 reducedMotion = false,
             )
             translationY = visual.verticalFraction * size.height
@@ -710,13 +731,18 @@ private fun WeekGrid(
         ) { page ->
             val pageWeek = pagerWeekForPage(page, maxWeek)
             val monday = anchorMonday.plusWeeks((pageWeek - week).toLong())
-            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-            val depthScale = pagerPageDepthScale(pageOffset, reducedMotion)
             key(page) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            // 在绘制阶段读取 pager 偏移并算景深：翻页每一帧都跳过 Composition/Layout。
+                            val pageOffset = pagerPageOffset(
+                                currentPage = pagerState.currentPage,
+                                pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                                page = page,
+                            )
+                            val depthScale = pagerPageDepthScale(pageOffset, reducedMotion)
                             scaleX = depthScale
                             scaleY = depthScale
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
@@ -932,7 +958,9 @@ private fun WeekGridPage(
                     )
                     .width(colW - 1.dp)
                     .height(rowH * (block.endSection - block.startSection + 1) - 1.dp)
-                if (reducedMotion) {
+                // 本周实课块始终可见，不包 AnimatedVisibility（少一层动画容器与过渡状态）；
+                // 只有非本周淡化块才随「隐藏非本周课程」淡入淡出（减弱动画时直接切换）。
+                if (block.active || reducedMotion) {
                     if (showBlock) {
                         WeekCourseBlock(
                             block = block,
@@ -1022,7 +1050,14 @@ private fun WeekCourseBlock(
             )
             .focusRequester(blockFocus)
             .androidClickable { onOpenCourse(item, blockFocus) }
-            .onGloballyPositioned { if (failed) blockBounds = it.boundsInWindow() }
+            // 只有挂「没签上」入口的课块才需要全局坐标回调；滑动期间其余课块不再逐帧回调。
+            .then(
+                if (failed) {
+                    Modifier.onGloballyPositioned { blockBounds = it.boundsInWindow() }
+                } else {
+                    Modifier
+                },
+            )
             .padding(top = 2.dp),
     ) {
         Column(Modifier.fillMaxSize()) {

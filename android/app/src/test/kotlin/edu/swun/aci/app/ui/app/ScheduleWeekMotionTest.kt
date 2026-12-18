@@ -299,4 +299,55 @@ class ScheduleWeekMotionTest {
         assertEquals(1, pagerBeyondViewportCount(warmed = true))
         assertTrue("相邻周预热延迟应大于 0 且小于一帧感知上限", ScheduleWeekMotionTokens.AdjacentWarmDelayMs in 1..500)
     }
+
+    @Test
+    fun `页距计算区分落位页与相邻页且忽略 NaN 偏移`() {
+        assertEquals(0f, pagerPageOffset(currentPage = 4, pageOffsetFraction = 0f, page = 4), 0.0001f)
+        assertEquals(0.25f, pagerPageOffset(currentPage = 4, pageOffsetFraction = 0.25f, page = 4), 0.0001f)
+        assertEquals(-0.75f, pagerPageOffset(currentPage = 4, pageOffsetFraction = 0.25f, page = 5), 0.0001f)
+        assertEquals(-1.75f, pagerPageOffset(currentPage = 4, pageOffsetFraction = 0.25f, page = 6), 0.0001f)
+        assertEquals(0f, pagerPageOffset(currentPage = 4, pageOffsetFraction = Float.NaN, page = 4), 0.0001f)
+        // 景深按页距连续变化：落位 1.0，相邻 0.97，更远夹住不继续缩。
+        val adjacent = pagerPageDepthScale(
+            pagerPageOffset(currentPage = 4, pageOffsetFraction = 0f, page = 5),
+            reducedMotion = false,
+        )
+        assertEquals(0.97f, adjacent, 0.0001f)
+        assertEquals(
+            "更远的页按 0.97 下限夹住，不继续缩小",
+            0.97f,
+            pagerPageDepthScale(
+                pagerPageOffset(currentPage = 4, pageOffsetFraction = 0f, page = 6),
+                reducedMotion = false,
+            ),
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun `标题滚轮边界只在跨周或进出滚动时变化`() {
+        val settled = weekTurnBoundary(position = 12f, minWeek = 1, maxWeek = 18)
+        assertEquals(WeekTurnBoundary(lowerWeek = 12, upperWeek = 13, rolling = false), settled)
+
+        // 拖动同一条页内的小幅偏移不改变边界，只改变进度。
+        val midA = weekTurnBoundary(position = 12.2f, minWeek = 1, maxWeek = 18)
+        val midB = weekTurnBoundary(position = 12.3f, minWeek = 1, maxWeek = 18)
+        assertEquals(midA, midB)
+        assertEquals(WeekTurnBoundary(lowerWeek = 12, upperWeek = 13, rolling = true), midA)
+        assertEquals(0.2f, weekTurnFraction(12.2f, minWeek = 1, maxWeek = 18), 0.0001f)
+        assertEquals(0.3f, weekTurnFraction(12.3f, minWeek = 1, maxWeek = 18), 0.0001f)
+
+        // 跨过整周边界后边界才换到下一组。
+        val crossed = weekTurnBoundary(position = 13f, minWeek = 1, maxWeek = 18)
+        assertEquals(WeekTurnBoundary(lowerWeek = 13, upperWeek = 14, rolling = false), crossed)
+
+        // 反向拖动：低周回到 12，高周 13，进度 0.8。
+        val back = weekTurnBoundary(position = 12.8f, minWeek = 1, maxWeek = 18)
+        assertEquals(WeekTurnBoundary(lowerWeek = 12, upperWeek = 13, rolling = true), back)
+        assertEquals(0.8f, weekTurnFraction(12.8f, minWeek = 1, maxWeek = 18), 0.0001f)
+
+        // 末周不能滚到不存在的下一周。
+        val last = weekTurnBoundary(position = 18f, minWeek = 1, maxWeek = 18)
+        assertEquals(WeekTurnBoundary(lowerWeek = 18, upperWeek = 18, rolling = false), last)
+    }
 }

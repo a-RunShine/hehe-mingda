@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
@@ -47,6 +46,7 @@ import edu.swun.aci.clockin.ClockInLedgerEntry
 import edu.swun.aci.clockin.ClockInOutcome
 import edu.swun.aci.clockin.ClockInPlan
 import edu.swun.aci.clockin.ClockInPoint
+import edu.swun.aci.clockin.LateCheckInCopy
 import edu.swun.aci.clockin.LateCheckInCard
 import edu.swun.aci.clockin.LateCheckInProjector
 import edu.swun.aci.clockin.LateCheckInUiState
@@ -60,77 +60,6 @@ import kotlinx.coroutines.launch
 
 /** 晚打卡详情弹层的对象标识；同一对象原地刷新，不叠窗。 */
 const val LATE_CHECK_IN_OBJECT_ID: String = "late-check-in"
-
-/**
- * 首页右半卡的入口函数（#356 接线用）。
- *
- * 只负责画卡片与把点击交给 [onOpen]；开关与详情都由晚打卡模块自己处理，
- * 首页不需要知道提交规则。
- */
-@Composable
-fun LateCheckInHalfCard(
-    card: LateCheckInCard?,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val state = card?.state ?: LateCheckInUiState.NOT_YET
-    val background = when (state) {
-        LateCheckInUiState.DONE -> AppColors.OkBg
-        LateCheckInUiState.VERIFY_REQUIRED -> AppColors.WarnBg
-        LateCheckInUiState.READY -> AppColors.LiveBg
-        LateCheckInUiState.CLOSED, LateCheckInUiState.NOT_YET -> AppColors.Card
-    }
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(background)
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "晚打卡",
-                color = AppColors.Ink2,
-                fontSize = 11.sp,
-                maxLines = 1,
-            )
-            Spacer(Modifier.weight(1f))
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = AppColors.SwitchThumb,
-                    checkedTrackColor = AppColors.SwitchOn,
-                ),
-                modifier = Modifier.size(width = 34.dp, height = 20.dp),
-            )
-        }
-        Text(
-            text = card?.title ?: "未到时段",
-            color = AppColors.Ink,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-        Text(
-            text = card?.subtitle ?: "时段未取到",
-            color = AppColors.Ink3,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (card?.pointName?.isNotBlank() == true) {
-            Text(
-                text = card.pointName,
-                color = AppColors.Ink4,
-                fontSize = 11.sp,
-                maxLines = 1,
-            )
-        }
-    }
-}
 
 /** 详情弹层请求；首页与通知层都通过它打开同一张弹层。 */
 fun lateCheckInSheetRequest(
@@ -434,7 +363,7 @@ fun LateCheckInSheetBody(
             Column(Modifier.weight(1f)) {
                 Text("自动值守", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "开启后每天 21:30 自动开始打卡；关闭只保留手动入口",
+                    LateCheckInCopy.autoDutyHint(),
                     color = AppColors.Ink3,
                     fontSize = 11.sp,
                 )
@@ -458,7 +387,7 @@ fun LateCheckInSheetBody(
         }
         if (config.enabled && !exactAlarmAvailable) {
             Text(
-                "已排定但未授精确闹钟权限，21:30 自动开始可能延迟；请到系统设置允许精确闹钟",
+                LateCheckInCopy.exactAlarmHint(),
                 color = AppColors.WarnInk,
                 fontSize = 11.sp,
             )

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Log
 import edu.swun.aci.app.probe.ProbeAlarmReceiver
 import edu.swun.aci.app.probe.ScheduleAlarmPlanner
+import edu.swun.aci.clockin.LateCheckInSchedule
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -39,10 +40,10 @@ object LateCheckInAlarmPlanner {
     const val REQUEST_CODE_BOOT_RETRY: Int = 2202
 
     /** 固定唤醒的墙钟：只决定「何时开始轮询」，不决定「时段是什么」。 */
-    val FIXED_START_TIME: LocalTime = LocalTime.of(21, 30)
+    val FIXED_START_TIME: LocalTime = LateCheckInSchedule.FIXED_START_TIME
 
-    /** 查不到当天时段截止时刻时的兜底收工时刻（与核心轮询会话一致）。 */
-    val FALLBACK_END_TIME: LocalTime = LocalTime.of(23, 50)
+    /** 查不到当天时段截止时刻时的兜底收工时刻（与核心轮询会话同一来源）。 */
+    val FALLBACK_END_TIME: LocalTime = LateCheckInSchedule.FALLBACK_END_TIME
 
     fun fixedStartIntent(context: Context): Intent =
         Intent(context, ProbeAlarmReceiver::class.java)
@@ -78,14 +79,12 @@ object LateCheckInAlarmPlanner {
     )
 
     /** 今天 21:30 还没过就排今天，否则排明天。 */
-    fun nextFixedStartAt(now: LocalDateTime): LocalDateTime {
-        val today = LocalDateTime.of(now.toLocalDate(), FIXED_START_TIME)
-        return if (today.isAfter(now)) today else today.plusDays(1)
-    }
+    fun nextFixedStartAt(now: LocalDateTime): LocalDateTime =
+        LateCheckInSchedule.nextFixedStartAt(now)
 
     /** 是否落在 21:30～23:50 的轮询窗口内（含两端）。窗口内开开关立刻启动轮询。 */
     fun isInPollingWindow(time: LocalTime): Boolean =
-        !time.isBefore(FIXED_START_TIME) && !time.isAfter(FALLBACK_END_TIME)
+        LateCheckInSchedule.isInPollingWindow(time)
 
     fun cancel(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

@@ -20,6 +20,8 @@ kotlin {
 dependencies {
     implementation(project(":core-signer"))
     implementation(project(":core-campus"))
+    // 接口回包解析在纯 JVM 层完成，不依赖 Android 的 org.json。
+    implementation(libs.kotlinx.serialization.json)
     // 端口都是 suspend；`implementation` 不向下游暴露，所以这里要自己声明。
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit.jupiter)

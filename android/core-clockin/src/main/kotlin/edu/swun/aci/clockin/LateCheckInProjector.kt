@@ -157,7 +157,7 @@ object LateCheckInProjector {
         val ready = plan as? ClockInPlan.Ready
             ?: return LateCheckInCard(
                 state = LateCheckInUiState.NOT_YET,
-                title = "时段未取到",
+                title = LateCheckInCopy.WINDOW_MISSING,
                 subtitle = "点一下重试",
                 detail = "还没有拿到今天的晚打卡时段",
                 pointName = "",
@@ -221,25 +221,17 @@ object LateCheckInProjector {
         return when (plan) {
             is ClockInPlan.Ready -> readyCard(now, plan)
             is ClockInPlan.Unavailable -> unavailableCard(plan.reason)
-            // 21:30 之前开着开关且尚未拉取当天时段：直接写「未到时段 · 21:30 自动开始」。
-            null -> if (enabled && now.toLocalTime().isBefore(POLLING_START)) {
+            // 21:30 之前开着开关且尚未拉取当天时段：直接写「未到时段 · 21:30 自动开始」；
+            // 与首页半卡共用 [LateCheckInCopy] 的结论词。
+            null -> {
+                val copy = LateCheckInCopy.noWindow(enabled = enabled, now = now)
                 LateCheckInCard(
                     state = LateCheckInUiState.NOT_YET,
-                    title = "未到时段",
-                    subtitle = "21:30 自动开始",
-                    detail = "今晚 21:30 自动开始打卡",
+                    title = copy.title,
+                    subtitle = copy.subtitle,
+                    detail = copy.detail,
                     pointName = "",
-                    actionLabel = null,
-                    windowText = null,
-                )
-            } else {
-                LateCheckInCard(
-                    state = LateCheckInUiState.NOT_YET,
-                    title = "时段未取到",
-                    subtitle = "点一下重试",
-                    detail = "还没有拿到今天的晚打卡时段",
-                    pointName = "",
-                    actionLabel = "重试",
+                    actionLabel = copy.actionLabel,
                     windowText = null,
                 )
             }
@@ -267,8 +259,8 @@ object LateCheckInProjector {
         )
         ClockInUnavailable.WINDOW_NOT_PUBLISHED -> LateCheckInCard(
             state = LateCheckInUiState.NOT_YET,
-            title = "时段未取到",
-            subtitle = "点一下重试",
+            title = LateCheckInCopy.WINDOW_MISSING,
+            subtitle = LateCheckInCopy.RETRY,
             detail = "还没有拿到今天的晚打卡时段",
             pointName = "",
             actionLabel = "重试",
@@ -303,8 +295,8 @@ object LateCheckInProjector {
         )
         ClockInUnavailable.UNKNOWN -> LateCheckInCard(
             state = LateCheckInUiState.NOT_YET,
-            title = "时段未取到",
-            subtitle = "点一下重试",
+            title = LateCheckInCopy.WINDOW_MISSING,
+            subtitle = LateCheckInCopy.RETRY,
             detail = "晚打卡状态暂时查不到",
             pointName = "",
             actionLabel = "重试",
@@ -371,6 +363,4 @@ object LateCheckInProjector {
     private fun windowText(window: ClockInWindow): String =
         window.start.format(HHMM) + "–" + window.end.format(HHMM)
 
-    /** 每天固定 21:30 开始轮询（与平台闹钟同一时刻，界面只做展示）。 */
-    private val POLLING_START: java.time.LocalTime = java.time.LocalTime.of(21, 30)
 }

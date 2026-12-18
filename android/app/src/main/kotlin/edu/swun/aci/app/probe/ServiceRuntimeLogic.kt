@@ -2,6 +2,7 @@ package edu.swun.aci.app.probe
 
 import edu.swun.aci.app.data.WindowRuntimeState
 import edu.swun.aci.app.notify.NotificationDeepLinks
+import edu.swun.aci.clockin.LateCheckInSchedule
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.DailyScheduleSnapshot
 import edu.swun.aci.signer.HealthState
@@ -407,7 +408,7 @@ object ServiceRuntimeLogic {
      * 判据：开关开着 **且** 此刻落在 21:30～23:50 轮询窗口内。窗口外只排下一次 21:30。
      */
     fun shouldStartLateClockInNow(enabled: Boolean, now: LocalDateTime): Boolean =
-        enabled && edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.isInPollingWindow(now.toLocalTime())
+        enabled && LateCheckInSchedule.isInPollingWindow(now.toLocalTime())
 
     /** 开机重排时对晚打卡的本地决策（不碰网络，只读本地账本结论）。 */
     sealed class LateClockInBootAction {
@@ -427,7 +428,7 @@ object ServiceRuntimeLogic {
         doneToday: Boolean,
     ): LateClockInBootAction = when {
         !enabled -> LateClockInBootAction.Skip
-        !edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.isInPollingWindow(now.toLocalTime()) ->
+        !LateCheckInSchedule.isInPollingWindow(now.toLocalTime()) ->
             LateClockInBootAction.ScheduleNext
         doneToday -> LateClockInBootAction.ScheduleNext
         else -> LateClockInBootAction.BootRetry
@@ -459,10 +460,7 @@ object ServiceRuntimeLogic {
      * 唤醒锁按这个截止时刻申请与续期，覆盖最长约 140 分钟的轮询。
      */
     fun lateClockInDeadline(now: LocalDateTime, cachedWindowEnd: java.time.LocalTime?): LocalDateTime =
-        LocalDateTime.of(
-            now.toLocalDate(),
-            cachedWindowEnd ?: edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.FALLBACK_END_TIME,
-        )
+        LateCheckInSchedule.deadlineFor(now.toLocalDate(), cachedWindowEnd)
 
     /** 屏内日志 / 通知里对 mode 的可读描述。未知 mode 必须写得出它到底是什么。 */
     fun describeMode(wire: String?): String =

@@ -60,8 +60,8 @@ android {
         applicationId = "com.hehe.mingda"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 7
+        versionName = "0.1.6"
         // 「我的」页底部那行是 `民大,Hehe vX · 日期`：日期取构建当天，不手写死。
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

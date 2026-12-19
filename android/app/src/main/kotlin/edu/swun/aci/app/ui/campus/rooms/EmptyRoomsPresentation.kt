@@ -151,6 +151,33 @@ object EmptyRoomsPresentation {
     }
 }
 
+/**
+ * 「按楼栋直达」卡片（`BuildingTile`）的纯展示规则：标题字号阶梯、楼层辅助文案、空余度比例。
+ *
+ * 页面只按这里的结果渲染，不在 Composable 里做长度判断，方便单测覆盖边界。
+ */
+object BuildingTilePresentation {
+
+    /** 标题单行自适应字号：短名 17sp，超过 5 / 7 / 9 字符逐级缩小，长楼栋代码不挤星标。 */
+    fun titleFontSizeSp(name: String): Float = when (name.length) {
+        0 -> 17f
+        in 1..5 -> 17f
+        in 6..7 -> 15f
+        in 8..9 -> 13f
+        else -> 11.5f
+    }
+
+    /** 楼层数辅助文案：仅 1 层或 0 层不占位，返回 null。 */
+    fun floorsLabel(floorCount: Int): String? =
+        if (floorCount > 1) "$floorCount 层" else null
+
+    /** 空余度微进度条比例：按当前页面最大楼栋空余数归一化，结果落在 0f..1f。 */
+    fun emptyRatio(roomCount: Int, maxRoomCount: Int): Float {
+        if (maxRoomCount <= 0 || roomCount <= 0) return 0f
+        return (roomCount.toFloat() / maxRoomCount.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
 /** 筛选区的一格：半天段或两节联排。 */
 data class SlotChoice(
     val label: String,

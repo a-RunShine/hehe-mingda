@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.MonoFont
 import edu.swun.aci.app.ui.app.UiPreferences
 import edu.swun.aci.app.ui.app.androidClickable
 import edu.swun.aci.app.ui.app.cardShadow
@@ -802,6 +804,7 @@ private fun HomeContent(
     }
 
     val ordered = orderBuildingsForHome(buildings, campusBuildings.map { it.building }.toSet())
+    val maxRoomCount = ordered.maxOfOrNull { it.roomCount } ?: 0
     SectionHead("按楼栋直达", "${ordered.size} 栋")
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         ordered.chunked(2).forEach { row ->
@@ -809,7 +812,7 @@ private fun HomeContent(
                 row.forEach { building ->
                     BuildingTile(
                         building = building,
-                        code = EmptyRoomsCodes.codeOf(building),
+                        maxRoomCount = maxRoomCount,
                         favorite = favorites.isFavoriteBuilding(campus, building.name),
                         onClick = { onBuilding(building) },
                         onToggleFavorite = { onToggleBuilding(building.name) },
@@ -972,7 +975,7 @@ private fun FavoriteBuildingCard(
 @Composable
 private fun BuildingTile(
     building: EmptyRoomBuilding,
-    code: String?,
+    maxRoomCount: Int,
     favorite: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -983,51 +986,77 @@ private fun BuildingTile(
         modifier
             .cardShadow(shape, 8.dp)
             .clip(shape)
-            .background(if (favorite) AppColors.PrimarySoft else AppColors.Card)
-            .border(1.dp, if (favorite) AppColors.Primary else AppColors.CardLine, shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
             .androidClickable(onClick)
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (favorite) AppColors.Card else AppColors.Sel),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    code ?: building.name.take(1),
-                    color = if (favorite) AppColors.PrimaryInk else AppColors.Ink2,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.weight(1f))
+            Text(
+                building.name,
+                color = AppColors.Ink,
+                fontSize = BuildingTilePresentation.titleFontSizeSp(building.name).sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
             StarButton(
                 on = favorite,
                 label = if (favorite) "取消收藏楼栋 ${building.name}" else "收藏楼栋 ${building.name}",
                 onClick = onToggleFavorite,
             )
         }
-        Spacer(Modifier.height(9.dp))
-        Text(
-            building.name,
-            color = AppColors.Ink,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            "空 ${building.roomCount} 间",
-            color = AppColors.PrimaryInk,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
+        Spacer(Modifier.height(5.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                "${building.roomCount}",
+                color = AppColors.PrimaryInk,
+                fontFamily = MonoFont,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                "间空",
+                color = AppColors.Ink4,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.weight(1f))
+            BuildingTilePresentation.floorsLabel(building.floors.size)?.let { label ->
+                Text(
+                    label,
+                    color = AppColors.Ink4,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(AppColors.Track),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(BuildingTilePresentation.emptyRatio(building.roomCount, maxRoomCount))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(AppColors.PrimarySoft50),
+            )
+        }
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
@@ -36,6 +37,9 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.clockin.LateCheckInAlarmPlanner
 import edu.swun.aci.app.clockin.LateCheckInRuntime
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.hehe.HeheMascot
+import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
@@ -452,6 +456,7 @@ private fun StatusBlock(card: LateCheckInCard, enabled: Boolean) {
         LateCheckInUiState.CLOSED -> AppColors.Sel to AppColors.Ink2
         LateCheckInUiState.NOT_YET -> AppColors.Sel to AppColors.Ink2
     }
+    val reducedMotion = rememberReducedMotion()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -459,8 +464,24 @@ private fun StatusBlock(card: LateCheckInCard, enabled: Boolean) {
             .background(bg)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(card.title, color = ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(card.subtitle, color = ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(card.title, color = ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(
+                    card.subtitle,
+                    color = ink,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            HeheMascot(
+                expression = HeheMascotMapper.forLateCheckIn(card.state),
+                modifier = Modifier.size(36.dp),
+                reducedMotion = reducedMotion,
+            )
+        }
         card.windowText?.let {
             Text("时段 " + it, color = ink, fontSize = 12.sp, maxLines = 1)
         }

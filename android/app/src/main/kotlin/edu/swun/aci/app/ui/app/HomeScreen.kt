@@ -86,6 +86,9 @@ import edu.swun.aci.clockin.home.HomeQuickDock
 import edu.swun.aci.app.ui.app.guide.GuideCatalog
 import edu.swun.aci.app.ui.app.guide.GuideResidual
 import edu.swun.aci.app.ui.app.guide.GuideStep
+import edu.swun.aci.app.ui.app.hehe.HeheMascot
+import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
@@ -941,6 +944,7 @@ private fun TodaySection(
 
     val emptyCopy = state.honesty.todayEmpty
     if (emptyCopy != null) {
+        val reducedMotion = rememberReducedMotion()
         Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
@@ -952,6 +956,14 @@ private fun TodaySection(
                 .padding(horizontal = 18.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            HeheMascotMapper.forHomeEmpty(state.honesty.phase)?.let { expression ->
+                HeheMascot(
+                    expression = expression,
+                    modifier = Modifier.size(36.dp),
+                    reducedMotion = reducedMotion,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             // 标题与说明由 HomeHonesty 决定：只有「课表在、今天 0 节」才是「今天没课」。
             Text(emptyCopy.title, color = AppColors.Ink2, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(5.dp))

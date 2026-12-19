@@ -63,6 +63,10 @@ import edu.swun.aci.app.ui.app.MonoFont
 import edu.swun.aci.app.ui.app.UiPreferences
 import edu.swun.aci.app.ui.app.androidClickable
 import edu.swun.aci.app.ui.app.cardShadow
+import edu.swun.aci.app.ui.app.hehe.HeheExpression
+import edu.swun.aci.app.ui.app.hehe.HeheMascot
+import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.SnackbarController
@@ -1608,6 +1612,7 @@ private fun EmptyCard(view: EmptyRoomsView.Empty, onAction: () -> Unit) {
         action = view.action,
         busy = false,
         onAction = onAction,
+        mascot = HeheMascotMapper.forEmptyRoomsEmpty(),
     )
 }
 
@@ -1620,6 +1625,7 @@ private fun FilteredEmptyCard(onClear: () -> Unit) {
         action = RoomsAction.NONE,
         busy = false,
         onAction = onClear,
+        mascot = HeheMascotMapper.forEmptyRoomsEmpty(),
     )
 }
 
@@ -1643,8 +1649,10 @@ private fun NoticeSurface(
     action: RoomsAction,
     busy: Boolean,
     onAction: () -> Unit,
+    mascot: HeheExpression? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val reducedMotion = rememberReducedMotion()
     Column(
         Modifier
             .fillMaxWidth()
@@ -1656,6 +1664,14 @@ private fun NoticeSurface(
             .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (mascot != null) {
+            HeheMascot(
+                expression = mascot,
+                modifier = Modifier.size(40.dp),
+                reducedMotion = reducedMotion,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         Text(
             title,
             color = AppColors.Ink,

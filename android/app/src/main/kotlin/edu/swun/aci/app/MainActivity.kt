@@ -731,11 +731,15 @@ class MainActivity : ComponentActivity() {
         courseOverridesState = parseCourseOverrides(uiPrefs.courseOverrides)
         reloadSemesterCache()
 
-        // 冷启动检查更新：24 小时内不重复请求，失败静默；不阻塞任何启动路径。
+        // 冷启动检查更新只给正式包：调试包 applicationId 带 .debug，签名也不同，
+        // 弹出正式版更新提示只会误导测试者装不上；调试包仍可在「关于」手动检查。
+        // 24 小时内不重复请求，失败静默；不阻塞任何启动路径。
         // 播放冷启动动画时等揭幕结束再查，避免对话框盖在启动页上。
-        scope.launch {
-            if (playColdStart) delay(3_000)
-            updateChecker.checkOnColdStart()
+        if (!BuildConfig.DEBUG) {
+            scope.launch {
+                if (playColdStart) delay(3_000)
+                updateChecker.checkOnColdStart()
+            }
         }
 
         setContent {
@@ -2080,6 +2084,7 @@ class MainActivity : ComponentActivity() {
                     ?.let { edu.swun.aci.app.ui.app.MeRoomsFact.Scanned(it.matchedBuildings.size, it.unmatched.size) }
                     ?: edu.swun.aci.app.ui.app.MeRoomsFact.Unknown,
                 pickupSharedText = pickupSharedText,
+                hasUpdate = updateChecker.state.available != null,
             )
         // 成绩 / 校历加载器在宿主重组之间保持同一引用：否则 ScoresScreen / CalendarScreen
         // 的 remember(loadAsync) 会把 asyncReadout 清回 null，闪回「暂未同步」并重发请求。
@@ -3197,6 +3202,7 @@ class MainActivity : ComponentActivity() {
     /** 「关于」走和其它二级页同一层。版本用壳上已经从 BuildConfig 读好的那一份。 */
     @Composable
     private fun AboutMePage(versionName: String) {
+        val popups = edu.swun.aci.app.ui.app.popup.LocalPopupController.current
         AboutSubContent(
             versionName = versionName,
             termName = termNameState,
@@ -3206,6 +3212,9 @@ class MainActivity : ComponentActivity() {
             onReplayGuide = appActions::onReplayGuide,
             update = updateChecker.state,
             onCheckUpdate = { scope.launch { updateChecker.checkManually() } },
+            // 已知新版本时优先重开缓存弹窗：离线也能看说明、点「去下载」。
+            onOpenAvailableUpdate = { manifest -> popups.show(updateDialog(manifest)) },
+            onRecheckUpdate = { scope.launch { updateChecker.checkManually() } },
             onReportIssue = {
                 openIssueReport(
                     errorType = "运行反馈",
@@ -3243,12 +3252,66 @@ class MainActivity : ComponentActivity() {
         message = manifest.notes.ifBlank { "本次更新没有附说明，请到 Release 页面查看。" },
         confirmLabel = "去下载",
         dismissLabel = "以后再说",
+        body = {
+            UpdateDialogExtra(
+                pageUrl = manifest.pageUrl,
+                debugBuild = BuildConfig.DEBUG,
+                onCopy = { copyUpdateLink(manifest.pageUrl) },
+            )
+        },
         onConfirm = {
             openExternalPage(manifest.pageUrl)
             updateChecker.snooze(manifest)
         },
         onCancel = { updateChecker.snooze(manifest) },
     )
+
+    /**
+     * 更新弹窗的备选动作：把 Release 链接复制到剪贴板，手机浏览器打不开 GitHub 时
+     * 也能把链接贴到别处打开。调试包另外显示一句安装提示。
+     */
+    @Composable
+    private fun UpdateDialogExtra(
+        pageUrl: String,
+        debugBuild: Boolean,
+        onCopy: () -> Unit,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 4.dp)) {
+            if (debugBuild) {
+                Text(
+                    "正式版包名与调试包不同，签名不一致无法直接覆盖安装。",
+                    color = AppColors.Ink3,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+            Text(
+                "复制下载链接",
+                color = AppColors.NavActive,
+                fontSize = 13.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                modifier = Modifier
+                    .clickable(onClick = onCopy)
+                    .padding(vertical = 8.dp),
+            )
+        }
+    }
+
+    /** 复制 Release 链接并轻提示；剪贴板服务取不到时退回 toast 告知链接。 */
+    private fun copyUpdateLink(pageUrl: String) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("更新下载链接", pageUrl))
+                showToast("已复制下载链接")
+                return
+            }
+        } catch (e: Exception) {
+            // 继续走下面的兜底提示
+        }
+        showToast("复制失败，请手动访问 $pageUrl")
+    }
 
     /** 用系统浏览器打开外部网页（更新页、GitHub 仓库 / 作者主页共用一条入口）。 */
     private fun openExternalPage(url: String) {

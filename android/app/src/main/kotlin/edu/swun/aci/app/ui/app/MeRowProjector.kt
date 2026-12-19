@@ -105,7 +105,8 @@ object MeRowProjector {
 
         MeRowId.APPEARANCE -> MeRowValue(facts.appearance.label, MeValueTone.NORMAL)
 
-        MeRowId.ABOUT -> MeRowValue.EMPTY
+        MeRowId.ABOUT ->
+            if (facts.hasUpdate) MeRowValue("有新版本", MeValueTone.WARN) else MeRowValue.EMPTY
 
         MeRowId.PICKUP -> MeRowValue("仅调试包", MeValueTone.NORMAL)
     }
@@ -156,6 +157,8 @@ data class MeFacts(
     val appearance: Appearance = Appearance.SYSTEM,
     /** 调试包才展示测试模拟与快递驿站。 */
     val debugBuild: Boolean = false,
+    /** 已知有新版本时，「关于」一行右侧显示克制的「有新版本」提示。 */
+    val hasUpdate: Boolean = false,
 )
 
 data class MeRowValue(val text: String, val tone: MeValueTone) {

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.R
 import edu.swun.aci.app.update.UpdateCheckPhase
+import edu.swun.aci.app.update.UpdateManifest
 import edu.swun.aci.app.update.UpdateUiState
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
@@ -445,6 +447,10 @@ fun AboutSubContent(
     /** 检查更新状态；默认空闲，截图夹具与旧调用点无需改动。 */
     update: UpdateUiState = UpdateUiState(),
     onCheckUpdate: () -> Unit = {},
+    /** 已知新版本时直接重开缓存弹窗（离线也能看说明、点「去下载」）。 */
+    onOpenAvailableUpdate: (UpdateManifest) -> Unit = {},
+    /** 已知新版本时强制重新联网检查最新。 */
+    onRecheckUpdate: () -> Unit = onCheckUpdate,
     onReportIssue: (() -> Unit)? = null,
     /** 打开外部链接（GitHub 仓库 / 作者主页）；默认空实现，旧调用点无需改动。 */
     onOpenUrl: (String) -> Unit = {},
@@ -481,9 +487,40 @@ fun AboutSubContent(
             subtitle = updateTone.label,
             subtitleColor = updateTone.color,
             divider = true,
-            onClick = if (checking) null else onCheckUpdate,
-            trailing = if (checking) null else ({ SubChevron() }),
+            // 已知新版本时优先直开缓存弹窗：不联网也能看更新说明、点「去下载」。
+            onClick = when {
+                checking -> null
+                newVersion != null -> ({ onOpenAvailableUpdate(newVersion) })
+                else -> onCheckUpdate
+            },
+            trailing = if (checking) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = AppColors.Ink3,
+                        strokeWidth = 1.8.dp,
+                    )
+                }
+            } else {
+                ({ SubChevron() })
+            },
         )
+        if (newVersion != null && !checking) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+            Text(
+                "重新检查最新版本",
+                color = AppColors.Ink3,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(color = AppColors.PressRipple),
+                        onClick = onRecheckUpdate,
+                    )
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+            )
+        }
     }
     SubSection("隐私与免责")
     SubCard {

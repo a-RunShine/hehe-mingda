@@ -11,7 +11,7 @@ The `我的` tab holds the identity header, the `常用` primary group, the coll
 - `me-timetable` opens `课表配置` with `显示周末` and `隐藏非本周课程` switches (both save immediately); `me-insight` opens `学期洞察`.
 - `me-widgets` opens the `桌面小组件` sheet with four widget forms (`签到 · 小`, `签到 · 大`, `普通 · 小`, `普通 · 大`) and add actions.
 - `me-appearance` opens `外观` with `浅色`, `深色`, `跟随系统`; selection marks `✓` and applies immediately.
-- `me-about` opens `关于`: header card (app icon, app name `民大,Hehe`, `v<versionName>`, one-line positioning and current term), `链接与更新` card (`GitHub 仓库` → `https://github.com/a-RunShine/hehe-mingda`, `作者主页` → `https://github.com/a-RunShine`, `检查更新`), collapsed `隐私与免责` card (`展开` / `收起`), and `支持与重置` card (`重新阅读使用须知`, `重新看功能引导`, `上报问题`, logout confirmation `退出登录？`).
+- `me-about` opens `关于`: header card (app icon, app name `民大,Hehe`, `v<versionName>`, one-line positioning and current term), `链接与更新` card (`GitHub 仓库` → `https://github.com/a-RunShine/hehe-mingda`, `作者主页` → `https://github.com/a-RunShine`, `检查更新`), collapsed `隐私与免责` card (`展开` / `收起`), and `支持与重置` card (`重新阅读使用须知`, `重新看功能引导`, `上报问题`, logout confirmation `退出登录？`). The `检查更新` row shows a small spinner while checking, a neutral result line (`点此检查最新版本` / `已是最新 · N 分钟前检查` / `连接超时，点此重试` / `当前无网络，点此重试` / `检查失败，点此重试` / `发现新版本 X`), and when a new version is known a second text action `重新检查最新版本` under it. Cold-start update checks and automatic update dialogs run in release builds only; debug builds can still tap `检查更新` manually and the update dialog carries the `正式版包名与调试包不同，签名不一致无法直接覆盖安装。` note and `复制下载链接`.
 - `me-rooms` expands `高级 / 排障` then opens `教学楼位置` with unexpected/matched sections and map picking.
 - `me-log` expands `高级 / 排障` then opens `记录日志`.
 - `me-sim` opens debug-only `测试模拟` with probe actions and `签到失败注入（仅 debug）`.
@@ -41,7 +41,7 @@ Preconditions:
 - **Open widgets sheet.** Tap `桌面小组件`, wait for the four forms and `×` close, snapshot `me-widgets`.
 - **Open test simulation.** In debug builds tap `测试模拟`, wait for `签到失败注入（仅 debug）`, snapshot `me-sim`, then tap `注入失败 · 位置不在范围`; a toast reports the result and logcat `SWUN_ACCEPT` records `injected`.
 - **Open pickup page.** In debug builds tap `快递驿站（仅调试包）` and wait for its full-screen page; snapshot `me-pickup`.
-- **Open about.** Back to `我的`, tap `关于`, wait for `检查更新` and `重新阅读使用须知`, snapshot `me-about`. The header shows `民大,Hehe` and `v<versionName>` matching `android/app/build.gradle.kts`, plus `当前课表 · <term>` (or `未登录`). `GitHub 仓库` opens the project repo and `作者主页` opens the author profile in the system browser; tap `展开` on `隐私与免责` to read the notice and snapshot `me-about-privacy`.
+- **Open about.** Back to `我的`, tap `关于`, wait for `检查更新` and `重新阅读使用须知`, snapshot `me-about`. The header shows `民大,Hehe` and `v<versionName>` matching `android/app/build.gradle.kts`, plus `当前课表 · <term>` (or `未登录`). `GitHub 仓库` opens the project repo and `作者主页` opens the author profile in the system browser; tap `展开` on `隐私与免责` to read the notice and snapshot `me-about-privacy`. Tap `检查更新` and snapshot `me-about-update-checking` / `me-about-update-result`; the row stays interactive, shows the spinner while checking and a result line afterwards.
 - **Logout confirmation.** In `关于`, tap `清除本机凭据并退出登录`, wait for `退出登录？`, snapshot `me-logout-dialog`; dismiss with `再想想` unless testing logout.
 
 ## Gotchas

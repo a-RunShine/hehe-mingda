@@ -81,6 +81,12 @@ object UpdateCheckDefaults {
 
     const val TIMEOUT_MS = 5000
 
+    /** 响应体大小上限：清单只该几百字节，超过这个值视为异常响应。 */
+    const val MAX_BODY_BYTES = 64 * 1024
+
+    /** 临时网络 / 超时失败后重试前的等待间隔。 */
+    const val RETRY_DELAY_MS = 500L
+
     /** 请求必须带明确 User-Agent；HTTP 头只允许 ASCII。 */
     fun userAgent(versionName: String = BuildConfig.VERSION_NAME): String =
         "hehe-mingda-android/$versionName (update check)"

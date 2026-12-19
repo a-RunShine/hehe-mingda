@@ -152,6 +152,11 @@ class AppPaletteContractTest {
         Pair("登录输入图标 / 输入框底", p.loginFieldGlyph, p.loginFieldBg, 3.0),
         Pair("登录按钮白字 / 登录主色深端", p.loginOnAccent, p.loginPrimaryEnd, 4.5),
         Pair("引导说明文字 / 须知底", p.loginSub, p.loginNoticeBg, 4.5),
+        // 民大,Hehe 趣味小脸：白线在图标红底上必须过正文 4.5:1
+        Pair("小脸白线 / 小脸红底", p.mascotGlyph, p.mascotBg, 4.5),
+        // 小脸底色只做非文字图形块，必须能从页面底 / 卡片面上分辨
+        Pair("小脸红底 / 页面底", p.mascotBg, p.page, 3.0),
+        Pair("小脸红底 / 卡片面", p.mascotBg, p.card, 3.0),
     ) + courseTonePairs(p) + courseSurfacePairs(p)
 
     /**

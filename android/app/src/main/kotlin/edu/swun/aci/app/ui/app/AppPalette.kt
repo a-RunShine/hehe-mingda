@@ -264,6 +264,12 @@ data class AppPalette(
     val splashFoot: Color,
     /** 图标卡描边：自带 alpha，禁止再 `.copy(alpha = …)`。 */
     val splashIconRim: Color,
+
+    // 民大,Hehe 趣味小脸（红底白线半眯斜眼偷笑图标）
+    /** 小脸底色：与 ic_launcher_background / 共享母版一致。 */
+    val mascotBg: Color,
+    /** 小脸线条：与母版白线一致，对 [mascotBg] 对比度 > 5.0:1。 */
+    val mascotGlyph: Color,
 ) {
     // 当前时段强调（#311 颜色修订二）
     // 这两个是派生别名，不是新的构造参数：`Color` 在 JVM 上占 2 个参数槽，
@@ -688,6 +694,9 @@ object Palettes {
         splashCaption = Color(0xFFA09898),
         splashFoot = Color(0xFFB7B0B1),
         splashIconRim = Color(0xB8DAD3CF),
+
+        mascotBg = Color(0xFFC2433C),
+        mascotGlyph = Color(0xFFFFFFFF),
     )
 
     /**
@@ -968,6 +977,9 @@ object Palettes {
         splashCaption = Color(0xFFB3A6A4),
         splashFoot = Color(0xFF8F8280),
         splashIconRim = Color(0x66DAD3CF),
+
+        mascotBg = Color(0xFFC2433C),
+        mascotGlyph = Color(0xFFFFFFFF),
     )
 
     /**

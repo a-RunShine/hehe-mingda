@@ -690,11 +690,12 @@ def test_守门能抓到produceState写死0():
 
 def test_守门能抓到WeekGrid丢掉周次偏移():
     sched = read("ui/app/ScheduleScreen.kt")
-    drifted = sched.replace(
-        "weekMonday(LocalDate.now(), todayIndex, currentWeek, week)",
-        "LocalDate.now().minusDays((todayIndex - 1).toLong())",
-        1,
-    )
+    # 锚点落在「按页周次算周一」的调用片段上：翻周日期仍必须走 weekMonday(...)。
+    anchor = "val mondayEpochDay = weekMonday("
+    assert anchor in sched, "坏样本没有找到 weekMonday 调用锚点"
+    at = sched.index(anchor)
+    end = sched.index(").toEpochDay()", at) + len(").toEpochDay()")
+    drifted = sched[:at] + "val mondayEpochDay = LocalDate.now().minusDays(0).toEpochDay()" + sched[end:]
     assert drifted != sched, "坏样本没有改到任何字符"
     problems = clock_and_schedule_problems(read("ui/app/HomeScreen.kt"), drifted)
     assert any("weekMonday" in p for p in problems), problems

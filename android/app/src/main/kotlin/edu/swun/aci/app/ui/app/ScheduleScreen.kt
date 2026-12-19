@@ -62,16 +62,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.InsightEngine
+import edu.swun.aci.signer.ScheduleGridPlan
 import edu.swun.aci.signer.ScheduleGridPlanner
 import edu.swun.aci.signer.SemesterSchedule
 import java.time.LocalDate
@@ -340,21 +339,25 @@ fun ScheduleScreen(
         when {
             syncing -> ScheduleEmpty("正在同步课表", "请稍后，同步完成后这里就是本学期课表")
             semester == null -> ScheduleEmpty("还没有你的课表", "到「我的 → 教务账号」登录并同步。")
-            else -> WeekGrid(
-                semester = semester,
-                week = week,
-                maxWeek = safeMaxWeek,
-                todayIndex = todayIndex,
-                currentWeek = currentWeek,
-                days = days,
-                failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
-                onOpenSignFailures = onOpenSignFailures,
-                onOpenCourse = onOpenCourse,
-                pagerState = pagerState,
-                hideNonCurrentWeek = hideNonCurrentWeek,
-                isPreviewingOtherTerm = isPreviewingOtherTerm,
-                reducedMotion = reducedMotion,
-            )
+            else -> {
+                // 整学期课表的位置与授课周只解析一次；各页按查看周从同一份计划取课时块，
+                // 页面因翻周重组时不再重复扫描整学期课程。
+                val gridPlan = remember(semester, days) { ScheduleGridPlanner.plan(semester, days) }
+                WeekGrid(
+                    gridPlan = gridPlan,
+                    maxWeek = safeMaxWeek,
+                    todayIndex = todayIndex,
+                    currentWeek = currentWeek,
+                    days = days,
+                    failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
+                    onOpenSignFailures = onOpenSignFailures,
+                    onOpenCourse = onOpenCourse,
+                    pagerState = pagerState,
+                    hideNonCurrentWeek = hideNonCurrentWeek,
+                    isPreviewingOtherTerm = isPreviewingOtherTerm,
+                    reducedMotion = reducedMotion,
+                )
+            }
         }
     }
 }
@@ -681,8 +684,7 @@ internal fun weekMonday(
  */
 @Composable
 private fun WeekGrid(
-    semester: SemesterSchedule,
-    week: Int,
+    gridPlan: ScheduleGridPlan,
     maxWeek: Int,
     todayIndex: Int,
     currentWeek: Int,
@@ -703,7 +705,11 @@ private fun WeekGrid(
         delay(ScheduleWeekMotionTokens.AdjacentWarmDelayMs)
         warmAdjacentPages = true
     }
-    val anchorMonday = weekMonday(LocalDate.now(), todayIndex, currentWeek, week)
+    // 每一页的周一日期直接按该页自己的周次算，不依赖顶层正在查看的 week：
+    // 手指落位把 week 回写顶栏时，网格与已挂载页的输入不变，不再整树重组。
+    // 数学上它与 weekMonday(..., week).plusWeeks(pageWeek - week) 完全等价（见单测）。
+    // 日期以宿主给的今天序号/当前周为刷新键：跨天时宿主重算 todayIndex 会带动这里刷新。
+    val today = remember(todayIndex, currentWeek) { LocalDate.now() }
     val showLiveBadges = liveBadgesVisible(isPreviewingOtherTerm)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -730,7 +736,12 @@ private fun WeekGrid(
             key = { page -> page },
         ) { page ->
             val pageWeek = pagerWeekForPage(page, maxWeek)
-            val monday = anchorMonday.plusWeeks((pageWeek - week).toLong())
+            val mondayEpochDay = weekMonday(
+                today = today,
+                todayIndex = todayIndex,
+                currentWeek = currentWeek,
+                displayWeek = pageWeek,
+            ).toEpochDay()
             key(page) {
                 Column(
                     modifier = Modifier
@@ -757,7 +768,7 @@ private fun WeekGrid(
                     ) {
                         WeekDatesPage(
                             week = pageWeek,
-                            monday = monday,
+                            mondayEpochDay = mondayEpochDay,
                             timeCol = timeCol,
                             colW = colW,
                             days = days,
@@ -775,7 +786,7 @@ private fun WeekGrid(
                     ) {
                         WeekGridPage(
                             week = pageWeek,
-                            semester = semester,
+                            gridPlan = gridPlan,
                             todayIndex = todayIndex,
                             currentWeek = currentWeek,
                             days = days,
@@ -805,7 +816,12 @@ private fun WeekGrid(
 @Composable
 private fun WeekDatesPage(
     week: Int,
-    monday: LocalDate,
+    /**
+     * 该页周一日期（[LocalDate.toEpochDay] 的 Long）。
+     *
+     * 不用 `LocalDate` 作参数：Compose 编译器把它判为 unstable，会让整页 skipping 失效。
+     */
+    mondayEpochDay: Long,
     timeCol: Dp,
     colW: Dp,
     days: Int,
@@ -814,6 +830,7 @@ private fun WeekDatesPage(
     showTodayMarks: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val monday = LocalDate.ofEpochDay(mondayEpochDay)
     val isThisWeek = week == currentWeek
     Row(modifier = modifier.padding(horizontal = 2.dp)) {
         Box(Modifier.width(timeCol).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -869,7 +886,7 @@ private fun WeekDatesPage(
 @Composable
 private fun WeekGridPage(
     week: Int,
-    semester: SemesterSchedule,
+    gridPlan: ScheduleGridPlan,
     todayIndex: Int,
     currentWeek: Int,
     days: Int,
@@ -885,11 +902,21 @@ private fun WeekGridPage(
     modifier: Modifier = Modifier,
 ) {
     // 全学期都上格子，只有落在这一周的才是实的；非本周默认淡化，
-    // 打开「隐藏非本周课程」后淡出收起。
-    val blocks = remember(semester, week, days) {
-        ScheduleGridPlanner.blocks(semester, week, days)
-    }
+    // 打开「隐藏非本周课程」后淡出收起。每页的课块从同一份整学期计划按周取（带缓存）。
+    val blocks = gridPlan.blocks(week)
     val isThisWeek = week == currentWeek
+    // 非本周块的淡入淡出由页面级单一动画驱动（以前每块各自一个 AnimatedVisibility）。
+    // 打开「隐藏非本周课程」时整组淡化块平滑淡出到 0；到 0 后整组不再渲染、不接收点击。
+    val fadedTarget = if (hideNonCurrentWeek) 0f else 1f
+    val fadedAlpha = if (reducedMotion) {
+        fadedTarget
+    } else {
+        animateFloatAsState(
+            targetValue = fadedTarget,
+            animationSpec = tween(ScheduleWeekMotionTokens.HideNonCurrentWeekFadeMs),
+            label = "scheduleFadedBlocks",
+        ).value
+    }
 
     Box(modifier = modifier.padding(horizontal = 8.dp)) {
         // 背景格：一整张 Canvas 画完，避免每格一个 clip/background 组合节点。
@@ -945,46 +972,29 @@ private fun WeekGridPage(
             }
         }
 
-        // 课块：整学期都画，非本周默认淡化，开启隐藏后柔和淡出并移出点击层。
-        blocks.forEach { block ->
-            val item = block.item
-            val blockKey = "${item.kcm}|${item.skxq}|${item.ksjc}|${item.jsjc}|${block.active}"
-            key(blockKey) {
-                val showBlock = courseBlockVisible(block.active, hideNonCurrentWeek)
-                val blockModifier = Modifier
-                    .offset(
-                        x = timeCol + colW * (item.skxq - 1) + 0.5.dp,
-                        y = rowH * (block.startSection - 1) + 0.5.dp,
-                    )
-                    .width(colW - 1.dp)
-                    .height(rowH * (block.endSection - block.startSection + 1) - 1.dp)
-                // 本周实课块始终可见，不包 AnimatedVisibility（少一层动画容器与过渡状态）；
-                // 只有非本周淡化块才随「隐藏非本周课程」淡入淡出（减弱动画时直接切换）。
-                if (block.active || reducedMotion) {
-                    if (showBlock) {
+        // 课块：整学期都画，非本周默认淡化，开启隐藏后整组柔和淡出并移出点击层。
+        // 淡出完成后整组不渲染；动画期间只用一层页级 alpha 图层，而不是每块一个离屏图层。
+        val fadedBlocks = blocks.filter { !it.active }
+        if (fadedBlocks.isNotEmpty() && fadedAlpha > 0f) {
+            val groupModifier = if (fadedAlpha < 1f) {
+                Modifier.matchParentSize().graphicsLayer { alpha = fadedAlpha }
+            } else {
+                Modifier.matchParentSize()
+            }
+            Box(groupModifier) {
+                fadedBlocks.forEach { block ->
+                    val item = block.item
+                    val blockKey = "${item.kcm}|${item.skxq}|${item.ksjc}|${item.jsjc}|${block.active}"
+                    key(blockKey) {
                         WeekCourseBlock(
                             block = block,
-                            modifier = blockModifier,
-                            colW = colW,
-                            rowH = rowH,
-                            isThisWeek = isThisWeek,
-                            todayIndex = todayIndex,
-                            failureRows = failureRows,
-                            showLiveBadges = showLiveBadges,
-                            onOpenSignFailures = onOpenSignFailures,
-                            onOpenCourse = onOpenCourse,
-                        )
-                    }
-                } else {
-                    AnimatedVisibility(
-                        visible = showBlock,
-                        enter = fadeIn(tween(ScheduleWeekMotionTokens.HideNonCurrentWeekFadeMs)),
-                        exit = fadeOut(tween(ScheduleWeekMotionTokens.HideNonCurrentWeekFadeMs)),
-                        modifier = blockModifier,
-                    ) {
-                        WeekCourseBlock(
-                            block = block,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .offset(
+                                    x = timeCol + colW * (item.skxq - 1) + 0.5.dp,
+                                    y = rowH * (block.startSection - 1) + 0.5.dp,
+                                )
+                                .width(colW - 1.dp)
+                                .height(rowH * (block.endSection - block.startSection + 1) - 1.dp),
                             colW = colW,
                             rowH = rowH,
                             isThisWeek = isThisWeek,
@@ -996,6 +1006,31 @@ private fun WeekGridPage(
                         )
                     }
                 }
+            }
+        }
+        blocks.forEach { block ->
+            if (!block.active) return@forEach
+            val item = block.item
+            val blockKey = "${item.kcm}|${item.skxq}|${item.ksjc}|${item.jsjc}|${block.active}"
+            key(blockKey) {
+                WeekCourseBlock(
+                    block = block,
+                    modifier = Modifier
+                        .offset(
+                            x = timeCol + colW * (item.skxq - 1) + 0.5.dp,
+                            y = rowH * (block.startSection - 1) + 0.5.dp,
+                        )
+                        .width(colW - 1.dp)
+                        .height(rowH * (block.endSection - block.startSection + 1) - 1.dp),
+                    colW = colW,
+                    rowH = rowH,
+                    isThisWeek = isThisWeek,
+                    todayIndex = todayIndex,
+                    failureRows = failureRows,
+                    showLiveBadges = showLiveBadges,
+                    onOpenSignFailures = onOpenSignFailures,
+                    onOpenCourse = onOpenCourse,
+                )
             }
         }
     }
@@ -1023,8 +1058,18 @@ private fun WeekCourseBlock(
     }
     val day = item.skxq
     val span = block.endSection - block.startSection + 1
-    val tone = AppColors.CourseTones.toneFor(item.kcm)
-    val baseAlpha = if (block.active) 1f else ScheduleWeekMotionTokens.NonCurrentWeekCardAlpha
+    val rawTone = AppColors.CourseTones.toneFor(item.kcm)
+    // 非本周淡化块直接用预混色（色槽按约定透明度与格子底融合），
+    // 不再给每块挂 graphicsLayer { alpha = 0.45f } 的离屏图层。
+    val tone = if (block.active) {
+        rawTone
+    } else {
+        fadeCourseTone(
+            tone = rawTone,
+            base = AppColors.Cell,
+            alpha = ScheduleWeekMotionTokens.NonCurrentWeekCardAlpha,
+        )
+    }
     // 「没签上」只挂在今天、本周、真的有失败的那一行；预览其他学期时隐藏实时徽标。
     val failed = showLiveBadges && isThisWeek && block.active && day == todayIndex &&
         failureRows.any { row ->
@@ -1038,7 +1083,6 @@ private fun WeekCourseBlock(
         }
     Box(
         modifier = modifier
-            .graphicsLayer { alpha = baseAlpha }
             .clip(RoundedCornerShape(6.dp))
             .background(tone.background)
             .then(

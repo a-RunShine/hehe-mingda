@@ -199,22 +199,47 @@ object ScheduleGridPlanner {
      * 实的块之间若互相重叠（脏数据），全部保留，让用户看得见冲突。
      */
     fun blocks(schedule: SemesterSchedule?, week: Int, days: Int = 7): List<GridBlock> {
-        if (schedule == null) return emptyList()
-        val all = ArrayList<GridBlock>()
-        for (item in schedule.items()) {
-            val day = item.skxq
-            if (day !in 1..days) continue
-            val start = InsightEngine.sectionOf(item.ksjc) ?: continue
-            val end = InsightEngine.sectionOf(item.jsjc) ?: continue
-            if (start !in 1..InsightEngine.MAX_SECTION || end !in 1..InsightEngine.MAX_SECTION) continue
-            if (end < start) continue
-            all.add(GridBlock(item, start, end, WeekResolver.resolve(item).weeks.contains(week)))
-        }
-        if (all.isEmpty()) return emptyList()
+        return plan(schedule, days).blocks(week)
+    }
 
+    /**
+     * 整学期课表的一次性布置计划：解析节次与教学周只做一遍，之后每页按周取
+     * 已算好的结果；同一周的结果是同一个列表实例，页重组时不再重复扫描整学期。
+     */
+    fun plan(schedule: SemesterSchedule?, days: Int = 7): ScheduleGridPlan =
+        ScheduleGridPlan.build(schedule, days)
+}
+
+/**
+ * 周网格的整学期布置计划：每一门课的位置与授课周只解析一次。
+ *
+ * 按查看周取 [blocks] 时只做一次「本周占格 + 淡化占格」的归属判断并缓存，
+ * 周网格页翻周或重组时不再重扫整学期、也不再重跑周次解析。
+ */
+class ScheduleGridPlan internal constructor(
+    private val placed: List<Placed>,
+) {
+    internal data class Placed(
+        val item: CourseScheduleItem,
+        val startSection: Int,
+        val endSection: Int,
+        val weeks: Set<Int>,
+    )
+
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, List<ScheduleGridPlanner.GridBlock>>()
+
+    /** 某一查看周要画的课块（本周实课 + 不压住实课的非本周淡化块）。 */
+    fun blocks(week: Int): List<ScheduleGridPlanner.GridBlock> =
+        cache.getOrPut(week) { compute(week) }
+
+    private fun compute(week: Int): List<ScheduleGridPlanner.GridBlock> {
+        if (placed.isEmpty()) return emptyList()
+        val all = placed.map {
+            ScheduleGridPlanner.GridBlock(it.item, it.startSection, it.endSection, week in it.weeks)
+        }
         // 先让实的块占位，再放淡化块；同一 (day, 节次) 被占过的淡化块直接不画。
         val occupied = HashSet<String>()
-        val kept = ArrayList<GridBlock>()
+        val kept = ArrayList<ScheduleGridPlanner.GridBlock>()
         for (block in all.filter { it.active }) {
             for (section in block.startSection..block.endSection) occupied.add(block.item.skxq.toString() + ":" + section)
             kept.add(block)
@@ -226,5 +251,22 @@ object ScheduleGridPlanner {
             kept.add(block)
         }
         return kept.sortedWith(compareBy({ it.item.skxq }, { it.startSection }, { it.item.kcm }))
+    }
+
+    companion object {
+        internal fun build(schedule: SemesterSchedule?, days: Int): ScheduleGridPlan {
+            if (schedule == null) return ScheduleGridPlan(emptyList())
+            val placed = ArrayList<Placed>()
+            for (item in schedule.items()) {
+                val day = item.skxq
+                if (day !in 1..days) continue
+                val start = InsightEngine.sectionOf(item.ksjc) ?: continue
+                val end = InsightEngine.sectionOf(item.jsjc) ?: continue
+                if (start !in 1..InsightEngine.MAX_SECTION || end !in 1..InsightEngine.MAX_SECTION) continue
+                if (end < start) continue
+                placed.add(Placed(item, start, end, WeekResolver.resolve(item).weeks))
+            }
+            return ScheduleGridPlan(placed)
+        }
     }
 }

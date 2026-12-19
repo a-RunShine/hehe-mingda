@@ -202,6 +202,18 @@ class MeRowProjectorTest {
     }
 
     @Test
+    fun `已知有新版本时关于行提示有新版本_默认不提示`() {
+        assertEquals(
+            MeRowValue("有新版本", MeValueTone.WARN),
+            project(normal().copy(hasUpdate = true)).primary.row(MeRowId.ABOUT).value,
+        )
+        assertEquals(
+            MeRowValue.EMPTY,
+            project(normal().copy(hasUpdate = false)).primary.row(MeRowId.ABOUT).value,
+        )
+    }
+
+    @Test
     fun `学期周数未知时不硬塞零周`() {
         assertEquals(
             MeRowValue.EMPTY,

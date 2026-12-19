@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.app
 
 import edu.swun.aci.app.update.UpdateCheckPhase
+import edu.swun.aci.app.update.UpdateFetchFailure
 import edu.swun.aci.app.update.UpdateManifest
 import edu.swun.aci.app.update.UpdateUiState
 import org.junit.Assert.assertEquals
@@ -28,15 +29,47 @@ class UpdateRowToneTest {
             UpdateUiState() to "点此检查最新版本",
             UpdateUiState(phase = UpdateCheckPhase.CHECKING) to "检查中…",
             UpdateUiState(phase = UpdateCheckPhase.UP_TO_DATE) to "已是最新",
-            UpdateUiState(phase = UpdateCheckPhase.FAILED) to "检查失败，稍后再试",
+            UpdateUiState(phase = UpdateCheckPhase.FAILED) to "检查失败，点此重试",
             UpdateUiState(phase = UpdateCheckPhase.AVAILABLE, available = manifest)
                 to "发现新版本 0.2.0",
         )
         for ((name, palette) in palettes) {
             for ((state, expected) in cases) {
-                assertEquals(name, expected, updateRowTone(state, palette).label)
+                assertEquals(name, expected, updateRowTone(state, palette, nowMillis = 0L).label)
             }
         }
+    }
+
+    @Test
+    fun `已是最新时按 lastCheckAtMillis 附相对时间`() {
+        val now = 1_000_000_000L
+        fun label(checkedAt: Long?) = updateRowTone(
+            UpdateUiState(phase = UpdateCheckPhase.UP_TO_DATE, lastCheckAtMillis = checkedAt),
+            Palettes.Light,
+            nowMillis = now,
+        ).label
+
+        assertEquals("已是最新 · 刚刚检查", label(now - 30_000L))
+        assertEquals("已是最新 · 5 分钟前检查", label(now - 5 * 60_000L))
+        assertEquals("已是最新 · 2 小时前检查", label(now - 2 * 3_600_000L))
+        assertEquals("已是最新 · 3 天前检查", label(now - 3 * 86_400_000L))
+        assertEquals("已是最新", label(null))
+    }
+
+    @Test
+    fun `失败时给出可重试的简短原因`() {
+        val now = 1_000_000_000L
+        fun label(reason: UpdateFetchFailure?) = updateRowTone(
+            UpdateUiState(phase = UpdateCheckPhase.FAILED, failure = reason),
+            Palettes.Light,
+            nowMillis = now,
+        ).label
+
+        assertEquals("连接超时，点此重试", label(UpdateFetchFailure.TIMEOUT))
+        assertEquals("当前无网络，点此重试", label(UpdateFetchFailure.NETWORK))
+        assertEquals("检查失败，点此重试", label(UpdateFetchFailure.HTTP_STATUS))
+        assertEquals("检查失败，点此重试", label(UpdateFetchFailure.PARSE))
+        assertEquals("检查失败，点此重试", label(null))
     }
 
     @Test
@@ -57,6 +90,7 @@ class UpdateRowToneTest {
                     updateRowTone(
                         UpdateUiState(phase = phase, available = manifest),
                         palette,
+                        nowMillis = 0L,
                     ).color,
                 )
             }

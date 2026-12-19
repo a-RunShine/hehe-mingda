@@ -91,6 +91,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -486,7 +487,7 @@ private fun PopupDialog(
                         )
                 },
             ) {
-                Box(
+                BoxWithConstraints(
                     Modifier.fillMaxSize().safeDrawingPadding(),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -495,6 +496,7 @@ private fun PopupDialog(
                         titleFocus = titleFocus,
                         onCancel = onCancel,
                         onConfirm = onConfirm,
+                        maxHeight = maxHeight,
                     )
                 }
             }
@@ -1176,13 +1178,16 @@ private fun DialogCard(
     titleFocus: FocusRequester,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    maxHeight: Dp = Dp.Unspecified,
 ) {
     val corner = RoundedCornerShape(PopupTokens.DialogCorner)
+    val messageScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth().padding(horizontal = PopupTokens.SideMargin)) {
         Column(
             Modifier
                 .widthIn(max = PopupTokens.MaxContentWidth)
                 .fillMaxWidth()
+                .then(if (maxHeight.isSpecified) Modifier.heightIn(max = maxHeight) else Modifier)
                 .shadow(
                     elevation = 24.dp,
                     shape = corner,
@@ -1208,12 +1213,17 @@ private fun DialogCard(
                     .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 8.dp),
             )
             request.message?.let { text ->
+                // 正文超过可用高度时在卡片内纵向滚动，保证底部动作按钮不被顶出屏幕
+                // （长更新说明或大字体）。正文短时 fill = false 保持原来的自然高度。
                 Text(
                     text = text,
                     color = AppColors.Ink3,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(messageScroll)
+                        .padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
                 )
             }
             request.body?.invoke()

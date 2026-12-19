@@ -204,6 +204,8 @@ data class AppUiState(
      * 根部消费后由 MainActivity 清空。release 构建恒为 null。
      */
     val pickupSharedText: String? = null,
+    /** 检查更新已发现新版本：「我的」页「关于」一行据此显示「有新版本」。 */
+    val hasUpdate: Boolean = false,
 )
 
 /** 三页壳向外抛的动作；副作用全在 MainActivity（与 Slice 0 的分层一致）。 */
@@ -906,6 +908,7 @@ fun AppRoot(
                                         onOpenAbout = { meNav.open(MeSub.ABOUT) },
                                         pickupCodeEntryVisible = pickupCodeEntryVisible,
                                         debugBuild = pickupCodeEntryVisible,
+                                        hasUpdate = state.hasUpdate,
                                         onOpenPickupCode = { pickupCodeOpen = true },
                                     )
                             

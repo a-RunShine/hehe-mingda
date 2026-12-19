@@ -85,6 +85,8 @@ fun MeScreen(
     onOpenPickupCode: () -> Unit = {},
     /** 「是否调试包」这一个事实同时决定入口可见性；默认沿用取件码入口的同一份判定。 */
     debugBuild: Boolean = pickupCodeEntryVisible,
+    /** 已知有新版本时，「关于」一行右侧显示「有新版本」提示。默认 false 兼容旧调用。 */
+    hasUpdate: Boolean = false,
 ) {
     val facts = MeFacts(
         syncing = syncing,
@@ -96,6 +98,7 @@ fun MeScreen(
         widgetCount = widgetCount,
         appearance = appearance,
         debugBuild = debugBuild,
+        hasUpdate = hasUpdate,
     )
     val projection = remember(facts) { MeRowProjector.project(facts) }
     var advancedOpen by rememberSaveable { mutableStateOf(false) }

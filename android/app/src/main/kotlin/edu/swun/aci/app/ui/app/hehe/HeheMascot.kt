@@ -8,15 +8,19 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -49,9 +53,10 @@ fun HeheMascot(
     contentDescription: String? = null,
 ) {
     val pupilTarget = when (expression) {
-        HeheExpression.PEEK_LEFT -> -0.044f
-        HeheExpression.PEEK_RIGHT -> 0.044f
-        HeheExpression.RAISED_BROW -> 0.032f
+        HeheExpression.PEEK_LEFT -> -0.048f
+        HeheExpression.PEEK_RIGHT -> 0.048f
+        HeheExpression.RAISED_BROW -> 0.038f
+        HeheExpression.SMIRK -> 0.014f
         else -> 0f
     }
     val duration = if (reducedMotion) 0 else 170
@@ -60,7 +65,7 @@ fun HeheMascot(
         animationSpec = tween(durationMillis = duration),
         label = "hehePupilShift",
     )
-    val browTarget = if (expression == HeheExpression.RAISED_BROW) 0.022f else 0f
+    val browTarget = if (expression == HeheExpression.RAISED_BROW) 0.030f else 0f
     val browLift by animateFloatAsState(
         targetValue = browTarget,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
@@ -103,7 +108,7 @@ fun HeheMascot(
 
         val archStroke = Stroke(
             width = s * 0.022f,
-            cap = StrokeCap.Round,
+            cap = StrokeCap.Butt,
             join = StrokeJoin.Round,
         )
         // 左拱顶双线。
@@ -159,8 +164,8 @@ fun HeheMascot(
         drawRoundRect(
             color = glyphColor,
             topLeft = Offset(hx(0.454f), hy(0.164f)),
-            size = Size(s * 0.092f, s * 0.620f),
-            cornerRadius = CornerRadius(s * 0.018f, s * 0.018f),
+            size = Size(s * 0.092f, s * 0.510f),
+            cornerRadius = CornerRadius.Zero,
         )
         drawCircle(
             color = bgColor,
@@ -173,7 +178,7 @@ fun HeheMascot(
         val eyeRx = 0.107f
         val eyeRy = if (expression == HeheExpression.CHILL_SMIRK) 0.084f else 0.110f
         val bowlAlpha = eyeOpen * (1f - moonAlpha)
-        val pupilRadius = 0.024f
+        val pupilRadius = 0.036f
         val leftCx = 0.306f
         val rightCx = 0.694f
 
@@ -252,23 +257,23 @@ fun HeheMascot(
             when (expression) {
                 HeheExpression.HAPPY_MOON -> {
                     moveTo(hx(0.384f), hy(0.774f))
-                    cubicTo(hx(0.470f), hy(0.776f), hx(0.570f), hy(0.752f), hx(0.625f), hy(0.718f))
-                    quadraticTo(hx(0.645f), hy(0.706f), hx(0.660f), hy(0.703f))
+                    cubicTo(hx(0.440f), hy(0.788f), hx(0.555f), hy(0.772f), hx(0.625f), hy(0.722f))
+                    quadraticTo(hx(0.646f), hy(0.711f), hx(0.660f), hy(0.710f))
                 }
                 HeheExpression.SHY_CLOSED -> {
-                    moveTo(hx(0.405f), hy(0.768f))
-                    cubicTo(hx(0.470f), hy(0.766f), hx(0.552f), hy(0.748f), hx(0.604f), hy(0.724f))
+                    moveTo(hx(0.405f), hy(0.769f))
+                    cubicTo(hx(0.445f), hy(0.779f), hx(0.538f), hy(0.764f), hx(0.604f), hy(0.726f))
                     quadraticTo(hx(0.626f), hy(0.714f), hx(0.640f), hy(0.712f))
                 }
                 HeheExpression.CHILL_SMIRK -> {
-                    moveTo(hx(0.402f), hy(0.768f))
-                    cubicTo(hx(0.472f), hy(0.766f), hx(0.560f), hy(0.750f), hx(0.614f), hy(0.722f))
+                    moveTo(hx(0.402f), hy(0.769f))
+                    cubicTo(hx(0.445f), hy(0.780f), hx(0.545f), hy(0.766f), hx(0.614f), hy(0.724f))
                     quadraticTo(hx(0.636f), hy(0.712f), hx(0.650f), hy(0.710f))
                 }
                 else -> {
                     moveTo(hx(0.397f), hy(0.770f))
-                    cubicTo(hx(0.465f), hy(0.768f), hx(0.558f), hy(0.752f), hx(0.612f), hy(0.724f))
-                    quadraticTo(hx(0.634f), hy(0.714f), hx(0.648f), hy(0.711f))
+                    cubicTo(hx(0.445f), hy(0.782f), hx(0.545f), hy(0.768f), hx(0.612f), hy(0.724f))
+                    quadraticTo(hx(0.634f), hy(0.713f), hx(0.648f), hy(0.711f))
                 }
             }
         }
@@ -313,6 +318,7 @@ fun HeheArchPeek(
         }
     }
     val peek = max(pullFraction.coerceIn(0f, 1f), retract.value)
+    if (peek <= 0.01f) return
     val shift = if (refreshing && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "heheArchPeek")
         val value by transition.animateFloat(
@@ -334,21 +340,28 @@ fun HeheArchPeek(
         shift > 0.15f -> HeheExpression.PEEK_RIGHT
         else -> HeheExpression.SMIRK
     }
+    val badgeShape = RoundedCornerShape(13.dp)
     Box(
         modifier = modifier
-            .size(width = 64.dp, height = 60.dp)
-            .clipToBounds()
+            .padding(top = 8.dp)
+            .size(42.dp)
             .graphicsLayer {
-                translationY = -(1f - peek) * 56.dp.toPx()
-                alpha = peek.coerceIn(0f, 1f)
-            },
-        contentAlignment = Alignment.TopCenter,
+                translationY = -(1f - peek) * 48.dp.toPx()
+                val scale = 0.78f + 0.22f * peek
+                scaleX = scale
+                scaleY = scale
+                alpha = (peek / 0.25f).coerceIn(0f, 1f)
+            }
+            .shadow(6.dp, badgeShape)
+            .clip(badgeShape)
+            .border(1.dp, AppColors.CardLine, badgeShape),
+        contentAlignment = Alignment.Center,
     ) {
         HeheMascot(
             expression = expression,
             modifier = Modifier
-                .size(44.dp)
-                .graphicsLayer { translationX = shift * 10.dp.toPx() },
+                .matchParentSize()
+                .graphicsLayer { translationX = shift * 4.dp.toPx() },
             reducedMotion = true,
             contentDescription = contentDescription,
         )

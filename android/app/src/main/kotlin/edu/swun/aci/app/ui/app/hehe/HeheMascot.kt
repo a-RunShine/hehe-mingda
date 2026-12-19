@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import kotlin.math.max
 
 /**
@@ -47,7 +48,7 @@ import kotlin.math.max
 fun HeheMascot(
     expression: HeheExpression,
     modifier: Modifier = Modifier,
-    reducedMotion: Boolean = false,
+    reducedMotion: Boolean = rememberReducedMotion(),
     bgColor: Color = AppColors.MascotBg,
     glyphColor: Color = AppColors.MascotGlyph,
     contentDescription: String? = null,

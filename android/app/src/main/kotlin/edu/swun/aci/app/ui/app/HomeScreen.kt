@@ -88,7 +88,6 @@ import edu.swun.aci.app.ui.app.guide.GuideResidual
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
-import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
@@ -944,7 +943,6 @@ private fun TodaySection(
 
     val emptyCopy = state.honesty.todayEmpty
     if (emptyCopy != null) {
-        val reducedMotion = rememberReducedMotion()
         Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
@@ -960,7 +958,6 @@ private fun TodaySection(
                 HeheMascot(
                     expression = expression,
                     modifier = Modifier.size(36.dp),
-                    reducedMotion = reducedMotion,
                 )
                 Spacer(Modifier.height(10.dp))
             }

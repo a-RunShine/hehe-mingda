@@ -76,7 +76,6 @@ import edu.swun.aci.app.R
 import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
-import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.signer.LoginFailureKind
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -119,7 +118,6 @@ fun LoginEntryScreen(
     var passwordInvalidState by remember { mutableStateOf(false) }
     var accountFocused by remember { mutableStateOf(false) }
     var passwordFocused by remember { mutableStateOf(false) }
-    val reducedMotion = rememberReducedMotion()
     val mascotExpression = HeheMascotMapper.forLogin(
         accountFocused = accountFocused,
         passwordFocused = passwordFocused,
@@ -196,7 +194,6 @@ fun LoginEntryScreen(
             AppMark(
                 reveal = reveal,
                 expression = mascotExpression,
-                reducedMotion = reducedMotion,
                 onBounds = onLogoBounds,
             )
             Spacer(Modifier.height(22.dp))
@@ -373,7 +370,6 @@ internal const val ShadowDesignDp = 84f
 private fun AppMark(
     reveal: LoginReveal,
     expression: HeheExpression,
-    reducedMotion: Boolean,
     onBounds: (Rect) -> Unit,
 ) {
     val progress = rememberRiseProgress(0, enabled = reveal == LoginReveal.Normal)
@@ -407,7 +403,6 @@ private fun AppMark(
                 .fillMaxSize()
                 .graphicsLayer { alpha = shown }
                 .clip(RoundedCornerShape(22.dp)),
-            reducedMotion = reducedMotion,
             bgColor = SwunColors.MascotBg,
             glyphColor = SwunColors.MascotGlyph,
             contentDescription = AppIdentity.DISPLAY_NAME,

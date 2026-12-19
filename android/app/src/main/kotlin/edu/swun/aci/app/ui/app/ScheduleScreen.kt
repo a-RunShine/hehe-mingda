@@ -348,31 +348,13 @@ fun ScheduleScreen(
                 // 整学期课表的位置与授课周只解析一次；各页按查看周从同一份计划取课时块，
                 // 页面因翻周重组时不再重复扫描整学期课程。
                 val gridPlan = remember(semester, days) { ScheduleGridPlanner.plan(semester, days) }
-                val refresh = onRefresh
-                if (refresh != null) {
-                    // 只在用户主动下拉时出现「拱顶探头」；横向翻周仍由 HorizontalPager 优先接管。
-                    HehePullToRefreshBox(
-                        isRefreshing = isRefreshing,
-                        onRefresh = refresh,
-                        reducedMotion = reducedMotion,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    ) {
-                        WeekGrid(
-                            gridPlan = gridPlan,
-                            maxWeek = safeMaxWeek,
-                            todayIndex = todayIndex,
-                            currentWeek = currentWeek,
-                            days = days,
-                            failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
-                            onOpenSignFailures = onOpenSignFailures,
-                            onOpenCourse = onOpenCourse,
-                            pagerState = pagerState,
-                            hideNonCurrentWeek = hideNonCurrentWeek,
-                            isPreviewingOtherTerm = isPreviewingOtherTerm,
-                            reducedMotion = reducedMotion,
-                        )
-                    }
-                } else {
+                // 只在用户主动下拉时出现「拱顶探头」；onRefresh 为 null 时容器自动直通。
+                // 横向翻周仍由 HorizontalPager 优先接管。
+                HehePullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = onRefresh,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                ) {
                     WeekGrid(
                         gridPlan = gridPlan,
                         maxWeek = safeMaxWeek,

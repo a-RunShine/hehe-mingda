@@ -98,14 +98,14 @@ private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
 // 冷启动层不再自带十六进制：深浅两套值都在 [AppPalette]（#314）。
 // 冷启动只在冷启动那次组合里出现，读写当前色板即可，不需要单独判断系统深浅。
-private val SplashTop: Color get() = Palettes.current.splashTop
-private val SplashMid: Color get() = Palettes.current.splashMid
-private val SplashBottom: Color get() = Palettes.current.splashBottom
-private val TrackColor: Color get() = Palettes.current.splashTrack
-private val BarColor: Color get() = Palettes.current.splashBar
-private val CaptionColor: Color get() = Palettes.current.splashCaption
-private val FootColor: Color get() = Palettes.current.splashFoot
-private val IconRimColor: Color get() = Palettes.current.splashIconRim
+private val SplashTop: Color get() = Palettes.current.login.splashTop
+private val SplashMid: Color get() = Palettes.current.login.splashMid
+private val SplashBottom: Color get() = Palettes.current.login.splashBottom
+private val TrackColor: Color get() = Palettes.current.login.splashTrack
+private val BarColor: Color get() = Palettes.current.login.splashBar
+private val CaptionColor: Color get() = Palettes.current.login.splashCaption
+private val FootColor: Color get() = Palettes.current.login.splashFoot
+private val IconRimColor: Color get() = Palettes.current.login.splashIconRim
 
 /** 图标卡边长（原型 .sp-icon 106px）。 */
 private const val ICON_DP = 106f

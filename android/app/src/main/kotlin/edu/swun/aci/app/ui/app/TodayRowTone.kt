@@ -42,11 +42,11 @@ internal fun todayCourseState(nowSec: Int, startSec: Int, endSec: Int): TodayCou
  */
 internal fun todayRowTone(state: TodayCourseState, p: AppPalette): TodayRowTone = when (state) {
     TodayCourseState.DONE -> TodayRowTone(
-        node = p.ok,
-        dot = p.ok,
-        text = p.ink3,
-        border = p.cardLine,
-        title = p.ink2,
+        node = p.status.ok,
+        dot = p.status.ok,
+        text = p.surface.ink3,
+        border = p.surface.cardLine,
+        title = p.surface.ink2,
     )
 
     TodayCourseState.LIVE -> TodayRowTone(
@@ -54,14 +54,14 @@ internal fun todayRowTone(state: TodayCourseState, p: AppPalette): TodayRowTone 
         dot = p.now,
         text = p.nowInk,
         border = p.now,
-        title = p.ink,
+        title = p.surface.ink,
     )
 
     TodayCourseState.UPCOMING -> TodayRowTone(
         node = null,
-        dot = p.ink3,
-        text = p.ink3,
-        border = p.cardLine,
-        title = p.ink,
+        dot = p.surface.ink3,
+        text = p.surface.ink3,
+        border = p.surface.cardLine,
+        title = p.surface.ink,
     )
 }

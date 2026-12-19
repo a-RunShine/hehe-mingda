@@ -206,10 +206,10 @@ class ScoresPageProjectionTest {
     @Test
     fun `分数档位颜色两套主题都来自语义色`() {
         for ((name, p) in listOf("浅色" to Palettes.Light, "深色" to Palettes.Dark)) {
-            assertEquals(name, p.ok, scoreToneColor(ScoreTone.HIGH, p))
-            assertEquals(name, p.ink, scoreToneColor(ScoreTone.MID, p))
-            assertEquals(name, p.bad, scoreToneColor(ScoreTone.LOW, p))
-            assertEquals(name, p.ink4, scoreToneColor(ScoreTone.PENDING, p))
+            assertEquals(name, p.status.ok, scoreToneColor(ScoreTone.HIGH, p))
+            assertEquals(name, p.surface.ink, scoreToneColor(ScoreTone.MID, p))
+            assertEquals(name, p.status.bad, scoreToneColor(ScoreTone.LOW, p))
+            assertEquals(name, p.surface.ink4, scoreToneColor(ScoreTone.PENDING, p))
         }
     }
 

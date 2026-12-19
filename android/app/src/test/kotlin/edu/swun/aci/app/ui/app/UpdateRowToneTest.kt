@@ -86,7 +86,7 @@ class UpdateRowToneTest {
             for (phase in phases) {
                 assertEquals(
                     "$name $phase",
-                    palette.ink3,
+                    palette.surface.ink3,
                     updateRowTone(
                         UpdateUiState(phase = phase, available = manifest),
                         palette,

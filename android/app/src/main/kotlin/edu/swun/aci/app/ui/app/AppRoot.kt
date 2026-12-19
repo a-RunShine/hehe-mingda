@@ -609,6 +609,10 @@ fun AppRoot(
     val onScheduleOpenEmptyRooms: () -> Unit = remember(meNav) {
         { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) }
     }
+    // 下拉刷新课表：复用既有学期同步动作；remember(actions) 保持引用稳定，不击穿 ScheduleScreen skipping。
+    val onScheduleRefresh: () -> Unit = remember(actions) {
+        { actions.onRefreshScheduleTerm() }
+    }
     val onScheduleOpenCourse: (edu.swun.aci.signer.CourseScheduleItem, FocusRequester?) -> Unit =
         remember(actions) {
             { course, focus -> actions.onOpenCourse(course, focus) }
@@ -877,6 +881,10 @@ fun AppRoot(
                                             isPreviewingOtherTerm = previewing,
                                             onOpenTermPicker = onScheduleOpenTermPicker,
                                             onReturnActiveTerm = onScheduleReturnActiveTerm,
+                                            isRefreshing = state.syncing ||
+                                                (browsing as? edu.swun.aci.app.data.BrowsingUiState.Loading)
+                                                    ?.refreshing == true,
+                                            onRefresh = onScheduleRefresh,
                                         )
                                     }
                                     MainTab.ME -> MeScreen(

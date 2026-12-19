@@ -183,6 +183,10 @@ object AppColors {
     val MapMarkerSelectedDot: Color get() = p.mapMarkerSelectedDot
     val MapConfirm: Color get() = p.mapConfirm
     val MapConfirmDisabled: Color get() = p.mapConfirmDisabled
+
+    /** 民大,Hehe 趣味小脸底色 / 线条色（与共享图标母版一致）。 */
+    val MascotBg: Color get() = p.mascotBg
+    val MascotGlyph: Color get() = p.mascotGlyph
 }
 
 /** 等宽：只给倒计时、时间、节次这类数字用。 */

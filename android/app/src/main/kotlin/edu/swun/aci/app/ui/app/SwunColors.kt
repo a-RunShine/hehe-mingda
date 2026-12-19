@@ -35,4 +35,6 @@ object SwunColors {
     val DisabledInk: Color get() = p.loginDisabledInk
     val CardMuted: Color get() = p.loginCardMuted
     val NoticeBg: Color get() = p.loginNoticeBg
+    val MascotBg: Color get() = p.mascotBg
+    val MascotGlyph: Color get() = p.mascotGlyph
 }

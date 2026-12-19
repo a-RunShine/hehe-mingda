@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
@@ -189,6 +190,10 @@ fun ScheduleScreen(
     onOpenTermPicker: (() -> Unit)? = null,
     /** 轻提示条「回到本学期」（Spec #53 第一期）。 */
     onReturnActiveTerm: (() -> Unit)? = null,
+    /** 下拉刷新是否进行中（由宿主传入；默认 false 兼容旧调用）。 */
+    isRefreshing: Boolean = false,
+    /** 用户主动下拉刷新课表；null 时不包下拉刷新容器（默认兼容旧调用）。 */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
     val safeMaxWeek = maxOf(1, maxWeek)
@@ -343,20 +348,46 @@ fun ScheduleScreen(
                 // 整学期课表的位置与授课周只解析一次；各页按查看周从同一份计划取课时块，
                 // 页面因翻周重组时不再重复扫描整学期课程。
                 val gridPlan = remember(semester, days) { ScheduleGridPlanner.plan(semester, days) }
-                WeekGrid(
-                    gridPlan = gridPlan,
-                    maxWeek = safeMaxWeek,
-                    todayIndex = todayIndex,
-                    currentWeek = currentWeek,
-                    days = days,
-                    failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
-                    onOpenSignFailures = onOpenSignFailures,
-                    onOpenCourse = onOpenCourse,
-                    pagerState = pagerState,
-                    hideNonCurrentWeek = hideNonCurrentWeek,
-                    isPreviewingOtherTerm = isPreviewingOtherTerm,
-                    reducedMotion = reducedMotion,
-                )
+                val refresh = onRefresh
+                if (refresh != null) {
+                    // 只在用户主动下拉时出现「拱顶探头」；横向翻周仍由 HorizontalPager 优先接管。
+                    HehePullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = refresh,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    ) {
+                        WeekGrid(
+                            gridPlan = gridPlan,
+                            maxWeek = safeMaxWeek,
+                            todayIndex = todayIndex,
+                            currentWeek = currentWeek,
+                            days = days,
+                            failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
+                            onOpenSignFailures = onOpenSignFailures,
+                            onOpenCourse = onOpenCourse,
+                            pagerState = pagerState,
+                            hideNonCurrentWeek = hideNonCurrentWeek,
+                            isPreviewingOtherTerm = isPreviewingOtherTerm,
+                            reducedMotion = reducedMotion,
+                        )
+                    }
+                } else {
+                    WeekGrid(
+                        gridPlan = gridPlan,
+                        maxWeek = safeMaxWeek,
+                        todayIndex = todayIndex,
+                        currentWeek = currentWeek,
+                        days = days,
+                        failureRows = if (isPreviewingOtherTerm) emptyList() else failureRows,
+                        onOpenSignFailures = onOpenSignFailures,
+                        onOpenCourse = onOpenCourse,
+                        pagerState = pagerState,
+                        hideNonCurrentWeek = hideNonCurrentWeek,
+                        isPreviewingOtherTerm = isPreviewingOtherTerm,
+                        reducedMotion = reducedMotion,
+                    )
+                }
             }
         }
     }

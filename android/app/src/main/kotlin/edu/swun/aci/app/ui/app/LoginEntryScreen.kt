@@ -5,7 +5,6 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,7 +61,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.R
+import edu.swun.aci.app.ui.app.hehe.HeheExpression
+import edu.swun.aci.app.ui.app.hehe.HeheMascot
+import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.signer.LoginFailureKind
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -115,6 +117,14 @@ fun LoginEntryScreen(
     var localError by remember { mutableStateOf<String?>(null) }
     var accountInvalidState by remember { mutableStateOf(false) }
     var passwordInvalidState by remember { mutableStateOf(false) }
+    var accountFocused by remember { mutableStateOf(false) }
+    var passwordFocused by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
+    val mascotExpression = HeheMascotMapper.forLogin(
+        accountFocused = accountFocused,
+        passwordFocused = passwordFocused,
+        passwordVisible = showPassword,
+    )
 
     val accountFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
@@ -183,7 +193,12 @@ fun LoginEntryScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
             Spacer(Modifier.height(topOffset))
-            AppMark(reveal = reveal, onBounds = onLogoBounds)
+            AppMark(
+                reveal = reveal,
+                expression = mascotExpression,
+                reducedMotion = reducedMotion,
+                onBounds = onLogoBounds,
+            )
             Spacer(Modifier.height(22.dp))
             Text(
                 "欢迎回来",
@@ -214,6 +229,7 @@ fun LoginEntryScreen(
                     enabled = !submitting,
                     keyboardType = KeyboardType.Text,
                     modifier = Modifier.focusRequester(accountFocus),
+                    onFocusChanged = { accountFocused = it },
                 )
                 Spacer(Modifier.height(12.dp))
                 LoginField(
@@ -228,6 +244,7 @@ fun LoginEntryScreen(
                     passwordVisible = showPassword,
                     onTogglePassword = { showPassword = !showPassword },
                     modifier = Modifier.focusRequester(passwordFocus),
+                    onFocusChanged = { passwordFocused = it },
                 )
 
                 Spacer(Modifier.height(24.dp))
@@ -353,7 +370,12 @@ internal fun loginEntryTopOffset(maxHeight: Dp): Dp {
 internal const val ShadowDesignDp = 84f
 
 @Composable
-private fun AppMark(reveal: LoginReveal, onBounds: (Rect) -> Unit) {
+private fun AppMark(
+    reveal: LoginReveal,
+    expression: HeheExpression,
+    reducedMotion: Boolean,
+    onBounds: (Rect) -> Unit,
+) {
     val progress = rememberRiseProgress(0, enabled = reveal == LoginReveal.Normal)
     val shown = when (reveal) {
         LoginReveal.Hidden -> 0f
@@ -379,13 +401,16 @@ private fun AppMark(reveal: LoginReveal, onBounds: (Rect) -> Unit) {
                 alpha = shown,
             )
         }
-        Image(
-            painter = painterResource(R.drawable.swun_app_icon),
-            contentDescription = AppIdentity.DISPLAY_NAME,
+        HeheMascot(
+            expression = expression,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = shown }
                 .clip(RoundedCornerShape(22.dp)),
+            reducedMotion = reducedMotion,
+            bgColor = SwunColors.MascotBg,
+            glyphColor = SwunColors.MascotGlyph,
+            contentDescription = AppIdentity.DISPLAY_NAME,
         )
     }
 }
@@ -437,9 +462,11 @@ private fun LoginField(
     isPassword: Boolean = false,
     passwordVisible: Boolean = false,
     onTogglePassword: () -> Unit = {},
+    onFocusChanged: (Boolean) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { onFocusChanged(focused) }
     val shape = RoundedCornerShape(16.dp)
     val borderColor = when {
         invalid -> SwunColors.Error

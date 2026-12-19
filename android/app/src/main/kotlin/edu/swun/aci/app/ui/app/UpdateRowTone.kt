@@ -34,7 +34,7 @@ internal fun updateRowTone(
         UpdateCheckPhase.IDLE,
         -> update.available?.let { "发现新版本 ${it.versionName}" } ?: "点此检查最新版本"
     }
-    return UpdateRowTone(label = label, color = palette.ink3)
+    return UpdateRowTone(label = label, color = palette.surface.ink3)
 }
 
 internal fun failedLabel(reason: UpdateFetchFailure?): String = when (reason) {

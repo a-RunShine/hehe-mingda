@@ -35,7 +35,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,28 +49,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
+import edu.swun.aci.app.ui.app.hehe.HeheAboutMascot
 import edu.swun.aci.app.update.UpdateCheckPhase
 import edu.swun.aci.app.update.UpdateManifest
 import edu.swun.aci.app.update.UpdateUiState
-import edu.swun.aci.app.ui.app.hehe.HeheMascot
-import edu.swun.aci.app.ui.app.hehe.HeheTapEasterEggReducer
-import edu.swun.aci.app.ui.app.hehe.HeheTapEasterEggState
-import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.PopupActionStyle
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
-import kotlinx.coroutines.delay
 
 /**
  * 「我的」的二级页，照原型 v3.34.1 的 `.subpage`（index.html L543–548 CSS、
@@ -624,48 +614,13 @@ private fun AboutHeader(
     newVersion: String?,
     timetable: String,
 ) {
-    val reducedMotion = rememberReducedMotion()
-    val haptics = LocalHapticFeedback.current
-    var eggState by remember { mutableStateOf(HeheTapEasterEggState()) }
-    LaunchedEffect(eggState.tapCount) {
-        if (eggState.message != null) {
-            delay(2600L)
-            eggState = eggState.copy(message = null)
-        }
-    }
+    var eggMessage by remember { mutableStateOf<String?>(null) }
     SubCard {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, AppColors.CardLine, RoundedCornerShape(16.dp))
-                    .semantics { contentDescription = "民大,Hehe 图标，轻点有隐藏表情" }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = AppColors.PressRipple),
-                        role = Role.Button,
-                        onClick = {
-                            val next = HeheTapEasterEggReducer.onTap(eggState, System.currentTimeMillis())
-                            eggState = next
-                            if (next.hapticNow && !reducedMotion) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        },
-                    ),
-            ) {
-                HeheMascot(
-                    expression = eggState.expression,
-                    modifier = Modifier.fillMaxSize(),
-                    reducedMotion = reducedMotion,
-                    bgColor = AppColors.MascotBg,
-                    glyphColor = AppColors.MascotGlyph,
-                    contentDescription = AppIdentity.DISPLAY_NAME,
-                )
-            }
+            HeheAboutMascot(onMessageChange = { eggMessage = it })
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -688,7 +643,7 @@ private fun AboutHeader(
                         )
                     }
                 }
-                eggState.message?.let { message ->
+                eggMessage?.let { message ->
                     Spacer(Modifier.height(5.dp))
                     Text(
                         message,

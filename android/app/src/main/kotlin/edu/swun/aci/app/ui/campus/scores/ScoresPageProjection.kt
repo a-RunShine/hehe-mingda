@@ -263,10 +263,10 @@ fun scoreTone(score: Double?): ScoreTone = when {
 
 /** 分数档位只引用语义色；深浅两套由 [AppPalette] 给出。 */
 fun scoreToneColor(tone: ScoreTone, palette: AppPalette): Color = when (tone) {
-    ScoreTone.HIGH -> palette.ok
-    ScoreTone.MID -> palette.ink
-    ScoreTone.LOW -> palette.bad
-    ScoreTone.PENDING -> palette.ink4
+    ScoreTone.HIGH -> palette.status.ok
+    ScoreTone.MID -> palette.surface.ink
+    ScoreTone.LOW -> palette.status.bad
+    ScoreTone.PENDING -> palette.surface.ink4
 }
 
 /** 防偷看只改显示：隐藏时用占位点替换，不参与任何计算。 */

@@ -665,7 +665,7 @@ class MainActivity : ComponentActivity() {
         appearanceState = appearance
         Palettes.current = Palettes.of(resolvedAppearance)
         window.setBackgroundDrawable(
-            android.graphics.drawable.ColorDrawable(Palettes.current.page.toArgb()),
+            android.graphics.drawable.ColorDrawable(Palettes.current.surface.page.toArgb()),
         )
         // 浅色底用深色系统栏图标，深色底用浅色图标；返回/切后台再回来重新应用也不闪。
         enableEdgeToEdge(

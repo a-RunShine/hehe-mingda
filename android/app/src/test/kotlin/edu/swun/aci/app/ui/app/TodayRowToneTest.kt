@@ -11,7 +11,7 @@ import org.junit.Test
  * 只断言投影出口：三个状态的五个颜色槽位，以及状态边界的开闭。
  * 这些判断原来散在 `TodayRow` 的五个 `when` 里，只能靠读源码确认。
  *
- * 红证明：把「进行中」的 `p.now` / `p.nowInk` 改回 `p.live` / `p.liveInk`，
+ * 红证明：把「进行中」的 `p.now` / `p.nowInk` 改回 `p.status.live` / `p.status.liveInk`，
  * 末两条断言直接失败；源码守门另有一条规则盯住同一个退化。
  */
 class TodayRowToneTest {
@@ -46,11 +46,11 @@ class TodayRowToneTest {
     fun `已上只有圆点带状态色`() {
         for ((name, p) in palettes) {
             val tone = todayRowTone(TodayCourseState.DONE, p)
-            assertEquals(name, p.ok, tone.node)
-            assertEquals(name, p.ok, tone.dot)
-            assertEquals(name, p.ink3, tone.text)
-            assertEquals(name, p.cardLine, tone.border)
-            assertEquals(name, p.ink2, tone.title)
+            assertEquals(name, p.status.ok, tone.node)
+            assertEquals(name, p.status.ok, tone.dot)
+            assertEquals(name, p.surface.ink3, tone.text)
+            assertEquals(name, p.surface.cardLine, tone.border)
+            assertEquals(name, p.surface.ink2, tone.title)
         }
     }
 
@@ -59,10 +59,10 @@ class TodayRowToneTest {
         for ((name, p) in palettes) {
             val tone = todayRowTone(TodayCourseState.UPCOMING, p)
             assertNull(name, tone.node)
-            assertEquals(name, p.ink3, tone.dot)
-            assertEquals(name, p.ink3, tone.text)
-            assertEquals(name, p.cardLine, tone.border)
-            assertEquals(name, p.ink, tone.title)
+            assertEquals(name, p.surface.ink3, tone.dot)
+            assertEquals(name, p.surface.ink3, tone.text)
+            assertEquals(name, p.surface.cardLine, tone.border)
+            assertEquals(name, p.surface.ink, tone.title)
         }
     }
 
@@ -74,9 +74,9 @@ class TodayRowToneTest {
             assertEquals(name, p.now, tone.dot)
             assertEquals(name, p.nowInk, tone.text)
             assertEquals(name, p.now, tone.border)
-            assertEquals(name, p.ink, tone.title)
-            assertNotEquals(name, p.live, tone.dot)
-            assertNotEquals(name, p.liveInk, tone.text)
+            assertEquals(name, p.surface.ink, tone.title)
+            assertNotEquals(name, p.status.live, tone.dot)
+            assertNotEquals(name, p.status.liveInk, tone.text)
         }
     }
 }

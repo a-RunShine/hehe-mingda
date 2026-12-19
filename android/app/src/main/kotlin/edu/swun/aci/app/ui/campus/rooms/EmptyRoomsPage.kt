@@ -68,7 +68,6 @@ import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
-import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.SnackbarController
@@ -236,7 +235,6 @@ fun EmptyRoomsPage(
         )
 
         val scrollState = rememberScrollState()
-        val reducedMotion = rememberReducedMotion()
         val scrollContent: @Composable ColumnScope.() -> Unit = {
             if (view is EmptyRoomsView.Content && view.staleNote != null && view.refreshLabel != null) {
                 StaleBanner(
@@ -415,26 +413,15 @@ fun EmptyRoomsPage(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp),
             )
         }
-        if (locate == null) {
-            HehePullToRefreshBox(
-                isRefreshing = pullRefreshing,
-                onRefresh = { reload(forceRefresh = true, fromPull = true) },
-                reducedMotion = reducedMotion,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(bottom = 32.dp),
-                    content = scrollContent,
-                )
-            }
-        } else {
+        HehePullToRefreshBox(
+            isRefreshing = pullRefreshing,
+            onRefresh = { reload(forceRefresh = true, fromPull = true) },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            enabled = locate == null,
+        ) {
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .verticalScroll(scrollState)
                     .padding(bottom = 32.dp),
                 content = scrollContent,
@@ -1679,7 +1666,6 @@ private fun NoticeSurface(
     mascot: HeheExpression? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val reducedMotion = rememberReducedMotion()
     Column(
         Modifier
             .fillMaxWidth()
@@ -1695,7 +1681,6 @@ private fun NoticeSurface(
             HeheMascot(
                 expression = mascot,
                 modifier = Modifier.size(40.dp),
-                reducedMotion = reducedMotion,
             )
             Spacer(Modifier.height(10.dp))
         }

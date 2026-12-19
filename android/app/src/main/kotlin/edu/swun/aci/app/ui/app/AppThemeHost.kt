@@ -55,7 +55,7 @@ fun AppThemeHost(
 fun applyWindowAppearance(activity: ComponentActivity, resolved: ResolvedAppearance) {
     val palette = Palettes.of(resolved)
     Palettes.current = palette
-    activity.window.setBackgroundDrawable(ColorDrawable(palette.page.toArgb()))
+    activity.window.setBackgroundDrawable(ColorDrawable(palette.surface.page.toArgb()))
     val dark = resolved == ResolvedAppearance.DARK
     val statusBar = if (dark) {
         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)

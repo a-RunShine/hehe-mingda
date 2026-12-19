@@ -24,73 +24,73 @@ object AppColors {
     private val p: AppPalette get() = Palettes.current
 
     /** 页面底色。 */
-    val Page: Color get() = p.page
+    val Page: Color get() = p.surface.page
 
     /** 卡片面（白卡 / 深色抬升面）。 */
-    val Card: Color get() = p.card
+    val Card: Color get() = p.surface.card
 
     /** 抬升面（弹层、选中容器之上再抬一层）。 */
-    val Raised: Color get() = p.raised
+    val Raised: Color get() = p.surface.raised
 
     // 五档墨色
-    val Ink: Color get() = p.ink
-    val Ink2: Color get() = p.ink2
-    val Ink3: Color get() = p.ink3
-    val Ink4: Color get() = p.ink4
-    val Ink5: Color get() = p.ink5
+    val Ink: Color get() = p.surface.ink
+    val Ink2: Color get() = p.surface.ink2
+    val Ink3: Color get() = p.surface.ink3
+    val Ink4: Color get() = p.surface.ink4
+    val Ink5: Color get() = p.surface.ink5
 
-    val Line: Color get() = p.line
-    val Sel: Color get() = p.sel
+    val Line: Color get() = p.surface.line
+    val Sel: Color get() = p.surface.sel
 
     /** 列表行按压涟漪色（#41）。 */
-    val PressRipple: Color get() = p.pressRipple
+    val PressRipple: Color get() = p.surface.pressRipple
 
     /** 弹层外投影色。 */
-    val Shadow: Color get() = p.shadow
+    val Shadow: Color get() = p.surface.shadow
 
     /** 卡片投影：环境光 / 主投影 / 三层基色。 */
-    val CardShadowAmbient: Color get() = p.cardShadowAmbient
-    val CardShadowSpot: Color get() = p.cardShadowSpot
-    val CardShadowBase: Color get() = p.cardShadowBase
+    val CardShadowAmbient: Color get() = p.surface.cardShadowAmbient
+    val CardShadowSpot: Color get() = p.surface.cardShadowSpot
+    val CardShadowBase: Color get() = p.surface.cardShadowBase
 
     /** 底部导航玻璃：底板 / 高光 / 描边 / 阴影。 */
-    val Glass: GlassPalette get() = p.glass
+    val Glass: GlassPalette get() = p.surface.glass
 
     // 主色族：导航选中、主按钮、链接、进度、选中态
-    val Primary: Color get() = p.primary
-    val PrimaryPressed: Color get() = p.primaryPressed
-    val PrimaryInk: Color get() = p.primaryInk
-    val PrimaryDeep: Color get() = p.primaryDeep
-    val PrimarySoft: Color get() = p.primarySoft
-    val PrimarySoft30: Color get() = p.primarySoft30
-    val PrimarySoft50: Color get() = p.primarySoft50
+    val Primary: Color get() = p.surface.primary
+    val PrimaryPressed: Color get() = p.surface.primaryPressed
+    val PrimaryInk: Color get() = p.surface.primaryInk
+    val PrimaryDeep: Color get() = p.surface.primaryDeep
+    val PrimarySoft: Color get() = p.surface.primarySoft
+    val PrimarySoft30: Color get() = p.surface.primarySoft30
+    val PrimarySoft50: Color get() = p.surface.primarySoft50
 
     // 状态四组：绿=已签/正常，蓝=可签窗口内，琥珀=要处理，沉红=失败
-    val Ok: Color get() = p.ok
-    val OkInk: Color get() = p.okInk
-    val OkBg: Color get() = p.okBg
-    val Live: Color get() = p.live
-    val LiveInk: Color get() = p.liveInk
-    val LiveBg: Color get() = p.liveBg
-    val Warn: Color get() = p.warn
-    val WarnInk: Color get() = p.warnInk
-    val WarnBg: Color get() = p.warnBg
-    val WarnDot: Color get() = p.warnDot
-    val Bad: Color get() = p.bad
-    val BadInk: Color get() = p.badInk
-    val BadBg: Color get() = p.badBg
+    val Ok: Color get() = p.status.ok
+    val OkInk: Color get() = p.status.okInk
+    val OkBg: Color get() = p.status.okBg
+    val Live: Color get() = p.status.live
+    val LiveInk: Color get() = p.status.liveInk
+    val LiveBg: Color get() = p.status.liveBg
+    val Warn: Color get() = p.status.warn
+    val WarnInk: Color get() = p.status.warnInk
+    val WarnBg: Color get() = p.status.warnBg
+    val WarnDot: Color get() = p.status.warnDot
+    val Bad: Color get() = p.status.bad
+    val BadInk: Color get() = p.status.badInk
+    val BadBg: Color get() = p.status.badBg
 
     // hero 三档底色：只有失败 / 要处理用状态底色，其余用中性 Hero
-    val Hero: Color get() = p.hero
-    val HeroWarn: Color get() = p.heroWarn
-    val HeroBad: Color get() = p.heroBad
+    val Hero: Color get() = p.surface.hero
+    val HeroWarn: Color get() = p.status.heroWarn
+    val HeroBad: Color get() = p.status.heroBad
 
-    val Today: Color get() = p.todayMark
-    val Term: Color get() = p.term
+    val Today: Color get() = p.surface.todayMark
+    val Term: Color get() = p.surface.term
 
     // 底栏
-    val NavIdle: Color get() = p.navIdle
-    val NavActive: Color get() = p.navActive
+    val NavIdle: Color get() = p.surface.navIdle
+    val NavActive: Color get() = p.surface.navActive
 
     // 当前时段：首页今日课表「进行中」一行（品牌红，与状态蓝 Live 分开）
     val Now: Color get() = p.now
@@ -105,88 +105,88 @@ object AppColors {
     val BarcodeBadInk: Color get() = p.barcodeBadInk
 
     // 其它
-    val Cell: Color get() = p.cell
+    val Cell: Color get() = p.surface.cell
 
     /** 列表行尾的「›」：比 Ink5 更淡，只做方向提示。 */
-    val Chevron: Color get() = p.chevron
-    val CardLine: Color get() = p.cardLine
+    val Chevron: Color get() = p.surface.chevron
+    val CardLine: Color get() = p.surface.cardLine
     /** 深色卡片轮廓；浅色为透明，给没有描边的卡在深色下补一圈。 */
-    val CardBorder: Color get() = p.cardBorder
-    val IconChip: Color get() = p.iconChip
+    val CardBorder: Color get() = p.surface.cardBorder
+    val IconChip: Color get() = p.surface.iconChip
 
     /** 深色块（引导气泡等），不是主按钮。 */
-    val DarkButton: Color get() = p.darkSurface
+    val DarkButton: Color get() = p.surface.darkSurface
 
     /** 深色块上的文字。 */
-    val OnDarkSurface: Color get() = p.onDarkSurface
+    val OnDarkSurface: Color get() = p.surface.onDarkSurface
 
     /** 聚光灯洞口描边。 */
-    val SpotlightRing: Color get() = p.spotlightRing
+    val SpotlightRing: Color get() = p.surface.spotlightRing
 
     /** 聚光灯整屏压暗。 */
-    val SpotlightScrim: Color get() = p.spotlightScrim
+    val SpotlightScrim: Color get() = p.surface.spotlightScrim
 
     /** 轻提示底 / 正文 / 动作文字。 */
-    val SnackbarSurface: Color get() = p.snackbarSurface
-    val SnackbarInk: Color get() = p.snackbarInk
-    val SnackbarAction: Color get() = p.snackbarAction
+    val SnackbarSurface: Color get() = p.surface.snackbarSurface
+    val SnackbarInk: Color get() = p.surface.snackbarInk
+    val SnackbarAction: Color get() = p.surface.snackbarAction
 
     // 主色 / 失败按钮底上的字
-    val OnPrimary: Color get() = p.onPrimary
-    val BadFill: Color get() = p.badFill
-    val OnBadFill: Color get() = p.onBadFill
+    val OnPrimary: Color get() = p.status.onPrimary
+    val BadFill: Color get() = p.status.badFill
+    val OnBadFill: Color get() = p.status.onBadFill
 
     // 首页控件与时间轴（#316）
-    val PageDotIdle: Color get() = p.pageDotIdle
-    val HeroTrack: Color get() = p.heroTrack
-    val HeroDivider: Color get() = p.heroDivider
-    val SwitchOn: Color get() = p.switchOn
-    val SwitchTrackOff: Color get() = p.switchTrackOff
-    val SwitchThumb: Color get() = p.switchThumb
-    val TodayRail: Color get() = p.todayRail
-    val TodayNodeRing: Color get() = p.todayNodeRing
+    val PageDotIdle: Color get() = p.schedule.pageDotIdle
+    val HeroTrack: Color get() = p.schedule.heroTrack
+    val HeroDivider: Color get() = p.schedule.heroDivider
+    val SwitchOn: Color get() = p.schedule.switchOn
+    val SwitchTrackOff: Color get() = p.surface.switchTrackOff
+    val SwitchThumb: Color get() = p.schedule.switchThumb
+    val TodayRail: Color get() = p.schedule.todayRail
+    val TodayNodeRing: Color get() = p.schedule.todayNodeRing
 
     /** 洞察卡与图表的分类色（#316）：图表色不是交互色，不套品牌红。 */
-    val Chart: ChartPalette get() = p.chart
+    val Chart: ChartPalette get() = p.surface.chart
 
     // 弹层
     /** 弹层遮罩（自带 alpha，不要再 `.copy(alpha = …)`）。 */
-    val Scrim: Color get() = p.scrim
+    val Scrim: Color get() = p.surface.scrim
 
     // 桌面小组件设置弹层的全屏预览：模拟桌面，不跟主题；组件本体始终白卡。
-    val PreviewBackdropTop: Color get() = p.previewBackdropTop
-    val PreviewBackdropMid: Color get() = p.previewBackdropMid
-    val PreviewBackdropBottom: Color get() = p.previewBackdropBottom
-    val PreviewInk: Color get() = p.previewInk
-    val PreviewInkMuted: Color get() = p.previewInkMuted
-    val PreviewInkFaint: Color get() = p.previewInkFaint
-    val PreviewChip: Color get() = p.previewChip
-    val PreviewTile: Color get() = p.previewTile
-    val PreviewCtaInk: Color get() = p.previewCtaInk
-    val PreviewCtaAddedBg: Color get() = p.previewCtaAddedBg
+    val PreviewBackdropTop: Color get() = p.preview.previewBackdropTop
+    val PreviewBackdropMid: Color get() = p.preview.previewBackdropMid
+    val PreviewBackdropBottom: Color get() = p.preview.previewBackdropBottom
+    val PreviewInk: Color get() = p.preview.previewInk
+    val PreviewInkMuted: Color get() = p.preview.previewInkMuted
+    val PreviewInkFaint: Color get() = p.preview.previewInkFaint
+    val PreviewChip: Color get() = p.preview.previewChip
+    val PreviewTile: Color get() = p.preview.previewTile
+    val PreviewCtaInk: Color get() = p.preview.previewCtaInk
+    val PreviewCtaAddedBg: Color get() = p.preview.previewCtaAddedBg
 
     // 课表 / 进度 / 地图（#317）
-    val Track: Color get() = p.track
-    val TrackFill: Color get() = p.trackFill
-    val BadgeIdle: Color get() = p.badgeIdle
-    val TimelineRail: Color get() = p.timelineRail
+    val Track: Color get() = p.schedule.track
+    val TrackFill: Color get() = p.schedule.trackFill
+    val BadgeIdle: Color get() = p.schedule.badgeIdle
+    val TimelineRail: Color get() = p.schedule.timelineRail
 
     /** 课表协调暖色调色板：页面按 [toneFor] 取色槽，不再自己算色相。 */
-    val CourseTones: CourseTonalPalette get() = p.courseTones
+    val CourseTones: CourseTonalPalette get() = p.schedule.courseTones
 
-    val MapCanvas: Color get() = p.mapCanvas
-    val MapChip: Color get() = p.mapChip
-    val MapChipSelected: Color get() = p.mapChipSelected
-    val MapMarkerRing: Color get() = p.mapMarkerRing
-    val MapMarkerDot: Color get() = p.mapMarkerDot
-    val MapMarkerSelected: Color get() = p.mapMarkerSelected
-    val MapMarkerSelectedDot: Color get() = p.mapMarkerSelectedDot
-    val MapConfirm: Color get() = p.mapConfirm
-    val MapConfirmDisabled: Color get() = p.mapConfirmDisabled
+    val MapCanvas: Color get() = p.schedule.mapCanvas
+    val MapChip: Color get() = p.schedule.mapChip
+    val MapChipSelected: Color get() = p.schedule.mapChipSelected
+    val MapMarkerRing: Color get() = p.schedule.mapMarkerRing
+    val MapMarkerDot: Color get() = p.schedule.mapMarkerDot
+    val MapMarkerSelected: Color get() = p.schedule.mapMarkerSelected
+    val MapMarkerSelectedDot: Color get() = p.schedule.mapMarkerSelectedDot
+    val MapConfirm: Color get() = p.schedule.mapConfirm
+    val MapConfirmDisabled: Color get() = p.schedule.mapConfirmDisabled
 
     /** 民大,Hehe 趣味小脸底色 / 线条色（与共享图标母版一致）。 */
-    val MascotBg: Color get() = p.mascotBg
-    val MascotGlyph: Color get() = p.mascotGlyph
+    val MascotBg: Color get() = p.brand.mascotBg
+    val MascotGlyph: Color get() = p.brand.mascotGlyph
 }
 
 /** 等宽：只给倒计时、时间、节次这类数字用。 */

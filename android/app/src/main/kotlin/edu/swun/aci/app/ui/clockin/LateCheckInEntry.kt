@@ -39,7 +39,6 @@ import edu.swun.aci.app.clockin.LateCheckInRuntime
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
-import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.DialogRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
@@ -456,7 +455,6 @@ private fun StatusBlock(card: LateCheckInCard, enabled: Boolean) {
         LateCheckInUiState.CLOSED -> AppColors.Sel to AppColors.Ink2
         LateCheckInUiState.NOT_YET -> AppColors.Sel to AppColors.Ink2
     }
-    val reducedMotion = rememberReducedMotion()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -479,7 +477,6 @@ private fun StatusBlock(card: LateCheckInCard, enabled: Boolean) {
             HeheMascot(
                 expression = HeheMascotMapper.forLateCheckIn(card.state),
                 modifier = Modifier.size(36.dp),
-                reducedMotion = reducedMotion,
             )
         }
         card.windowText?.let {

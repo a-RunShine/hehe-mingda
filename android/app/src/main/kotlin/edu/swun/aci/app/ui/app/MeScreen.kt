@@ -34,9 +34,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,10 +42,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.guide.guideAnchor
-import edu.swun.aci.app.ui.app.hehe.HeheExpression
-import edu.swun.aci.app.ui.app.hehe.HeheFunCopy
-import edu.swun.aci.app.ui.app.hehe.HeheMascot
-import java.time.LocalTime
+import edu.swun.aci.app.ui.app.hehe.HeheGreetingBanner
 
 /**
  * 「我的」：身份条 + 一级入口卡 + 「高级 / 排障」折叠入口 + 底部版本行，照 0.2.0 原型的值右置版
@@ -185,53 +179,7 @@ fun MeScreen(
             }
 
             // 民大时段小语录：只在身份条与第一个分组之间，轻点换当前时段的下一句。
-            val nowTime = remember { LocalTime.now() }
-            var greetingIndex by rememberSaveable { mutableStateOf(0) }
-            val greeting = HeheFunCopy.greetingFor(nowTime, greetingIndex)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .padding(top = 2.dp, bottom = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = AppColors.PressRipple),
-                        role = Role.Button,
-                        onClickLabel = "换一句",
-                        onClick = {
-                            greetingIndex = HeheFunCopy.nextGreetingIndex(nowTime, greetingIndex)
-                        },
-                    )
-                    .semantics {
-                        contentDescription = "民大时段语录：$greeting，轻点换一句"
-                    }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HeheMascot(
-                    expression = HeheExpression.SMIRK,
-                    modifier = Modifier.size(20.dp),
-                    reducedMotion = true,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    greeting,
-                    color = AppColors.Ink3,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "换一句",
-                    color = AppColors.PrimaryInk,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+            HeheGreetingBanner()
 
             // 一级页：固定 8 项，从投影里逐项取，页面不再自己判断顺序。
             MeLabel("常用")

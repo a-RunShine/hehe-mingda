@@ -370,7 +370,7 @@ NOW_TONE_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/app/TodayRowTone
 NOW_TONE_FN = "internal fun todayRowTone"
 NOW_LIVE_BRANCH = "TodayCourseState.LIVE"
 NOW_REQUIRED = ("p.now", "p.nowInk")
-NOW_FORBIDDEN = re.compile(r"\bp\.(live|liveInk|liveBg)\b")
+NOW_FORBIDDEN = re.compile(r"\bp\.(?:status\.)?(live|liveInk|liveBg)\b")
 
 
 def _balanced_block(code: str, open_index: int) -> tuple[str, int]:
@@ -461,6 +461,7 @@ def _balanced_paren(code: str, open_index: int) -> tuple[str, int]:
 # ---- 色板构造参数槽上限 ----
 
 PALETTE_CLASS_MARKER = "data class AppPalette("
+PALETTE_DATA_CLASS = re.compile(r"data class (\w+)\((.*?)\n\)", re.S)
 PALETTE_PARAM = re.compile(r"^\s+val (\w+): ([\w<>?]+),\s*$", re.M)
 # JVM 方法描述符最多 255 个参数槽。data class 生成的 `copy$default` 还要再加
 # ceil(参数个数 / 32) 个 mask；实例方法另有 this。留一槽余量，按 254 判。
@@ -468,38 +469,45 @@ PALETTE_SLOT_LIMIT = 254
 
 
 def palette_constructor_slot_violations(sources: dict[str, str]) -> list[str]:
-    """`AppPalette` 的构造参数不能撞上 JVM 的 255 槽上限。
+    """`AppPalette` 及其子色板的构造参数不能撞上 JVM 的 255 槽上限。
 
     `Color` 在 JVM 上是 value class，每个参数占 2 槽。顶到上限时编译仍通过，
     类加载才炸 `ClassFormatError: Too many arguments in method signature`，
-    报错看不出是「颜色字段加多了」。新增语义时改成派生属性（参考 `AppPalette.now`），
-    或把一族字段收成子色板。
+    报错看不出是「颜色字段加多了」。色板按业务区域收成子 data class 后，每个子色板
+    各自受同一上限约束；新增语义仍应改成派生属性（参考 `AppPalette.now`）或并入
+    已有子色板，不能把单个 data class 堆过上限。
     """
     raw = sources.get(PALETTE_REL)
     if raw is None:
         return ["%s 不在扫描面里：色板参数槽无从可查" % PALETTE_REL]
     code = strip_comments(raw)
-    start = code.find(PALETTE_CLASS_MARKER)
-    if start < 0:
+    if PALETTE_CLASS_MARKER not in code:
         return ["AppPalette.kt 找不到 `%s`：色板结构变了" % PALETTE_CLASS_MARKER]
-    paren = code.find("(", start)
-    if paren < 0:
-        return ["AppPalette.kt 的 `%s` 没有参数列表" % PALETTE_CLASS_MARKER]
-    params, _ = _balanced_paren(code, paren)
-    found = PALETTE_PARAM.findall(params)
-    if len(found) < 50:
-        return ["AppPalette.kt 只解析到 %d 个构造参数：解析规则可能失效" % len(found)]
-    colors = sum(1 for _, typ in found if typ == "Color")
-    masks = (len(found) + 31) // 32
-    total = colors * 2 + (len(found) - colors) + masks
-    if total <= PALETTE_SLOT_LIMIT:
-        return []
-    return [
-        "AppPalette 构造参数占 %d 个 JVM 槽（%d 个参数，其中 %d 个 Color×2，+%d 个 mask），"
-        "上限 %d：再加颜色字段会在类加载时炸 ClassFormatError。"
-        "请改成派生属性（参考 AppPalette.now）或把一族字段收成子色板。"
-        % (total, len(found), colors, masks, PALETTE_SLOT_LIMIT)
-    ]
+    classes = {
+        match.group(1): PALETTE_PARAM.findall(match.group(2))
+        for match in PALETTE_DATA_CLASS.finditer(code)
+    }
+    if "AppPalette" not in classes:
+        return ["AppPalette.kt 找不到 `%s`：色板结构变了" % PALETTE_CLASS_MARKER]
+    declared = sum(len(found) for found in classes.values())
+    if declared < 50:
+        return ["AppPalette.kt 只解析到 %d 个构造参数：解析规则可能失效" % declared]
+    problems: list[str] = []
+    for name, found in sorted(classes.items()):
+        if not found:
+            continue
+        colors = sum(1 for _, typ in found if typ == "Color")
+        masks = (len(found) + 31) // 32
+        total = colors * 2 + (len(found) - colors) + masks
+        if total <= PALETTE_SLOT_LIMIT:
+            continue
+        problems.append(
+            "%s 构造参数占 %d 个 JVM 槽（%d 个参数，其中 %d 个 Color×2，+%d 个 mask），"
+            "上限 %d：再加颜色字段会在类加载时炸 ClassFormatError。"
+            "请改成派生属性（参考 AppPalette.now）或把一族字段收成子色板。"
+            % (name, total, len(found), colors, masks, PALETTE_SLOT_LIMIT)
+        )
+    return problems
 
 
 def today_row_uses_now_tone_violations(sources: dict[str, str]) -> list[str]:

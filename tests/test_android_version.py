@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""安卓版本口径守门：`0.1.5` / `versionCode = 6`，界面只从 BuildConfig 读。
+"""安卓版本口径守门：`0.1.6` / `versionCode = 7`，界面只从 BuildConfig 读。
 
 为什么要有它
     #125 把开发期一路涨到 3.10.2 / versionCode 20 的包收敛成首个正式版
@@ -9,10 +9,10 @@
     这在本地编译阶段完全看不见。
 
 守三件事
-    1. `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 精确等于 0.1.5 / 6；
+    1. `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 精确等于 0.1.6 / 7；
     2. 「我的」页与「关于」弹窗只消费 `BuildConfig.VERSION_NAME`，不许再出现写死的版本字面量
        （否则改 gradle 却不改界面，两处显示会分叉）；
-    3. 发布公告是 0.1.5 定稿，发布流程用这份公告发正式版，而不是手动说明或自动提交清单。
+    3. 发布公告是 0.1.6 定稿，发布流程用这份公告发正式版，而不是手动说明或自动提交清单。
 
 判定都是纯函数（输入是源码文本），因此每条正向断言下面都配有注入坏样本的红证明
 （CODING_STANDARDS 第 1 条）。
@@ -38,22 +38,18 @@ RELEASE_SCRIPT = REPO / "scripts" / "release_manifest.py"
 MAIN_ACTIVITY = REPO / "android" / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "MainActivity.kt"
 ME_SCREEN = REPO / "android" / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "ui" / "app" / "MeScreen.kt"
 
-EXPECTED_VERSION_NAME = "0.1.5"
-EXPECTED_VERSION_CODE = "6"
-EXPECTED_RELEASE_TITLE = "v0.1.5 — 晚打卡和校园查询"
+EXPECTED_VERSION_NAME = "0.1.6"
+EXPECTED_VERSION_CODE = "7"
+EXPECTED_RELEASE_TITLE = "v0.1.6 — 课表多学期与滑动优化、新图标与体验升级"
 # 正文定稿。文件末尾那一个换行不属于正文。
 EXPECTED_RELEASE_BODY = (
-    "1. 新增晚打卡。首页有单独的开关，需要自己打开。"
-    "它只在当晚的晚打卡时段内，用你选定的校内位置提交一次。\n"
-    "2. 首页可以查校车、空教室、成绩和校历。登录后读取；没网时可以看上次保存的结果。\n"
-    "3. 教学楼坐标可以自己改。\n"
-    "4. 关于页可以检查更新、上报问题，外观也可以换成深色。\n"
+    "1. 课表现在可以切换和预览多个学期；不是本周的课可以一键隐藏；顶部能按周次直接跳到某一周，也能一键回到本周；左右翻周和切换页面更跟手。\n"
+    "2. 更换了新的红底白色应用图标。\n"
+    "3. 空闲教室页改成搜索优先：可以收藏常用教室、按条件筛选，楼栋卡片也更简洁。\n"
+    "4. 晚打卡的固定提醒更准时（21:30 唤醒），并修复了时段查询返回异常时被误判为「今天没有时段」而跳过的问题。\n"
+    "5. 关于页与检查更新：检查失败后不再锁住一天，可以直接重试并看到失败原因；有新版本时「我的 → 关于」会显示提示；长说明弹窗可以滚动，还能复制下载链接。\n"
     "\n"
-    "这是新应用「民大,Hehe」，不能直接盖住以前的「SWUN 签到验证」。"
-    "两个可以同时留在手机上，登录和课表不会带过来，需要重新登录。\n"
-    "\n"
-    "如果手机里已经有「民大,Hehe」的测试包，要先卸载再装这个正式包。"
-    "两套签名不一样，直接覆盖装不上。卸载会清掉测试包里的登录和课表。"
+    "调试包与正式包签名不同，调试包不能直接覆盖成正式包，需要先卸载调试包再安装（卸载会清掉调试包里的登录和课表）。之前装的 v0.1.5 正式包可以直接覆盖升级。"
 )
 
 # 开发期的版本号：出现在正式版里就是没收敛干净。
@@ -64,7 +60,7 @@ _VERSION_CODE = re.compile(r"versionCode\s*=\s*([0-9]+)")
 
 
 def version_problems(gradle_source: str) -> list[str]:
-    """build.gradle.kts 里的版本口径必须精确是 0.1.5 / 6。
+    """build.gradle.kts 里的版本口径必须精确是 0.1.6 / 7。
 
     先剥注释（`//` 与 `/* */`）：把 `versionName = "0.1.3"` 写进注释里只是说明，
     不是口径；反过来，注释里留一句旧版本号也不该把守门判红（那会让维护者去删注释，
@@ -87,7 +83,7 @@ def version_problems(gradle_source: str) -> list[str]:
 
 
 def announcement_problems(source: str) -> list[str]:
-    """发布公告记录必须是 0.1.5 的标题和正文，不多一个换行。
+    """发布公告记录必须是 0.1.6 的标题和正文，不多一个换行。
 
     手机对话框不渲染标记，所以正文就是定稿原文。标题用全角破折号，
     两侧各一个空格。
@@ -105,7 +101,7 @@ def announcement_problems(source: str) -> list[str]:
         problems.append(
             "发布公告标题应当是 %r，实际 %r" % (EXPECTED_RELEASE_TITLE, title))
     if body != EXPECTED_RELEASE_BODY:
-        problems.append("发布公告正文与 0.1.5 定稿不一致")
+        problems.append("发布公告正文与 0.1.6 定稿不一致")
     return problems
 
 
@@ -203,7 +199,7 @@ def _read(path: Path, hint: str) -> str:
 # 正向契约
 # ---------------------------------------------------------------------------
 
-def test_版本号是0_1_5且构建号为6():
+def test_版本号是0_1_6且构建号为7():
     problems = version_problems(_read(APP_GRADLE, "app/build.gradle.kts"))
     assert problems == [], "\n".join(problems)
 
@@ -217,7 +213,7 @@ def _release_manifest():
     return release_manifest
 
 
-def test_发布公告是0_1_5定稿():
+def test_发布公告是0_1_6定稿():
     problems = announcement_problems(_read(ANNOUNCEMENT, "release/announcement.json"))
     assert problems == [], "\n".join(problems)
 
@@ -227,17 +223,17 @@ def test_更新清单的说明就是公告正文():
     prepared = mod.assemble_release(
         _read(APP_GRADLE, "app/build.gradle.kts"),
         _read(ANNOUNCEMENT, "release/announcement.json"),
-        "v0.1.5",
+        "v0.1.6",
     )
-    assert prepared["versionCode"] == 6
-    assert prepared["versionName"] == "0.1.5"
+    assert prepared["versionCode"] == 7
+    assert prepared["versionName"] == "0.1.6"
     assert prepared["notes"] == EXPECTED_RELEASE_BODY
     assert prepared["title"] == EXPECTED_RELEASE_TITLE
     assert prepared["pageUrl"] == (
-        "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.1.5"
+        "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.1.6"
     )
-    assert prepared["apkName"] == "hehe-mingda-v0.1.5.apk"
-    assert "\n\n这是新应用" in prepared["notes"]
+    assert prepared["apkName"] == "hehe-mingda-v0.1.6.apk"
+    assert "v0.1.5 正式包可以直接覆盖升级" in prepared["notes"]
 
 
 def test_发布流程用公告并且是正式版():
@@ -254,7 +250,7 @@ def test_标签与版本不一致时不发布():
         mod.assemble_release(
             _read(APP_GRADLE, "app/build.gradle.kts"),
             _read(ANNOUNCEMENT, "release/announcement.json"),
-            "v0.1.4",
+            "v0.1.5",
         )
 
 
@@ -266,7 +262,7 @@ def test_公告正文为空白时不发布():
         mod.assemble_release(
             _read(APP_GRADLE, "app/build.gradle.kts"),
             json.dumps(record, ensure_ascii=False),
-            "v0.1.5",
+            "v0.1.6",
         )
 
 
@@ -280,7 +276,7 @@ def test_换一份公告时清单和发布正文一起换(tmp_path: Path):
         tmp_path,
         _read(APP_GRADLE, "app/build.gradle.kts"),
         injected,
-        "v0.1.5",
+        "v0.1.6",
     )
     manifest = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
     body = (tmp_path / "release-body.txt").read_text(encoding="utf-8")
@@ -288,9 +284,9 @@ def test_换一份公告时清单和发布正文一起换(tmp_path: Path):
     assert manifest["notes"] == record["body"]
     assert body == record["body"]
     assert manifest["notes"] != EXPECTED_RELEASE_BODY
-    assert manifest["versionCode"] == 6
+    assert manifest["versionCode"] == 7
     assert manifest["pageUrl"] == (
-        "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.1.5"
+        "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.1.6"
     )
 
 
@@ -305,22 +301,22 @@ def test_版本注释不会变成发布口径():
     announcement = _read(ANNOUNCEMENT, "release/announcement.json")
     real = _read(APP_GRADLE, "app/build.gradle.kts")
     samples = (
-        '// versionName = "0.1.4"\n// versionCode = 5\n' + real,
-        '/* versionName = "0.1.4"\nversionCode = 5 */\n' + real,
+        '// versionName = "0.1.5"\n// versionCode = 6\n' + real,
+        '/* versionName = "0.1.5"\nversionCode = 6 */\n' + real,
         real.replace(
-            'versionName = "0.1.5"',
-            'versionName = "0.1.5 // 说明"',
+            'versionName = "0.1.6"',
+            'versionName = "0.1.6 // 说明"',
             1,
         ),
     )
     for gradle in samples:
-        if 'versionName = "0.1.5 // 说明"' in gradle:
-            prepared = mod.assemble_release(gradle, announcement, "v0.1.5 // 说明")
-            assert prepared["versionName"] == "0.1.5 // 说明"
+        if 'versionName = "0.1.6 // 说明"' in gradle:
+            prepared = mod.assemble_release(gradle, announcement, "v0.1.6 // 说明")
+            assert prepared["versionName"] == "0.1.6 // 说明"
             continue
-        prepared = mod.assemble_release(gradle, announcement, "v0.1.5")
-        assert prepared["versionName"] == "0.1.5", gradle[:80]
-        assert prepared["versionCode"] == 6
+        prepared = mod.assemble_release(gradle, announcement, "v0.1.6")
+        assert prepared["versionName"] == "0.1.6", gradle[:80]
+        assert prepared["versionCode"] == 7
 
 
 def test_公告不是对象或不是JSON时拒绝():
@@ -332,15 +328,15 @@ def test_版本或公告坏掉时发布失败且原因不同():
     mod = _release_manifest()
     gradle = _read(APP_GRADLE, "app/build.gradle.kts")
     announcement = _read(ANNOUNCEMENT, "release/announcement.json")
-    two_codes = gradle.replace("versionCode = 6", "versionCode = 6\n        versionCode = 7", 1)
-    no_name = gradle.replace('versionName = "0.1.5"', "versionLabel = \"0.1.5\"", 1)
+    two_codes = gradle.replace("versionCode = 7", "versionCode = 7\n        versionCode = 8", 1)
+    no_name = gradle.replace('versionName = "0.1.6"', "versionLabel = \"0.1.6\"", 1)
     blank_title = json.dumps({"title": "  ", "body": EXPECTED_RELEASE_BODY}, ensure_ascii=False)
     cases = (
-        (two_codes, announcement, "v0.1.5", "versionCode"),
-        (no_name, announcement, "v0.1.5", "versionName"),
-        (gradle, "{", "v0.1.5", "JSON"),
-        (gradle, "[1]", "v0.1.5", "标题和正文"),
-        (gradle, blank_title, "v0.1.5", "标题为空"),
+        (two_codes, announcement, "v0.1.6", "versionCode"),
+        (no_name, announcement, "v0.1.6", "versionName"),
+        (gradle, "{", "v0.1.6", "JSON"),
+        (gradle, "[1]", "v0.1.6", "标题和正文"),
+        (gradle, blank_title, "v0.1.6", "标题为空"),
     )
     for gradle_text, announcement_text, tag, expected in cases:
         with pytest.raises(SystemExit, match=expected):
@@ -495,7 +491,7 @@ def test_守门能抓到页脚写死应用名不再引用真源():
 
 def test_守门能抓到公告正文被改一字():
     source = _read(ANNOUNCEMENT, "release/announcement.json")
-    drifted = source.replace("教学楼坐标可以自己改", "教学楼坐标覆盖可以自己改", 1)
+    drifted = source.replace("更换了新的红底白色应用图标", "更换了全新的红底白色应用图标", 1)
     assert drifted != source, "坏样本没有改到任何字符，红证明本身失效"
     problems = announcement_problems(drifted)
     assert problems, "公告正文改一字居然没被抓到"
@@ -510,7 +506,7 @@ def test_守门能抓到公告正文为空():
 
 def test_守门能抓到公告标题被换掉():
     source = _read(ANNOUNCEMENT, "release/announcement.json")
-    drifted = source.replace(EXPECTED_RELEASE_TITLE, "v0.1.5", 1)
+    drifted = source.replace(EXPECTED_RELEASE_TITLE, "v0.1.6", 1)
     assert drifted != source
     problems = announcement_problems(drifted)
     assert any("标题" in p for p in problems), problems
@@ -518,7 +514,7 @@ def test_守门能抓到公告标题被换掉():
 
 def test_守门能抓到版本号被改回开发期():
     source = _read(APP_GRADLE, "app/build.gradle.kts")
-    drifted = source.replace('versionName = "0.1.5"', 'versionName = "3.10.2"', 1)
+    drifted = source.replace('versionName = "0.1.6"', 'versionName = "3.10.2"', 1)
     assert drifted != source, "坏样本没有改到任何字符，红证明本身失效"
     problems = version_problems(drifted)
     assert problems, "版本号改回 3.10.2 居然没被抓到"
@@ -527,21 +523,21 @@ def test_守门能抓到版本号被改回开发期():
 
 def test_守门能抓到构建号被加一():
     source = _read(APP_GRADLE, "app/build.gradle.kts")
-    drifted = source.replace("versionCode = 6", "versionCode = 7", 1)
+    drifted = source.replace("versionCode = 7", "versionCode = 8", 1)
     assert drifted != source
     problems = version_problems(drifted)
     assert problems, "构建号被改居然没抓到"
 
 
 def test_守门能抓到版本号停在上一版():
-    """0.1.4 / versionCode 5 是上一发布口径，留在 0.1.5 包里必须红。"""
+    """0.1.5 / versionCode 6 是上一发布口径，留在 0.1.6 包里必须红。"""
     source = _read(APP_GRADLE, "app/build.gradle.kts")
-    drifted = source.replace('versionName = "0.1.5"', 'versionName = "0.1.4"', 1)
-    drifted = drifted.replace("versionCode = 6", "versionCode = 5", 1)
+    drifted = source.replace('versionName = "0.1.6"', 'versionName = "0.1.5"', 1)
+    drifted = drifted.replace("versionCode = 7", "versionCode = 6", 1)
     assert drifted != source
     problems = version_problems(drifted)
-    assert problems, "退回 0.1.4 / 5 居然没被抓到"
-    assert any("0.1.5" in p or "versionName" in p for p in problems), problems
+    assert problems, "退回 0.1.5 / 6 居然没被抓到"
+    assert any("0.1.6" in p or "versionName" in p for p in problems), problems
     assert any("versionCode" in p for p in problems), problems
 
 
@@ -589,7 +585,7 @@ def test_注释里的开发期版本号不算写死():
     维护者只能去删注释 —— 那不是守门该做的事。
     """
     clean = (
-        "// 上一版这里是 3.10.2，已收敛为 0.1.4\n"
+        "// 上一版这里是 3.10.2，已收敛为 0.1.5\n"
         "/* 3.11.4 是开发期末尾的版本 */\n"
         "versionName = BuildConfig.VERSION_NAME,\n"
     )
@@ -599,14 +595,14 @@ def test_注释里的开发期版本号不算写死():
 def test_build_gradle注释里的版本号不算口径():
     """`version_problems` 同样剥注释：注释里的旧版本号不是口径。
 
-    上一发布口径 0.1.4 / 5 写在注释里只是说明，不能把 0.1.5 判红，
+    上一发布口径 0.1.5 / 6 写在注释里只是说明，不能把 0.1.6 判红，
     也不能被当成第二次真赋值而放行。
     """
     source = _read(APP_GRADLE, "app/build.gradle.kts")
     sourced = source + (
         '\n// versionName = "3.10.2"\n'
-        '// versionName = "0.1.4"\n'
-        '// versionCode = 5\n'
+        '// versionName = "0.1.5"\n'
+        '// versionCode = 6\n'
     )
     assert version_problems(sourced) == [], version_problems(sourced)
 
@@ -615,8 +611,8 @@ def test_守门能抓到gradle真版本号变成两次():
     """剥注释没把真口径一起剥掉：真写两次仍然必须红。"""
     source = _read(APP_GRADLE, "app/build.gradle.kts")
     drifted = source.replace(
-        'versionName = "0.1.5"',
-        'versionName = "0.1.5"\n        versionName = "0.1.5"',
+        'versionName = "0.1.6"',
+        'versionName = "0.1.6"\n        versionName = "0.1.6"',
         1,
     )
     assert drifted != source

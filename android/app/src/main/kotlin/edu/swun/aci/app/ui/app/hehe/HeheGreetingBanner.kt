@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,18 +30,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import edu.swun.aci.app.ui.app.AppColors
 import java.time.LocalTime
 
 /**
  * 「我的」顶部时段小语录条：20dp 小脸 + 当前时段文案 + 轻点「换一句」。
  *
- * 纯本地时间与文案，不联网、不挂常驻 ticker。
+ * 纯本地时间与文案，不联网、不挂常驻 ticker；只在首次进入与 ON_RESUME 时重新对表。
  */
 @Composable
 fun HeheGreetingBanner(modifier: Modifier = Modifier) {
-    val nowTime = remember { LocalTime.now() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val initialNow = remember { LocalTime.now() }
+    var nowTime by remember { mutableStateOf(initialNow) }
+    var greetingSlot by rememberSaveable { mutableStateOf(HeheFunCopy.slotFor(initialNow)) }
     var greetingIndex by rememberSaveable { mutableStateOf(0) }
+    fun refreshClock() {
+        val current = LocalTime.now()
+        val cursor = HeheFunCopy.greetingCursorFor(greetingSlot, current, greetingIndex)
+        greetingSlot = cursor.slot
+        greetingIndex = cursor.index
+        nowTime = current
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshClock()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { refreshClock() }
     val greeting = HeheFunCopy.greetingFor(nowTime, greetingIndex)
     Row(
         modifier = modifier

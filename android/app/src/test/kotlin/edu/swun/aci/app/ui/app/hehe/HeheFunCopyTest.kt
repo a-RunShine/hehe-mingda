@@ -59,4 +59,31 @@ class HeheFunCopyTest {
         assertEquals(lines.size, visited.distinct().size)
         assertEquals(0, index)
     }
+
+    @Test
+    fun `重新对表同一时段保留索引跨时段归零`() {
+        val sameSlot = HeheFunCopy.greetingCursorFor(
+            previousSlot = HeheTimeSlot.LATE_CHECKIN,
+            currentTime = LocalTime.of(21, 45),
+            currentIndex = 2,
+        )
+        assertEquals(HeheTimeSlot.LATE_CHECKIN, sameSlot.slot)
+        assertEquals(2, sameSlot.index)
+
+        val crossed = HeheFunCopy.greetingCursorFor(
+            previousSlot = HeheTimeSlot.LATE_CHECKIN,
+            currentTime = LocalTime.of(22, 30),
+            currentIndex = 2,
+        )
+        assertEquals(HeheTimeSlot.LATE_NIGHT, crossed.slot)
+        assertEquals(0, crossed.index)
+
+        val morning = HeheFunCopy.greetingCursorFor(
+            previousSlot = HeheTimeSlot.LATE_NIGHT,
+            currentTime = LocalTime.of(8, 30),
+            currentIndex = 1,
+        )
+        assertEquals(HeheTimeSlot.MORNING, morning.slot)
+        assertEquals(0, morning.index)
+    }
 }

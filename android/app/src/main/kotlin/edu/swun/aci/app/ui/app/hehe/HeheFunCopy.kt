@@ -13,6 +13,12 @@ enum class HeheTimeSlot {
     LATE_NIGHT,
 }
 
+/** 时段小语录当前指针：所在时段 + 该时段内用户翻到的句子索引。 */
+data class HeheGreetingCursor(
+    val slot: HeheTimeSlot,
+    val index: Int,
+)
+
 /**
  * 民大时段小语录的纯文案表。
  *
@@ -81,5 +87,20 @@ object HeheFunCopy {
     fun nextGreetingIndex(time: LocalTime, currentIndex: Int): Int {
         val size = lines.getValue(slotFor(time)).size
         return (Math.floorMod(currentIndex, size) + 1) % size
+    }
+
+    /**
+     * 重新对表后的语录指针：跨时段归零回第一句，同一时段保留用户手动「换一句」的索引。
+     */
+    fun greetingCursorFor(
+        previousSlot: HeheTimeSlot,
+        currentTime: LocalTime,
+        currentIndex: Int,
+    ): HeheGreetingCursor {
+        val slot = slotFor(currentTime)
+        return HeheGreetingCursor(
+            slot = slot,
+            index = if (slot == previousSlot) currentIndex else 0,
+        )
     }
 }

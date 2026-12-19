@@ -515,10 +515,19 @@ fun AppRoot(
 
     // 签到失败投影（#223）：首页 hero 与课表行各自读同一份事实，浮窗的打开与
     // 打开期间的内容更新都在这里统一处理，切换页面也不会留下不更新的卡片。
-    val signFailureNow by produceState(initialValue = System.currentTimeMillis()) {
+    //
+    // 时间只在「下一条失败到期」的边界上推进：没有待处理失败、或都没到期时协程挂起，
+    // 不再每秒更新一次根部状态。以前 AppRoot 每秒重组一次，会把课表页整棵树连根重算
+    // （空闲与滑动期间每秒 3 页重组）。到期边界一到仍会立刻重算，过期行照常消失。
+    val signFailureNow by produceState(
+        initialValue = System.currentTimeMillis(),
+        key1 = state.home.signFailures,
+    ) {
         while (true) {
-            value = System.currentTimeMillis()
-            delay(1_000)
+            val now = System.currentTimeMillis()
+            value = now
+            val nextExpiry = nextSignFailureExpiry(state.home.signFailures, now) ?: break
+            delay(maxOf(1L, nextExpiry - now))
         }
     }
     val signFailure = remember(state.home.signFailures, signFailureNow, state.home.duty?.blocked) {
@@ -545,29 +554,89 @@ fun AppRoot(
     // 失败列表插入动画的基线（#240）：这张卡片上次展示的行。新行靠它识别，
     // 卡片关掉后清空，下次打开不重播开卡动画。
     val signFailureRowsBaseline = remember { mutableStateOf<List<SignFailureRow>>(emptyList()) }
+    // 入口回调读取最新的投影而不是把投影本身当捕获值：回调引用稳定，传给
+    // ScheduleScreen 才不会因为父级重组换实例而击穿 skipping。
+    val latestSignFailure = rememberUpdatedState(signFailure)
+    val latestHomeFailureActions = rememberUpdatedState(actions)
     val showSignFailureEntry: (PopupTrigger?, PopupEntry, SignFailurePopupSource) -> Unit =
-        { trigger, entry, source ->
-            // 打开时以当前列表为基线：已经积累的多条直接作为一张列表出现，不自己一行行展开。
-            val rows = signFailure.list.rows
-            signFailureRowsBaseline.value = rows
-            signFailureRequest(
-                projection = signFailure,
-                trigger = trigger,
-                entry = entry,
-                onAction = dispatchSignFailure,
-                listDiff = SignFailureListDiff.baseline(rows),
-                onReportIssue = { report ->
-                    popups.dismiss(SIGN_FAILURE_CARD_ID)
-                    actions.onReportIssue(report)
-                },
-            )?.let { request ->
-                popups.show(request)
-                // #264：事件跟触发来源一起发，验收脚本只认 trigger=debug 证明是指令打开的。
-                AcceptanceLog.event("popup_opened", "trigger=" + source.wire)
+        remember(popups, dispatchSignFailure) {
+            { trigger, entry, source ->
+                // 打开时以当前列表为基线：已经积累的多条直接作为一张列表出现，不自己一行行展开。
+                val projection = latestSignFailure.value
+                val rows = projection.list.rows
+                val homeActions = latestHomeFailureActions.value
+                signFailureRowsBaseline.value = rows
+                signFailureRequest(
+                    projection = projection,
+                    trigger = trigger,
+                    entry = entry,
+                    onAction = dispatchSignFailure,
+                    listDiff = SignFailureListDiff.baseline(rows),
+                    onReportIssue = { report ->
+                        popups.dismiss(SIGN_FAILURE_CARD_ID)
+                        homeActions.onReportIssue(report)
+                    },
+                )?.let { request ->
+                    popups.show(request)
+                    // #264：事件跟触发来源一起发，验收脚本只认 trigger=debug 证明是指令打开的。
+                    AcceptanceLog.event("popup_opened", "trigger=" + source.wire)
+                }
             }
         }
-    val showSignFailures: (PopupTrigger) -> Unit = { trigger ->
-        showSignFailureEntry(trigger, PopupEntry.VISIBLE_TRIGGER, SignFailurePopupSource.USER)
+    val showSignFailures: (PopupTrigger) -> Unit = remember(showSignFailureEntry) {
+        { trigger ->
+            showSignFailureEntry(trigger, PopupEntry.VISIBLE_TRIGGER, SignFailurePopupSource.USER)
+        }
+    }
+    // 传给课表的回调在根部就 remember 成稳定引用：AppRoot 因任何无关状态重组时，
+    // ScheduleScreen 拿到的回调实例不变，Compose 才能跳过整页重组。
+    val latestRootState = rememberUpdatedState(state)
+    val onScheduleWeekChange: (Int) -> Unit = remember(actions) {
+        { week ->
+            val s = latestRootState.value
+            if (browsingTermIdOf(s.browsing) != null) {
+                actions.onBrowsingWeekChange(week)
+            } else {
+                actions.onWeekChange(week)
+            }
+        }
+    }
+    val onScheduleJumpToday: () -> Unit = remember(actions) {
+        { actions.onWeekChange(latestRootState.value.currentWeek) }
+    }
+    val onScheduleOpenEmptyRooms: () -> Unit = remember(meNav) {
+        { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) }
+    }
+    val onScheduleOpenCourse: (edu.swun.aci.signer.CourseScheduleItem, FocusRequester?) -> Unit =
+        remember(actions) {
+            { course, focus -> actions.onOpenCourse(course, focus) }
+        }
+    val onScheduleOpenTermPicker: () -> Unit = remember(actions, popups) {
+        {
+            val s = latestRootState.value
+            actions.onRefreshTermCatalog()
+            popups.show(
+                scheduleTermPickerRequest(
+                    choices = s.termChoices,
+                    browsing = s.browsing,
+                    activeTermId = s.activeTermId,
+                    onSelect = { termId ->
+                        popups.dismiss("schedule.term-picker")
+                        actions.onSelectTerm(termId)
+                    },
+                    onRefresh = {
+                        popups.dismiss("schedule.term-picker")
+                        actions.onRefreshScheduleTerm()
+                    },
+                ),
+            )
+        }
+    }
+    val onScheduleReturnActiveTerm: () -> Unit = remember(actions) {
+        { actions.onSelectTerm(latestRootState.value.activeTermId) }
+    }
+    val onScheduleToggleHideNonCurrentWeek: () -> Unit = remember(actions) {
+        { actions.onToggleHideNonCurrentWeek() }
     }
     // 通知深链（#224）/ debug 指令（#264）：失败事实读完后展开；全部已解决/过期只提示「已补签成功」。
     LaunchedEffect(pendingSignFailureOpen, state.home.signFailuresLoaded) {
@@ -794,37 +863,18 @@ fun AppRoot(
                                             termName = screenTermName,
                                             days = if (state.showWeekend) 7 else 5,
                                             hideNonCurrentWeek = state.hideNonCurrentWeek,
-                                            onToggleHideNonCurrentWeek = actions::onToggleHideNonCurrentWeek,
+                                            onToggleHideNonCurrentWeek = onScheduleToggleHideNonCurrentWeek,
                                             // 预览别的学期时由 ScheduleScreen 按 isPreviewingOtherTerm 隐藏实时「没签上」徽标。
                                             failureRows = signFailure.list.rows,
                                             onOpenSignFailures = showSignFailures,
-                                            onWeekChange = { week ->
-                                                if (previewing) actions.onBrowsingWeekChange(week) else actions.onWeekChange(week)
-                                            },
-                                            onJumpToday = { actions.onWeekChange(state.currentWeek) },
-                                            onOpenCourse = actions::onOpenCourse,
-                                            onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
+                                            onWeekChange = onScheduleWeekChange,
+                                            onJumpToday = onScheduleJumpToday,
+                                            onOpenCourse = onScheduleOpenCourse,
+                                            onOpenEmptyRooms = onScheduleOpenEmptyRooms,
                                             browsingTermName = if (previewing) screenTermName else null,
                                             isPreviewingOtherTerm = previewing,
-                                            onOpenTermPicker = {
-                                                actions.onRefreshTermCatalog()
-                                                popups.show(
-                                                    scheduleTermPickerRequest(
-                                                        choices = state.termChoices,
-                                                        browsing = state.browsing,
-                                                        activeTermId = state.activeTermId,
-                                                        onSelect = { termId ->
-                                                            popups.dismiss("schedule.term-picker")
-                                                            actions.onSelectTerm(termId)
-                                                        },
-                                                        onRefresh = {
-                                                            popups.dismiss("schedule.term-picker")
-                                                            actions.onRefreshScheduleTerm()
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                            onReturnActiveTerm = { actions.onSelectTerm(state.activeTermId) },
+                                            onOpenTermPicker = onScheduleOpenTermPicker,
+                                            onReturnActiveTerm = onScheduleReturnActiveTerm,
                                         )
                                     }
                                     MainTab.ME -> MeScreen(

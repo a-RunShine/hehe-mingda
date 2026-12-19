@@ -299,6 +299,19 @@ object SignFailureListPolicy {
  *
  * 阻塞判断直接从调用方已有的 `DutyStatus` 结果传入，不另造一套。
  */
+/**
+ * 下一条待处理失败的到期时刻（毫秒）；没有还能过期的记录时返回 null。
+ *
+ * 签到失败投影只在事实变化或跨越到期边界时才会变：根部据此安排下一次重算，
+ * 不再每秒读一次墙钟（见 AppRoot 的 `signFailureNow` 边界 ticker）。
+ * 只算 `OPEN` 且未过期、非手动测试的记录，和 [SignFailureProjector.project] 的过滤口径一致。
+ */
+fun nextSignFailureExpiry(failures: List<SignFailure>, nowEpochMillis: Long): Long? = failures
+    .asSequence()
+    .filter { it.source != SignFailureSource.MANUAL_TEST }
+    .filter { it.isOpenAt(nowEpochMillis) }
+    .minOfOrNull { it.expiresAtEpochMillis }
+
 object SignFailurePromptPolicy {
 
     fun pendingActivityIds(

@@ -3,10 +3,12 @@ package edu.swun.aci.app.ui.app
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.ScheduleGridPlanner
 import edu.swun.aci.signer.SemesterSchedule
+import java.time.LocalDate
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -350,4 +352,89 @@ class ScheduleWeekMotionTest {
         val last = weekTurnBoundary(position = 18f, minWeek = 1, maxWeek = 18)
         assertEquals(WeekTurnBoundary(lowerWeek = 18, upperWeek = 18, rolling = false), last)
     }
+
+    @Test
+    fun `每页周一日期按自身周次算与锚点平移等价（1 到 20 周）`() {
+        val today = LocalDate.of(2026, 12, 3)
+        val todayIndex = 4
+        val currentWeek = 12
+        for (viewedWeek in 1..20) {
+            val anchor = weekMonday(today, todayIndex, currentWeek, viewedWeek)
+            for (pageWeek in 1..20) {
+                assertEquals(
+                    "查看第 $viewedWeek 周时第 $pageWeek 页的周一应与锚点平移一致",
+                    anchor.plusWeeks((pageWeek - viewedWeek).toLong()),
+                    weekMonday(today, todayIndex, currentWeek, pageWeek),
+                )
+            }
+        }
+        // 跨年边界：第 1 周或更早的页面落回上一年也不出错。
+        assertEquals(
+            LocalDate.of(2025, 12, 29),
+            weekMonday(LocalDate.of(2026, 1, 7), todayIndex = 3, currentWeek = 2, displayWeek = 1),
+        )
+    }
+
+    @Test
+    fun `整学期布置计划按周复用同一份课块并只解析一次`() {
+        val semester = SemesterSchedule(
+            theorySchedule = listOf(
+                course("本周课", day = 1, start = "1", end = "2", weeks = "1-16周"),
+                course("稍后课", day = 3, start = "3", end = "4", weeks = "10-16周"),
+            ),
+        )
+        val plan = ScheduleGridPlanner.plan(semester, days = 7)
+        val week1 = plan.blocks(1)
+        val week10 = plan.blocks(10)
+        assertEquals(week1, ScheduleGridPlanner.blocks(semester, week = 1, days = 7))
+        assertEquals(week10, ScheduleGridPlanner.blocks(semester, week = 10, days = 7))
+        // 同一周的多次调用复用同一列表实例，页重组不重新分配。
+        assertSame("同一周应复用同一份课块", week1, plan.blocks(1))
+        assertSame(week10, plan.blocks(10))
+        assertTrue(ScheduleGridPlanner.plan(null).blocks(1).isEmpty())
+    }
+
+    @Test
+    fun `淡化色槽与整块半透明叠在格子底上等价`() {
+        val tone = AppColors.CourseTones.tones.first()
+        val base = AppColors.Cell
+        val tone0 = tone
+        val faded = fadeCourseTone(tone0, base, alpha = 0.45f)
+        fun blend(c: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color =
+            androidx.compose.ui.graphics.Color(
+                red = c.red * 0.45f + base.red * 0.55f,
+                green = c.green * 0.45f + base.green * 0.55f,
+                blue = c.blue * 0.45f + base.blue * 0.55f,
+                alpha = 1f,
+            )
+        assertEquals(blend(tone0.background), faded.background)
+        assertEquals(blend(tone0.ink), faded.ink)
+        assertEquals(blend(tone0.footer), faded.footer)
+        assertEquals(blend(tone0.border), faded.border)
+        assertEquals(1f, faded.background.alpha, 0.0001f)
+        // 透明度夹到 0..1：1 时就是原色槽，0 时就是格子底。
+        assertEquals(tone0.background, fadeCourseTone(tone0, base, alpha = 1f).background)
+        assertEquals(base, fadeCourseTone(tone0, base, alpha = 0f).background)
+    }
+
+    @Test
+    fun `下一条失败到期边界只取未过期且非手动测试的记录`() {
+        val now = 1_000L
+        val open = signFailure("a", expiresAt = 5_000L)
+        val later = signFailure("b", expiresAt = 9_000L)
+        val expired = signFailure("c", expiresAt = 500L)
+        assertEquals(5_000L, nextSignFailureExpiry(listOf(later, open, expired), now))
+        assertEquals(null, nextSignFailureExpiry(listOf(expired), now))
+        assertEquals(null, nextSignFailureExpiry(emptyList(), now))
+    }
+
+    private fun signFailure(id: String, expiresAt: Long) = edu.swun.aci.signer.SignFailure(
+        activityId = id,
+        courseName = "测试课",
+        roomName = "BX-202",
+        courseTime = "08:30-10:05",
+        occurredAtEpochMillis = 100L,
+        expiresAtEpochMillis = expiresAt,
+        reason = edu.swun.aci.signer.SignFailureReason.OUT_OF_SCOPE,
+    )
 }

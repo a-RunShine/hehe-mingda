@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -66,6 +67,7 @@ import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
@@ -145,13 +147,16 @@ fun EmptyRoomsPage(
 
     var request by remember { mutableStateOf(LoadRequest(id = 0, forceRefresh = false)) }
     var loading by remember { mutableStateOf(true) }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var readout by remember { mutableStateOf<Readout<EmptyRoomBoard>?>(null) }
     var verifying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val popups = LocalPopupController.current
 
-    fun reload(forceRefresh: Boolean) {
+    fun reload(forceRefresh: Boolean, fromPull: Boolean = false) {
         // 同一帧内先切到骨架屏：否则条件变化后、effect 启动前会闪一下旧数据。
+        // 只有用户主动下拉才显示下拉指示器，筛选 / 切节次触发的 reload 立即收起。
+        pullRefreshing = fromPull
         loading = true
         request = LoadRequest(request.id + 1, forceRefresh)
     }
@@ -207,6 +212,7 @@ fun EmptyRoomsPage(
         if (remaining > 0) delay(remaining)
         readout = result
         loading = false
+        pullRefreshing = false
     }
 
     val currentQuery = EmptyRoomQuery(campus, today.plusDays(dayOffset.toLong()), slot)
@@ -229,13 +235,9 @@ fun EmptyRoomsPage(
             ok = view is EmptyRoomsView.Content && (filteredCount ?: 1) > 0,
         )
 
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 32.dp),
-        ) {
+        val scrollState = rememberScrollState()
+        val reducedMotion = rememberReducedMotion()
+        val scrollContent: @Composable ColumnScope.() -> Unit = {
             if (view is EmptyRoomsView.Content && view.staleNote != null && view.refreshLabel != null) {
                 StaleBanner(
                     note = view.staleNote,
@@ -411,6 +413,31 @@ fun EmptyRoomsPage(
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp),
+            )
+        }
+        if (locate == null) {
+            HehePullToRefreshBox(
+                isRefreshing = pullRefreshing,
+                onRefresh = { reload(forceRefresh = true, fromPull = true) },
+                reducedMotion = reducedMotion,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(bottom = 32.dp),
+                    content = scrollContent,
+                )
+            }
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 32.dp),
+                content = scrollContent,
             )
         }
     }

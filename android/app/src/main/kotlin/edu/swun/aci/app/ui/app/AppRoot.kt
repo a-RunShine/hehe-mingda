@@ -191,14 +191,8 @@ data class AppUiState(
     val appearance: Appearance = Appearance.SYSTEM,
     /** 通知点击 / 「去验证」动作要求打开晚打卡详情（#355 / #356）。 */
     val lateCheckInOpen: Boolean = false,
-    /** 浏览学期状态（Spec #53 第一期）：Idle = 课表页显示在读学期。 */
-    val browsing: edu.swun.aci.app.data.BrowsingUiState = edu.swun.aci.app.data.BrowsingUiState.Idle,
-    /** 浏览学期的展示周次（与在读学期的 viewWeek 分开）。 */
-    val browsingWeek: Int = 1,
-    /** 学期切换弹层的可选学期目录。 */
-    val termChoices: List<edu.swun.aci.app.data.ScheduleTermChoice> = emptyList(),
-    /** 当前在读 / 值守学期代号（[edu.swun.aci.app.data.SemesterCache] 的 term）。 */
-    val activeTermId: String = "",
+    /** 多学期课表浏览状态（Spec #53）：Idle = 课表页显示在读学期。 */
+    val termBrowser: edu.swun.aci.app.data.TermBrowserState = edu.swun.aci.app.data.TermBrowserState(),
     /**
      * 系统分享进来的取件通知原文（#13）。只存在于本次前台，不写日志、不落盘；
      * 根部消费后由 MainActivity 清空。release 构建恒为 null。
@@ -596,7 +590,7 @@ fun AppRoot(
     val onScheduleWeekChange: (Int) -> Unit = remember(actions) {
         { week ->
             val s = latestRootState.value
-            if (browsingTermIdOf(s.browsing) != null) {
+            if (s.termBrowser.isPreviewing) {
                 actions.onBrowsingWeekChange(week)
             } else {
                 actions.onWeekChange(week)
@@ -623,9 +617,9 @@ fun AppRoot(
             actions.onRefreshTermCatalog()
             popups.show(
                 scheduleTermPickerRequest(
-                    choices = s.termChoices,
-                    browsing = s.browsing,
-                    activeTermId = s.activeTermId,
+                    choices = s.termBrowser.termChoices,
+                    browsing = s.termBrowser.browsing,
+                    activeTermId = s.termBrowser.activeTermId,
                     onSelect = { termId ->
                         popups.dismiss("schedule.term-picker")
                         actions.onSelectTerm(termId)
@@ -639,7 +633,7 @@ fun AppRoot(
         }
     }
     val onScheduleReturnActiveTerm: () -> Unit = remember(actions) {
-        { actions.onSelectTerm(latestRootState.value.activeTermId) }
+        { actions.onSelectTerm(latestRootState.value.termBrowser.activeTermId) }
     }
     val onScheduleToggleHideNonCurrentWeek: () -> Unit = remember(actions) {
         { actions.onToggleHideNonCurrentWeek() }
@@ -837,27 +831,21 @@ fun AppRoot(
                                         onResumeGuide = { guideResumeRequest++ },
                                     )
                                     MainTab.SCHEDULE -> {
-                                        val browsing = state.browsing
-                                        val previewedTermId = browsingTermIdOf(browsing)
-                                        val previewing = previewedTermId != null
-                                        val browsingLoaded = browsing as? edu.swun.aci.app.data.BrowsingUiState.Loaded
+                                        val tb = state.termBrowser
+                                        val previewing = tb.isPreviewing
+                                        val browsingLoaded = tb.loadedPreview
                                         val screenSemester = if (previewing) {
                                             browsingLoaded?.schedule
                                         } else {
                                             state.semester
                                         }
-                                        val screenWeek = if (previewing) state.browsingWeek else state.viewWeek
+                                        val screenWeek = if (previewing) tb.browsingWeek else state.viewWeek
                                         val screenMaxWeek = if (previewing) {
                                             browsingLoaded?.maxWeek ?: state.maxWeek
                                         } else {
                                             state.maxWeek
                                         }
-                                        val screenTermName = if (previewing) {
-                                            state.termChoices.firstOrNull { it.id == previewedTermId }?.label
-                                                ?: edu.swun.aci.app.data.ScheduleTermCatalog.labelFor(previewedTermId)
-                                        } else {
-                                            state.termName
-                                        }
+                                        val screenTermName = tb.screenTermName(state.termName)
                                         ScheduleScreen(
                                             semester = screenSemester,
                                             week = screenWeek.coerceIn(1, screenMaxWeek.coerceAtLeast(1)),
@@ -881,9 +869,7 @@ fun AppRoot(
                                             isPreviewingOtherTerm = previewing,
                                             onOpenTermPicker = onScheduleOpenTermPicker,
                                             onReturnActiveTerm = onScheduleReturnActiveTerm,
-                                            isRefreshing = state.syncing ||
-                                                (browsing as? edu.swun.aci.app.data.BrowsingUiState.Loading)
-                                                    ?.refreshing == true,
+                                            isRefreshing = state.syncing || tb.isRefreshingPreview,
                                             onRefresh = onScheduleRefresh,
                                         )
                                     }

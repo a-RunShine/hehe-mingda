@@ -508,20 +508,25 @@ class MainActivity : ComponentActivity() {
     private var annualFeeState by mutableStateOf(6000)
     /** 课表配置 · 显示周末（关掉就是 5 列，原型 `DCFG.weekend`）。 */
     private var showWeekendState by mutableStateOf(true)
-    /** 浏览学期状态（Spec #53 第一期）：Idle = 在读学期；其余只影响课表页预览。 */
-    private var browsingState by mutableStateOf<edu.swun.aci.app.data.BrowsingUiState>(
-        edu.swun.aci.app.data.BrowsingUiState.Idle,
-    )
-    /** 浏览学期的展示周次；与在读学期的 [viewWeek] 分开，互不覆盖。 */
-    private var browsingWeekState by mutableIntStateOf(1)
-    /** 在读 / 值守学期的代码（[SemesterCache] 里的 term；没有缓存时为空串）。 */
-    private var activeTermIdState by mutableStateOf("")
-    /** 学期切换弹层的可选学期目录（网关学期列表 + 在读学期 + 本地缓存学期）。 */
-    private var termChoicesState by mutableStateOf<List<edu.swun.aci.app.data.ScheduleTermChoice>>(emptyList())
-    /** 学期目录是否已从网关加载过（失败也记一次，弹层会退回本地目录）。 */
-    private var termCatalogLoaded by mutableStateOf(false)
-    /** 正在拉取的浏览学期协程：切学期 / 刷新时取消上一轮。 */
+    /** 多学期课表浏览状态（Spec #53）：Idle = 在读学期；其余只影响课表页预览。 */
+    private var termBrowserState by mutableStateOf(edu.swun.aci.app.data.TermBrowserState())
+    /** 正在拉取的浏览学期协程：切学期 / 刷新时协同取消上一轮。 */
     private var browsingJob: kotlinx.coroutines.Job? = null
+    private val termBrowser: edu.swun.aci.app.data.ScheduleTermBrowser by lazy {
+        edu.swun.aci.app.data.ScheduleTermBrowser(
+            store = browsingScheduleStore,
+            fetchSemester = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
+            fetchTermIds = {
+                withContext(Dispatchers.IO) {
+                    edu.swun.aci.app.data.GatewayScoreSource(
+                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                    ).fetchTerms().map { it.id }
+                }
+            },
+            onActiveRefresh = { appActions.onRefreshSemester() },
+            onStateChange = { termBrowserState = it },
+        )
+    }
     /** 课表配置 / 课表顶栏 · 隐藏非本周课程（默认显示）。 */
     private var hideNonCurrentWeekState by mutableStateOf(false)
     /** 洞察配置 · 统计天数（5 / 7，原型 `TCFG.days`）。 */
@@ -826,7 +831,7 @@ class MainActivity : ComponentActivity() {
             val cached = semesterCache.load()
             semesterState = cached?.schedule
             termNameState = cached?.term?.takeIf { it.isNotBlank() } ?: "本学期"
-            activeTermIdState = cached?.term.orEmpty()
+            termBrowser.syncActiveTerm(cached?.term.orEmpty(), termNameState)
             if (cached != null) {
                 // 缓存里的 week 是**同步当天**的原始周次。展示周只在 adoptSyncedWeek 里算一次。
                 val syncedOn = java.time.Instant.ofEpochMilli(cached.syncedAtEpochMillis)
@@ -845,7 +850,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: CorruptionException) {
             semesterState = null
             semesterExpiryState = null
-            activeTermIdState = ""
+            termBrowser.syncActiveTerm("", termNameState)
             clearSyncedWeek()
             lastSyncText = "课表缓存损坏，请重新同步"
             recordCorruption("读取整学期课表缓存", e)
@@ -956,8 +961,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onRefreshTermCatalog() {
-            termCatalogLoaded = false
-            refreshTermCatalog()
+            refreshTermCatalog(force = true)
         }
 
         override fun onSelectTerm(termId: String) {
@@ -969,11 +973,8 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onBrowsingWeekChange(week: Int) {
-            val maxWeek = when (val b = browsingState) {
-                is edu.swun.aci.app.data.BrowsingUiState.Loaded -> b.maxWeek
-                else -> maxWeekState
-            }
-            browsingWeekState = week.coerceIn(1, maxWeek.coerceAtLeast(1))
+            val maxWeek = termBrowserState.loadedPreview?.maxWeek ?: maxWeekState
+            termBrowser.setBrowsingWeek(week.coerceIn(1, maxWeek.coerceAtLeast(1)))
         }
 
         override fun onToggleHideNonCurrentWeek() {
@@ -1274,10 +1275,7 @@ class MainActivity : ComponentActivity() {
                             withContext(Dispatchers.IO) { courseMetaStore.clear() }
                             browsingJob?.cancel()
                             browsingJob = null
-                            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
-                            browsingWeekState = 1
-                            termChoicesState = emptyList()
-                            termCatalogLoaded = false
+                            termBrowser.clearOnAccountSwitch(clearActiveTerm = false)
                             clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
                             scoreReminderTermIdState = ""
@@ -1390,11 +1388,7 @@ class MainActivity : ComponentActivity() {
             }
             browsingJob?.cancel()
             browsingJob = null
-            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
-            browsingWeekState = 1
-            termChoicesState = emptyList()
-            termCatalogLoaded = false
-            activeTermIdState = ""
+            termBrowser.clearOnAccountSwitch(clearActiveTerm = true)
             semesterState = null
             snapshotState = null
             yesterdaySnapshotState = null
@@ -1657,88 +1651,25 @@ class MainActivity : ComponentActivity() {
             needsReentry = false,
         )
 
-    // ---- 浏览学期（Spec #53 第一期）----
+    // ---- 浏览学期（Spec #53）----
 
-    /**
-     * 刷新学期切换弹层的可选目录：网关学期列表 + 在读学期 + 本地已缓存浏览学期。
-     *
-     * 网关不可用时退回本地目录（至少有在读学期），不阻塞弹层展示。
-     */
-    private fun refreshTermCatalog() {
-        val activeId = activeTermIdState
-        val activeLabel = termNameState
-        val cached = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
-        termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
-            gatewayTermIds = emptyList(),
-            activeTermId = activeId,
-            activeTermLabel = activeLabel,
-            cachedTermIds = cached,
-        )
-        if (termCatalogLoaded) return
-        termCatalogLoaded = true
-        scope.launch {
-            val ids = try {
-                withContext(Dispatchers.IO) {
-                    edu.swun.aci.app.data.GatewayScoreSource(
-                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                    ).fetchTerms().map { it.id }
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                emptyList()
-            }
-            val cachedNow = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
-            termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
-                gatewayTermIds = ids,
-                activeTermId = activeTermIdState,
-                activeTermLabel = termNameState,
-                cachedTermIds = cachedNow,
-            )
-        }
+    private fun refreshTermCatalog(force: Boolean = false) {
+        scope.launch { termBrowser.refreshCatalog(termNameState, force = force) }
     }
 
-    /** 选择课表页要看的学期：在读学期 = 回到 Active；其它学期走浏览协调器。 */
     private fun selectScheduleTerm(termId: String) {
-        val term = termId.trim()
-        if (term.isEmpty() || term == activeTermIdState) {
-            browsingJob?.cancel()
-            browsingState = edu.swun.aci.app.data.BrowsingUiState.Idle
-            browsingWeekState = 1
-            return
-        }
         browsingJob?.cancel()
-        browsingWeekState = 1
         val maxWeek = maxWeekState.coerceIn(1, 30)
-        val coordinator = edu.swun.aci.app.data.ScheduleBrowsingCoordinator(
-            store = browsingScheduleStore,
-            fetch = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
-            publish = { browsingState = it },
-        )
         browsingJob = scope.launch {
-            coordinator.select(term, maxWeek, forceRefresh = false)
-            refreshTermChoicesWithCache()
+            termBrowser.selectTerm(termId, maxWeek, termNameState)
         }
     }
 
-    /** 「刷新该学期课表」：强制跳过浏览缓存重拉当前预览的学期（没有预览时拉在读学期）。 */
     private fun refreshScheduleTerm() {
-        val previewing = edu.swun.aci.app.ui.app.browsingTermIdOf(browsingState)
-        if (previewing == null) {
-            // 没有在浏览别的学期：刷新在读学期仍走既有早间同步链路（不改值守基线语义）。
-            appActions.onRefreshSemester()
-            return
-        }
         browsingJob?.cancel()
         val maxWeek = maxWeekState.coerceIn(1, 30)
-        val coordinator = edu.swun.aci.app.data.ScheduleBrowsingCoordinator(
-            store = browsingScheduleStore,
-            fetch = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
-            publish = { browsingState = it },
-        )
         browsingJob = scope.launch {
-            coordinator.select(previewing, maxWeek, forceRefresh = true)
-            refreshTermChoicesWithCache()
+            termBrowser.refreshTerm(maxWeek, termNameState)
         }
     }
 
@@ -1767,16 +1698,6 @@ class MainActivity : ComponentActivity() {
                 // 销毁失败不覆盖拉取结果。
             }
         }
-    }
-
-    private fun refreshTermChoicesWithCache() {
-        val cached = runCatching { browsingScheduleStore.cachedTerms() }.getOrDefault(emptyList())
-        termChoicesState = edu.swun.aci.app.data.ScheduleTermCatalog.choices(
-            gatewayTermIds = termChoicesState.map { it.id },
-            activeTermId = activeTermIdState,
-            activeTermLabel = termNameState,
-            cachedTermIds = cached,
-        )
     }
 
     /**
@@ -2075,10 +1996,7 @@ class MainActivity : ComponentActivity() {
                 guideCompleted = functionGuideStore.completedSteps,
                 appearance = appearanceState,
                 lateCheckInOpen = lateCheckInOpenRequested,
-                browsing = browsingState,
-                browsingWeek = browsingWeekState,
-                termChoices = termChoicesState,
-                activeTermId = activeTermIdState,
+                termBrowser = termBrowserState,
                 rooms = semesterState
                     ?.let { configState.roomRegistry().scanSemesterLocations(it) }
                     ?.let { edu.swun.aci.app.ui.app.MeRoomsFact.Scanned(it.matchedBuildings.size, it.unmatched.size) }

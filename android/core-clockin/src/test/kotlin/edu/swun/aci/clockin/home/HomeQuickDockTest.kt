@@ -95,18 +95,18 @@ class HomeQuickDockTest {
     }
 
     @Test
-    @DisplayName("一卡通是待接入占位，不发请求")
-    fun 一卡通占位() {
+    @DisplayName("一卡通入口可点且不发请求（取数在二级页）")
+    fun 一卡通入口可点() {
         val item = HomeQuickDock.project(HomeDockFacts()).first { it.id == DockId.CARD }
-        assertEquals("待接入", item.subtitle)
-        assertFalse(item.enabled)
+        assertEquals("查余额", item.subtitle)
+        assertTrue(item.enabled)
         assertFalse(item.fetches)
     }
 
     @Test
-    @DisplayName("前四个入口可点且不发请求（取数在二级页）")
-    fun 前四项可点() {
-        HomeQuickDock.project(HomeDockFacts()).filter { it.id != DockId.CARD }.forEach {
+    @DisplayName("五个入口都可点且不发请求（取数在二级页）")
+    fun 五项可点() {
+        HomeQuickDock.project(HomeDockFacts()).forEach {
             assertTrue(it.enabled, "${it.id} 应该可点")
             assertFalse(it.fetches, "${it.id} 首页点击不该发请求")
         }

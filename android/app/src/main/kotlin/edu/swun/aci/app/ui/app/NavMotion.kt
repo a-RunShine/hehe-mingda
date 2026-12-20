@@ -142,6 +142,7 @@ sealed interface SecondaryPage {
         EMPTY_ROOMS("空闲教室"),
         SCORES("成绩查询"),
         CALENDAR("校历"),
+        ECARD("一卡通"),
         ;
 
         override val rootBackLabel: String get() = "首页"

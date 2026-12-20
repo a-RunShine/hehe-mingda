@@ -8,8 +8,7 @@ import java.time.format.DateTimeFormatter
  * 顺序固定、单行五等分。副文案只来自只读事实：
  *  - 校车：下一班剩余分钟，收班后写明日首班；
  *  - 校历：统一教学周；
- *  - 空教室 / 成绩：只放入口，不编造实时数字；
- *  - 一卡通：低饱和「待接入」占位，点击不发请求。
+ *  - 空教室 / 成绩 / 一卡通：只放入口，不编造实时数字；
  */
 object HomeQuickDock {
 
@@ -48,8 +47,8 @@ object HomeQuickDock {
             DockId.CARD -> HomeDockItem(
                 id = id,
                 label = "一卡通",
-                subtitle = "待接入",
-                enabled = false,
+                subtitle = "查余额",
+                enabled = true,
                 fetches = false,
             )
         }

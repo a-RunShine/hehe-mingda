@@ -1353,6 +1353,9 @@ internal fun BottomBar(
     val barBackdrop = rememberLayerBackdrop()
     val pillBackdrop = rememberCombinedBackdrop(backdrop, barBackdrop)
 
+    val currentSelected by rememberUpdatedState(selected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentReducedMotion by rememberUpdatedState(reducedMotion)
     // 外部切页（首页点「全部」、返回键等）也要把药丸送过去
     LaunchedEffect(selected) {
         val want = selected.ordinal.toFloat()
@@ -1602,13 +1605,17 @@ internal fun BottomBar(
                                     nav.drag = false
                                     nav.pressTarget = 0f
                                     val idx = nav.v.roundToInt().coerceIn(0, 2)
-                                    nav.to(idx.toFloat())
-                                    onSelect(MainTab.entries[idx])
+                                    val target = idx.toFloat()
+                                    nav.to(target)
+                                    if (currentReducedMotion) nav.jumpTo(target)
+                                    currentOnSelect(MainTab.entries[idx])
                                 },
                                 onDragCancel = {
                                     nav.drag = false
                                     nav.pressTarget = 0f
-                                    nav.to(nav.v.roundToInt().coerceIn(0, 2).toFloat())
+                                    val target = currentSelected.ordinal.toFloat()
+                                    nav.to(target)
+                                    if (currentReducedMotion) nav.jumpTo(target)
                                 },
                             )
                         },

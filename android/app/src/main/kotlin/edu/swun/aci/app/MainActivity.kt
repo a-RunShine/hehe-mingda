@@ -1294,6 +1294,7 @@ class MainActivity : ComponentActivity() {
                             browsingJob = null
                             termBrowser.clearOnAccountSwitch(clearActiveTerm = false)
                             ecardReader.reset()
+                            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
                             edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
                             clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
@@ -1409,6 +1410,7 @@ class MainActivity : ComponentActivity() {
             browsingJob = null
             termBrowser.clearOnAccountSwitch(clearActiveTerm = true)
             ecardReader.reset()
+            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
             edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
             semesterState = null
             snapshotState = null

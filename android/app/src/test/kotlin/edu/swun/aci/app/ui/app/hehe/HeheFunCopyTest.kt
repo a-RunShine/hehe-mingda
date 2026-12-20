@@ -208,4 +208,40 @@ class HeheFunCopyTest {
             ),
         )
     }
+
+    @Test
+    fun `每日课表探头小脸最多挑一节且按早八_午饭前_晚课优先`() {
+        // 早八优先于午饭前和晚课
+        val allThree = listOf(
+            Triple(3, "10:25", false),
+            Triple(1, "08:30", false),
+            Triple(9, "19:00", false),
+        )
+        val early = HeheFunCopy.pickTodayCoursePeek(allThree)
+        assertEquals(1, early?.courseIndex)
+        assertEquals(HeheExpression.RAISED_BROW, early?.expression)
+        assertEquals("8:30 早八要来喽，挺住", early?.bubbleText)
+
+        // 早八上完切换文案
+        val earlyDone = HeheFunCopy.pickTodayCoursePeek(listOf(Triple(1, "08:30", true)))
+        assertEquals(HeheExpression.SMIRK, earlyDone?.expression)
+        assertEquals("早八撑过去了，呵呵", earlyDone?.bubbleText)
+
+        // 无早八时挑 3-4 节午饭前最后一节
+        val lunch = HeheFunCopy.pickTodayCoursePeek(
+            listOf(Triple(3, "10:25", false), Triple(9, "19:00", false)),
+        )
+        assertEquals(0, lunch?.courseIndex)
+        assertEquals(HeheExpression.PEEK_RIGHT, lunch?.expression)
+        assertEquals("下课冲 5 食堂热拌菜", lunch?.bubbleText)
+
+        // 只有晚课时挑晚课
+        val evening = HeheFunCopy.pickTodayCoursePeek(listOf(Triple(9, "19:00", false)))
+        assertEquals(0, evening?.courseIndex)
+        assertEquals(HeheExpression.CHILL_SMIRK, evening?.expression)
+        assertEquals("晚课撑完早点回寝室", evening?.bubbleText)
+
+        // 普通下午课不显示
+        assertNull(HeheFunCopy.pickTodayCoursePeek(listOf(Triple(5, "14:00", false))))
+    }
 }

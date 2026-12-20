@@ -91,6 +91,9 @@ import edu.swun.aci.clockin.home.HomeQuickDock
 import edu.swun.aci.app.ui.app.guide.GuideCatalog
 import edu.swun.aci.app.ui.app.guide.GuideResidual
 import edu.swun.aci.app.ui.app.guide.GuideStep
+import edu.swun.aci.app.ui.app.hehe.CoursePeekSpec
+import edu.swun.aci.app.ui.app.hehe.HeheCampusRule
+import edu.swun.aci.app.ui.app.hehe.HeheFunCopy
 import edu.swun.aci.app.ui.app.hehe.HeheGreetingBadge
 import edu.swun.aci.app.ui.app.hehe.HeheSprings
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
@@ -109,6 +112,7 @@ import edu.swun.aci.signer.InsightEngine
 import edu.swun.aci.signer.SemesterSchedule
 import edu.swun.aci.signer.SignFailure
 import edu.swun.aci.signer.UnmatchedLocation
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.absoluteValue
@@ -329,6 +333,7 @@ fun HomeScreen(
         Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp)) {
             HomeGreetingRow(
                 state = state,
+                username = username,
                 displayName = displayName,
                 warnings = warnings,
                 greetingFocus = greetingFocus,
@@ -800,6 +805,7 @@ private fun DutySwitch(
 @Composable
 private fun HomeGreetingRow(
     state: HomeState,
+    username: String,
     displayName: String?,
     warnings: HomeWarningProjection,
     greetingFocus: FocusRequester,
@@ -810,9 +816,26 @@ private fun HomeGreetingRow(
     val headline = warnings.entries.firstOrNull()
     val reducedMotion = rememberReducedMotion()
     var dateQuote by remember { mutableStateOf<String?>(null) }
-    val nowHm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+    val now = LocalDateTime.now()
+    val nowHm = now.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
     val allDone = state.todayCourses.isNotEmpty() && state.todayCourses.all { course ->
         course.name in state.signedCourseNames || course.endTime <= nowHm
+    }
+    val hasEarlyClassToday = remember(state.todayCourses) {
+        HeheCampusRule.hasMorningEightThirty(
+            state.todayCourses.map { it.startSection to it.startTime },
+        )
+    }
+    val isFreshman = remember(username, state.termName) {
+        HeheCampusRule.isLikelyFreshman(username, state.termName)
+    }
+    val morningQuip = remember(now.toLocalDate(), now.hour, hasEarlyClassToday, isFreshman) {
+        HeheFunCopy.homeMorningQuip(
+            now = now,
+            hasEarlyClassToday = hasEarlyClassToday,
+            hasEarlyClassTomorrow = false,
+            isFreshman = isFreshman,
+        )
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -863,6 +886,16 @@ private fun HomeGreetingRow(
         ) { line ->
             Text(line, color = AppColors.Ink4, fontSize = 12.5.sp)
         }
+    }
+    if (morningQuip != null && dateQuote == null) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            morningQuip,
+            color = AppColors.PrimaryInk,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1118,11 +1151,21 @@ private fun TodaySection(
                 }
             },
     ) {
+        val nowHm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+        val peekSpec = remember(state.todayCourses, nowHm, state.signedCourseNames) {
+            HeheFunCopy.pickTodayCoursePeek(
+                state.todayCourses.map { course ->
+                    val finished = course.name in state.signedCourseNames || course.endTime <= nowHm
+                    Triple(course.startSection, course.startTime, finished)
+                },
+            )
+        }
         Column(Modifier.padding(horizontal = 16.dp)) {
             state.todayCourses.forEachIndexed { index, course ->
                 TodayRow(
                     course,
                     nowSec,
+                    peek = peekSpec?.takeIf { it.courseIndex == index },
                     onClick = { onOpenTodayCourse(course) },
                     onNodeCenterInRoot = { rootY ->
                         val local = rootY - railTop
@@ -1142,6 +1185,7 @@ private fun TodaySection(
 private fun TodayRow(
     course: TodayCourse,
     nowSec: Int,
+    peek: CoursePeekSpec? = null,
     onClick: () -> Unit,
     onNodeCenterInRoot: (Float) -> Unit,
 ) {
@@ -1153,7 +1197,10 @@ private fun TodayRow(
     val tone = todayRowTone(state, Palettes.current)
     val interaction = remember { MutableInteractionSource() }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = if (peek != null) 16.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.width(44.dp).padding(end = 2.dp), horizontalAlignment = Alignment.End) {
             Text(
                 "${course.startSection}-${course.endSection}",
@@ -1189,49 +1236,79 @@ private fun TodayRow(
                     .border(if (tone.node == null) 2.dp else 0.dp, AppColors.TodayNodeRing, CircleShape),
             )
         }
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .pressScale(interaction, pressedScale = 0.98f)
-                .cardShadowLayered(18.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(AppColors.Card)
-                .border(
-                    1.dp,
-                    tone.border,
-                    RoundedCornerShape(18.dp),
-                )
-                .clickable(
-                    interactionSource = interaction,
-                    indication = ripple(color = AppColors.PressRipple),
-                    onClick = onClick,
-                )
-                .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    course.name,
-                    color = tone.title,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    listOf(course.room, course.teacher).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = AppColors.Ink3,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        Box(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale(interaction, pressedScale = 0.98f)
+                    .cardShadowLayered(18.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AppColors.Card)
+                    .border(
+                        1.dp,
+                        tone.border,
+                        RoundedCornerShape(18.dp),
+                    )
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(color = AppColors.PressRipple),
+                        onClick = onClick,
+                    )
+                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        course.name,
+                        color = tone.title,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        listOf(course.room, course.teacher).filter { it.isNotBlank() }.joinToString(" · "),
+                        color = AppColors.Ink3,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(tone.dot))
+                    Spacer(Modifier.width(5.dp))
+                    Text(state.label, color = tone.text, fontSize = 12.sp)
+                }
             }
-            Spacer(Modifier.width(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(tone.dot))
-                Spacer(Modifier.width(5.dp))
-                Text(state.label, color = tone.text, fontSize = 12.sp)
+            if (peek != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = 14.dp, y = (-15).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HeheMascot(
+                        expression = peek.expression,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        peek.bubbleText,
+                        color = AppColors.PrimaryInk,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = NoPadTextStyle,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AppColors.PrimarySoft)
+                            .border(1.dp, AppColors.CardLine, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
     }

@@ -61,6 +61,13 @@ object HeheCampusRule {
         if (isLateLightsOutDay(dayOfWeek)) "00:00" else "23:30"
 }
 
+/** 首页今日课表特殊课程上沿的「探头小脸 + 一句话气泡」。 */
+data class CoursePeekSpec(
+    val courseIndex: Int,
+    val expression: HeheExpression,
+    val bubbleText: String,
+)
+
 /**
  * 民大时段小语录与早八 / 熄灯小字的纯文案表。
  *
@@ -186,6 +193,53 @@ object HeheFunCopy {
                     "十一点半马上熄灯了，手机充上电没"
                 }
             }
+        }
+        return null
+    }
+
+    /**
+     * 每天最多挑 1 节最值得吐槽的课，挂上「探头小脸 + 一句话气泡」：
+     * 1. 优先 8:30 早八（第 1 节或 08:30 开始）
+     * 2. 其次 3–4 节午饭前最后一节（第 3 节或约 10:25 开始）
+     * 3. 其次晚课（第 9 节及以后，或 19:00+）
+     * 都不命中返回 null。
+     */
+    fun pickTodayCoursePeek(
+        courses: List<Triple<Int, String, Boolean>>,
+    ): CoursePeekSpec? {
+        // courses 元素为 (startSection, startTime, isFinished)
+        val earlyIdx = courses.indexOfFirst { (section, time, _) ->
+            HeheCampusRule.isMorningEightThirty(section, time)
+        }
+        if (earlyIdx >= 0) {
+            val finished = courses[earlyIdx].third
+            return CoursePeekSpec(
+                courseIndex = earlyIdx,
+                expression = if (finished) HeheExpression.SMIRK else HeheExpression.RAISED_BROW,
+                bubbleText = if (finished) "早八撑过去了，呵呵" else "8:30 早八要来喽，挺住",
+            )
+        }
+        val lunchIdx = courses.indexOfFirst { (section, time, _) ->
+            val t = time.trim()
+            section == 3 || t.startsWith("10:25") || t.startsWith("10:20")
+        }
+        if (lunchIdx >= 0) {
+            return CoursePeekSpec(
+                courseIndex = lunchIdx,
+                expression = HeheExpression.PEEK_RIGHT,
+                bubbleText = "下课冲 5 食堂热拌菜",
+            )
+        }
+        val eveningIdx = courses.indexOfFirst { (section, time, _) ->
+            val hour = time.trim().substringBefore(":").toIntOrNull() ?: 0
+            section >= 9 || hour >= 19
+        }
+        if (eveningIdx >= 0) {
+            return CoursePeekSpec(
+                courseIndex = eveningIdx,
+                expression = HeheExpression.CHILL_SMIRK,
+                bubbleText = "晚课撑完早点回寝室",
+            )
         }
         return null
     }

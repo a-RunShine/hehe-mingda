@@ -8,6 +8,10 @@ disable-model-invocation: false
 
 `control-mingda` wraps the debug APK workflow (adb, uiautomator, debug acceptance intents). The primary verification surface is the **debug APK running on an Android emulator**, driven the way a user drives it: taps, typing, back, screenshots and UI hierarchy dumps. The repo also ships a zero-network prototype (`prototype/yikatong/index.html`), JVM tests and instrumentation parity tests; they are secondary and do not replace driving the app.
 
+Completion criteria:
+- Boot the emulator directly by running `control-mingda launch` (even when `adb devices` is initially empty).
+- When modifying logged-in screens, run `seed-demo` to enter the logged-in Home before taking screenshots or testing interactions.
+
 Run `./.claude/skills/verify-mingda/scripts/control-mingda --help` for the full command list. Pick a unique `RUN_ID` per verification, for example `20261216-onboarding-1`; every command takes `--run-id "$RUN_ID"`.
 
 ## Launch and doctor

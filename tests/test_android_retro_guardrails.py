@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""复盘沉淀的源码守门：死配置键与弹层被替换后的已取消协程作用域。
+"""复盘沉淀的源码守门：死配置键、弹层被替换后的已取消协程作用域、UI 文案禁用「呵呵」。
 
 每条规则都按 `tests/guard_cases.py` 登记 `GuardRule`，并在真实源码上注入单一违规
 自证会红。
@@ -16,6 +16,11 @@ MAIN_KT = REPO / "android" / "app" / "src" / "main" / "kotlin"
 UI_PREFS_REL = "edu/swun/aci/app/ui/app/UiPreferences.kt"
 MAIN_ACTIVITY_REL = "edu/swun/aci/app/MainActivity.kt"
 LATE_ENTRY_REL = "edu/swun/aci/app/ui/clockin/LateCheckInEntry.kt"
+
+UI_DIR_PREFIX = "edu/swun/aci/app/ui/"
+HEHE_WORDMARK_REL = "edu/swun/aci/app/ui/app/hehe/HeheWordmark.kt"
+HEHE_ALLOWLIST_LITERALS = frozenset({"民大 呵呵", "民大，呵呵"})
+_STRING_LITERAL_RE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
 
 _VAR_DECL_RE = re.compile(r"^\s*var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _LOCAL_SCOPE_RE = re.compile(r"\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*rememberCoroutineScope\s*\(")
@@ -94,6 +99,35 @@ def popup_replaced_sheet_scope_violations(sources: dict[str, str]) -> list[str]:
     return problems
 
 
+def ui_hehe_copy_violations(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, raw in sorted(sources.items()):
+        if not rel.startswith(UI_DIR_PREFIX):
+            continue
+        code = _strip_comments(raw)
+        for match in _STRING_LITERAL_RE.finditer(code):
+            literal = match.group(0)
+            inner = literal[3:-3] if literal.startswith('"""') else literal[1:-1]
+            if "呵呵" not in inner:
+                continue
+            if rel == HEHE_WORDMARK_REL and inner.strip() in HEHE_ALLOWLIST_LITERALS:
+                continue
+            problems.append(
+                f"{rel}: 用户可见 UI 字符串包含禁用词「呵呵」：{literal}"
+            )
+    return problems
+
+
+def _bad_hehe_copy_sample() -> dict[str, str]:
+    sources = _load_main_sources()
+    return _with_replacement(
+        sources,
+        LATE_ENTRY_REL,
+        "package edu.swun.aci.app.ui.clockin",
+        'package edu.swun.aci.app.ui.clockin\n\nprivate const val BAD_HINT = "别戳了，呵呵"',
+    )
+
+
 def _bad_dead_pref_sample() -> dict[str, str]:
     sources = _load_main_sources()
     sources = _with_replacement(
@@ -132,6 +166,12 @@ RULES = [
         check=popup_replaced_sheet_scope_violations,
         bad_sample=_bad_cancelled_sheet_scope_sample,
         expected="sheetScope.launch",
+    ),
+    GuardRule(
+        name="UI 字符串字面量不得包含禁用词「呵呵」",
+        check=ui_hehe_copy_violations,
+        bad_sample=_bad_hehe_copy_sample,
+        expected="别戳了，呵呵",
     ),
 ]
 

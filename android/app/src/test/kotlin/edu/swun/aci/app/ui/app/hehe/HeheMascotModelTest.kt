@@ -115,9 +115,9 @@ class HeheMascotModelTest {
     fun `连点彩蛋按五阶推进并循环隐藏短句`() {
         var state = HeheTapEasterEggState()
         val expected = listOf(
-            HeheExpression.PEEK_LEFT to "嗯？呵呵",
+            HeheExpression.PEEK_LEFT to "嗯？干嘛戳我",
             HeheExpression.PEEK_RIGHT to "再戳一下试试",
-            HeheExpression.SHY_CLOSED to "别戳了，呵呵",
+            HeheExpression.SHY_CLOSED to "别戳了，再戳要晕了",
             HeheExpression.RAISED_BROW to "课表看完了吗",
             HeheExpression.HAPPY_MOON to "嘿嘿，抓到隐藏表情了",
             HeheExpression.HAPPY_MOON to "民大,Hehe 祝你少早八",
@@ -141,7 +141,7 @@ class HeheMascotModelTest {
         val blocked = HeheTapEasterEggReducer.onTap(first, 1_349L)
         assertEquals(1, blocked.tapCount)
         assertEquals(HeheExpression.PEEK_LEFT, blocked.expression)
-        assertEquals("嗯？呵呵", blocked.message)
+        assertEquals("嗯？干嘛戳我", blocked.message)
         assertFalse(blocked.hapticNow)
         assertEquals(first.lastTapAtMs, blocked.lastTapAtMs)
         assertEquals(first.lastHapticAtMs, blocked.lastHapticAtMs)

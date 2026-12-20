@@ -101,6 +101,7 @@ import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
+import edu.swun.aci.app.ui.app.hehe.TodayCoursePeekCandidate
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
@@ -114,6 +115,7 @@ import edu.swun.aci.signer.InsightEngine
 import edu.swun.aci.signer.SemesterSchedule
 import edu.swun.aci.signer.SignFailure
 import edu.swun.aci.signer.UnmatchedLocation
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -1158,13 +1160,20 @@ private fun TodaySection(
                 }
             },
     ) {
+        val today = LocalDate.now()
         val nowHm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-        val peekSpec = remember(state.todayCourses, nowHm, state.signedCourseNames) {
+        val peekSpec = remember(state.todayCourses, nowHm, state.signedCourseNames, today) {
             HeheFunCopy.pickTodayCoursePeek(
-                state.todayCourses.map { course ->
+                courses = state.todayCourses.map { course ->
                     val finished = course.name in state.signedCourseNames || course.endTime <= nowHm
-                    Triple(course.startSection, course.startTime, finished)
+                    TodayCoursePeekCandidate(
+                        startSection = course.startSection,
+                        startTime = course.startTime,
+                        isFinished = finished,
+                    )
                 },
+                dayOfWeek = today.dayOfWeek,
+                dayOfYear = today.dayOfYear,
             )
         }
         Column(Modifier.padding(horizontal = 16.dp)) {

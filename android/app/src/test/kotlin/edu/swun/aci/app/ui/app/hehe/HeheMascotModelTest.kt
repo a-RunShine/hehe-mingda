@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 
 /** 小脸表情映射与连点彩蛋状态机的纯 JVM 契约。 */
 class HeheMascotModelTest {
@@ -55,6 +56,54 @@ class HeheMascotModelTest {
             HeheMascotMapper.forLateCheckIn(LateCheckInUiState.VERIFY_REQUIRED),
         )
         assertEquals(HeheExpression.BLINK, HeheMascotMapper.forLateCheckIn(LateCheckInUiState.CLOSED))
+    }
+
+    @Test
+    fun `首页问候小脸按今天没课、全上完和晚打卡时段映射`() {
+        // 今天没课：躺平偷笑优先于一切。
+        assertEquals(
+            HeheExpression.CHILL_SMIRK,
+            HeheMascotMapper.forHomeGreeting(
+                LocalTime.of(10, 0),
+                HomeTodayPhase.NO_CLASS_TODAY,
+                allDone = false,
+            ),
+        )
+        // 今天的课全上完 / 已完成：月牙笑。
+        assertEquals(
+            HeheExpression.HAPPY_MOON,
+            HeheMascotMapper.forHomeGreeting(
+                LocalTime.of(10, 0),
+                HomeTodayPhase.HAS_CLASS,
+                allDone = true,
+            ),
+        )
+        // 晚打卡时段（21:00–22:29）：安静偷笑。
+        assertEquals(
+            HeheExpression.SMIRK,
+            HeheMascotMapper.forHomeGreeting(
+                LocalTime.of(21, 0),
+                HomeTodayPhase.HAS_CLASS,
+                allDone = false,
+            ),
+        )
+        assertEquals(
+            HeheExpression.SMIRK,
+            HeheMascotMapper.forHomeGreeting(
+                LocalTime.of(22, 29),
+                HomeTodayPhase.HAS_CLASS,
+                allDone = false,
+            ),
+        )
+        // 其他时段同样保持偷笑。
+        assertEquals(
+            HeheExpression.SMIRK,
+            HeheMascotMapper.forHomeGreeting(
+                LocalTime.of(15, 30),
+                HomeTodayPhase.HAS_CLASS,
+                allDone = false,
+            ),
+        )
     }
 
     @Test

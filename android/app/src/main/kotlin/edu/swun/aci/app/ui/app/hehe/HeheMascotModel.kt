@@ -2,6 +2,7 @@ package edu.swun.aci.app.ui.app.hehe
 
 import edu.swun.aci.app.ui.app.HomeTodayPhase
 import edu.swun.aci.clockin.LateCheckInUiState
+import java.time.LocalTime
 
 /**
  * 民大,Hehe 小脸的 8 种表情。
@@ -43,6 +44,21 @@ object HeheMascotMapper {
         HomeTodayPhase.SYNC_FAILED -> HeheExpression.RAISED_BROW
         HomeTodayPhase.NOT_SYNCED -> HeheExpression.SMIRK
         HomeTodayPhase.HAS_CLASS -> null
+    }
+
+    /**
+     * 首页问候区可戳小脸的基础表情：没课先躺平，课都上完 / 已完成就月牙笑，
+     * 晚打卡时段与其他时段保持安静偷笑。
+     */
+    fun forHomeGreeting(
+        time: LocalTime,
+        phase: HomeTodayPhase,
+        allDone: Boolean,
+    ): HeheExpression = when {
+        phase == HomeTodayPhase.NO_CLASS_TODAY -> HeheExpression.CHILL_SMIRK
+        allDone -> HeheExpression.HAPPY_MOON
+        HeheFunCopy.slotFor(time) == HeheTimeSlot.LATE_CHECKIN -> HeheExpression.SMIRK
+        else -> HeheExpression.SMIRK
     }
 
     fun forLateCheckIn(state: LateCheckInUiState): HeheExpression = when (state) {

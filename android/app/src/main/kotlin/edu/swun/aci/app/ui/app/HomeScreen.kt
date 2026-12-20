@@ -95,6 +95,7 @@ import edu.swun.aci.app.ui.app.hehe.HeheGreetingBadge
 import edu.swun.aci.app.ui.app.hehe.HeheSprings
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
@@ -454,6 +455,17 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
         TodaySection(state, onOpenSchedule, onOpenTodayCourse)
+        // 底部留白小印章：克制收住首页底部。
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            HeheWordmark(
+                tint = AppColors.Ink4,
+                width = 68.dp,
+                opacity = 0.16f,
+            )
+        }
         // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
         BottomBarSafeSpacer()
     }

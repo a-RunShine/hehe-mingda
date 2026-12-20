@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.app.hehe.HeheAboutMascot
+import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.update.UpdateCheckPhase
 import edu.swun.aci.app.update.UpdateManifest
 import edu.swun.aci.app.update.UpdateUiState
@@ -616,54 +617,68 @@ private fun AboutHeader(
 ) {
     var eggMessage by remember { mutableStateOf<String?>(null) }
     SubCard {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HeheAboutMascot(onMessageChange = { eggMessage = it })
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    AppIdentity.DISPLAY_NAME,
-                    color = AppColors.Ink,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp,
-                )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("v$versionName", color = AppColors.Ink3, fontSize = 12.5.sp)
-                    if (newVersion != null) {
-                        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // 右下角极淡暗纹：不遮挡应用名与免责声明。
+            HeheWordmark(
+                tint = AppColors.PrimaryInk,
+                width = 88.dp,
+                opacity = 0.08f,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 6.dp)
+                    .graphicsLayer { rotationZ = -6f },
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HeheAboutMascot(onMessageChange = { eggMessage = it })
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            "有新版本",
-                            color = AppColors.Warn,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            AppIdentity.DISPLAY_NAME,
+                            color = AppColors.Ink,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
                         )
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("v$versionName", color = AppColors.Ink3, fontSize = 12.5.sp)
+                            if (newVersion != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "有新版本",
+                                    color = AppColors.Warn,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        eggMessage?.let { message ->
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                message,
+                                color = AppColors.PrimaryInk,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
-                eggMessage?.let { message ->
-                    Spacer(Modifier.height(5.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
                     Text(
-                        message,
-                        color = AppColors.PrimaryInk,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        "面向西南民族大学学生的课表与签到辅助工具，不是学校官方应用。",
+                        color = AppColors.Ink2,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
                     )
+                    Spacer(Modifier.height(5.dp))
+                    Text("当前课表 · $timetable", color = AppColors.Ink3, fontSize = 12.sp)
                 }
             }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(
-                "面向西南民族大学学生的课表与签到辅助工具，不是学校官方应用。",
-                color = AppColors.Ink2,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            )
-            Spacer(Modifier.height(5.dp))
-            Text("当前课表 · $timetable", color = AppColors.Ink3, fontSize = 12.sp)
         }
     }
 }

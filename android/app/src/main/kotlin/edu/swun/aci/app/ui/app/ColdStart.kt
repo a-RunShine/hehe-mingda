@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.R
+import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import androidx.compose.animation.core.CubicBezierEasing
 import kotlin.math.roundToInt
 
@@ -358,6 +359,23 @@ internal fun ColdStartLayer(
             ) {
                 SplashAppIcon()
             }
+        }
+
+        // 手写字标：落在图标卡片正下方，随加载区淡入淡出，不影响飞行动画。
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = maxHeight * 0.405f + 56.dp)
+                .graphicsLayer {
+                    alpha = anim.loadAlpha
+                    translationY = anim.loadTy.dp.toPx()
+                },
+        ) {
+            HeheWordmark(
+                tint = FootColor,
+                width = 88.dp,
+                opacity = 0.78f,
+            )
         }
 
         // 进度组：图标圆心下 96dp

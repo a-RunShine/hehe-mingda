@@ -1356,11 +1356,11 @@ internal fun BottomBar(
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentReducedMotion by rememberUpdatedState(reducedMotion)
-    // 外部切页（首页点「全部」、返回键等）也要把药丸送过去
+    // 外部切页（首页点「全部」、返回键等）或当前态漂移时也要把药丸拉回合法整数位
     LaunchedEffect(selected) {
         val want = selected.ordinal.toFloat()
-        if (nav.target != want) {
-            nav.to(want)
+        if (nav.target != want || nav.drag || kotlin.math.abs(nav.v - want) > NavMotionTokens.PillSettlePosition) {
+            nav.releaseTo(want)
             if (reducedMotion) nav.jumpTo(want)
         }
     }
@@ -1514,7 +1514,14 @@ internal fun BottomBar(
                         nav.pressTarget = if (pressed) 1f else 0f
                         nav.kick++
                     },
-                    onSelect = onSelect,
+                    onSelect = { tab ->
+                        val want = tab.ordinal.toFloat()
+                        if (nav.drag || nav.target != want || kotlin.math.abs(nav.v - want) > NavMotionTokens.PillSettlePosition) {
+                            nav.releaseTo(want)
+                            if (currentReducedMotion) nav.jumpTo(want)
+                        }
+                        currentOnSelect(tab)
+                    },
                 )
 
                 // 药丸本体
@@ -1589,35 +1596,39 @@ internal fun BottomBar(
                             },
                         )
                         .pointerInput(tabPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    nav.drag = true
-                                    nav.pressTarget = 1f
-                                    nav.grab(nav.v)
-                                    nav.kick++
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val next = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
-                                    nav.dragTo(next, dragAmount / tabPx * 60f)
-                                },
-                                onDragEnd = {
-                                    nav.drag = false
-                                    nav.pressTarget = 0f
-                                    val idx = nav.v.roundToInt().coerceIn(0, 2)
-                                    val target = idx.toFloat()
-                                    nav.to(target)
-                                    if (currentReducedMotion) nav.jumpTo(target)
-                                    currentOnSelect(MainTab.entries[idx])
-                                },
-                                onDragCancel = {
-                                    nav.drag = false
-                                    nav.pressTarget = 0f
+                            try {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        nav.pressTarget = 1f
+                                        nav.grab(nav.v)
+                                        nav.kick++
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val next = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
+                                        nav.dragTo(next, dragAmount / tabPx * 60f)
+                                    },
+                                    onDragEnd = {
+                                        val idx = nav.v.roundToInt().coerceIn(0, 2)
+                                        val target = idx.toFloat()
+                                        nav.releaseTo(target)
+                                        if (currentReducedMotion) nav.jumpTo(target)
+                                        currentOnSelect(MainTab.entries[idx])
+                                    },
+                                    onDragCancel = {
+                                        val target = currentSelected.ordinal.toFloat()
+                                        nav.releaseTo(target)
+                                        if (currentReducedMotion) nav.jumpTo(target)
+                                    },
+                                )
+                            } finally {
+                                // 手势协程被取消（重组、多指中断、移出等）时，无条件复位拖拽态并吸附回当前 Tab
+                                if (nav.drag) {
                                     val target = currentSelected.ordinal.toFloat()
-                                    nav.to(target)
+                                    nav.releaseTo(target)
                                     if (currentReducedMotion) nav.jumpTo(target)
-                                },
-                            )
+                                }
+                            }
                         },
                 )
 
@@ -1660,7 +1671,7 @@ internal fun BottomBar(
  * 药丸的物理状态：值与原型 `GNAV` 对齐（v / target / vel / press），
  * 水平位置读在 `offset` 里，布局坐标跟着药丸走；缩放读在 `graphicsLayer`，裁切读在 `drawWithContent`。
  */
-private class PillNavState(initial: Float) {
+internal class PillNavState(initial: Float) {
     /** 低过冲弹簧的唯一参数来源：[NavMotionTokens]（Spec #41）。 */
     private val spring = PillSpring(initial)
     var v by mutableFloatStateOf(initial)
@@ -1668,22 +1679,31 @@ private class PillNavState(initial: Float) {
     var vel by mutableFloatStateOf(0f)
     var press by mutableFloatStateOf(0f)
     var pressTarget by mutableFloatStateOf(0f)
-    var drag by mutableStateOf(false)
+    /** 拖拽态唯一事实来源：[PillSpring.dragging]，避免两份布尔值不同步。 */
+    val drag: Boolean get() = spring.dragging
 
     /** 每次自增就重开一段物理帧循环（静止后循环会自己退出）。 */
     var kick by mutableIntStateOf(0)
 
     val target: Float get() = spring.target
 
-    /** 目标可随时改写：保留脚下位置与速度，快切无缝打断。 */
+    /** 目标可随时改写：保留脚下位置与速度，快切无缝打断；若仍在拖拽态则同时释放。 */
     fun to(value: Float) {
-        spring.retarget(value)
+        spring.release(value)
+        kick++
+    }
+
+    /** 释放拖拽并回弹到指定目标档位，同时复位按压高光。 */
+    fun releaseTo(value: Float) {
+        pressTarget = 0f
+        spring.release(value)
         kick++
     }
 
     /** 减弱动画：直接落到目标，不播任何弹簧帧。 */
     fun jumpTo(value: Float) {
-        spring.retarget(value)
+        pressTarget = 0f
+        spring.release(value)
         spring.snap()
         v = spring.position
         vel = 0f

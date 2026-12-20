@@ -28,6 +28,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -65,13 +66,13 @@ class EcardWebBridge(
         if (readiness !is SiteReadiness.Ready) {
             return Result.failure(IllegalStateException("原生网关会话未就绪"))
         }
-        val account = accountProvider()
+        val account = resolveAccount().getOrElse { return Result.failure(it) }
         val paramJson = buildJsonObject {
             put("schoolId", account.schoolId)
             put("userId", account.userId)
             put("userName", account.userName)
             put("realName", account.realName)
-            put("campusType", account.campusType)
+            put("campusType", account.campusType.ifBlank { DEFAULT_CAMPUS_TYPE })
         }.toString()
 
         val response = nativeSession.call(
@@ -98,16 +99,20 @@ class EcardWebBridge(
         if (!isAllowedUrl(menuUrl)) {
             return Result.failure(IllegalArgumentException("不支持的一卡通域名"))
         }
-        val account = accountProvider()
+        val account = resolveAccount().getOrElse { return Result.failure(it) }
         val accoId = account.userName.trim()
+        val schoolId = account.schoolId.trim()
         if (accoId.isEmpty()) {
             return Result.failure(IllegalStateException("缺少学号信息，无法查询余额"))
+        }
+        if (schoolId.isEmpty()) {
+            return Result.failure(IllegalStateException("缺少学校信息，无法查询余额"))
         }
         val htmlResult = runOffscreenScript(
             menuUrl = menuUrl,
             menuId = "data",
             accoId = accoId,
-            schoolId = account.schoolId.trim(),
+            schoolId = schoolId,
             extractJs = """(function(){var f=document.getElementById('dataForm');return f?f.outerHTML:(document.documentElement?document.documentElement.outerHTML:'');})()""",
         )
         val html = htmlResult.getOrElse { return Result.failure(it) }
@@ -120,16 +125,20 @@ class EcardWebBridge(
         if (!isAllowedUrl(menuUrl)) {
             return Result.failure(IllegalArgumentException("不支持的一卡通域名"))
         }
-        val account = accountProvider()
+        val account = resolveAccount().getOrElse { return Result.failure(it) }
         val accoId = account.userName.trim()
+        val schoolId = account.schoolId.trim()
         if (accoId.isEmpty()) {
             return Result.failure(IllegalStateException("缺少学号信息，无法查询账单"))
+        }
+        if (schoolId.isEmpty()) {
+            return Result.failure(IllegalStateException("缺少学校信息，无法查询账单"))
         }
         val billJsonResult = runOffscreenScript(
             menuUrl = menuUrl,
             menuId = "bill",
             accoId = accoId,
-            schoolId = account.schoolId.trim(),
+            schoolId = schoolId,
             extractJs = """
                 (function(){
                   var xhr=new XMLHttpRequest();
@@ -143,6 +152,78 @@ class EcardWebBridge(
         val raw = billJsonResult.getOrElse { return Result.failure(it) }
         return EcardBillParser.parse(raw)
     }
+
+    private suspend fun resolveAccount(): Result<EcardAccountContext> {
+        val base = accountProvider().let {
+            it.copy(
+                userName = it.userName.trim(),
+                userId = it.userId.trim(),
+                schoolId = it.schoolId.trim(),
+                campusType = it.campusType.trim().ifBlank { DEFAULT_CAMPUS_TYPE },
+            )
+        }
+        if (base.schoolId.isNotEmpty() && base.userId.isNotEmpty()) {
+            return Result.success(base)
+        }
+
+        val cacheKey = base.userName
+        cachedProfile?.let { (cachedKey, profile) ->
+            if (cachedKey == cacheKey && profile.schoolId.isNotEmpty()) {
+                return Result.success(mergeAccount(base, profile))
+            }
+            if (cachedKey != cacheKey) {
+                cachedProfile = null
+            }
+        }
+
+        val readiness = nativeSession.ensure(CampusSite.NATIVE_GATEWAY)
+        if (readiness !is SiteReadiness.Ready) {
+            return Result.failure(IllegalStateException("原生网关会话未就绪"))
+        }
+
+        val response = nativeSession.call(
+            site = CampusSite.NATIVE_GATEWAY,
+            request = SiteRequest(
+                path = SKIP_LOGIN_API_PATH,
+                body = RequestBody.Json("""{"campusType":1}"""),
+                idempotent = true,
+            ),
+        )
+        val raw = when (response) {
+            is SiteResponse.Ok -> response.raw.orEmpty()
+            is SiteResponse.SessionExpired ->
+                return Result.failure(IllegalStateException("原生网关登录已过期"))
+            is SiteResponse.ShieldBlocked ->
+                return Result.failure(IllegalStateException("原生网关访问受限"))
+            is SiteResponse.BusinessError ->
+                return Result.failure(IllegalStateException("获取一卡通账户信息失败"))
+            is SiteResponse.SignedRejected ->
+                return Result.failure(IllegalStateException("获取一卡通账户信息被拒绝"))
+            is SiteResponse.TransportFailed ->
+                return Result.failure(
+                    IllegalStateException("获取一卡通账户信息失败：${RedactedSummary.scrub(response.detail)}"),
+                )
+        }
+        val parsed = parseSkipLoginProfile(raw)
+            ?: return Result.failure(IllegalStateException("未能解析一卡通学校信息"))
+        val merged = mergeAccount(base, parsed)
+        if (merged.schoolId.isEmpty()) {
+            return Result.failure(IllegalStateException("缺少学校信息，无法查询一卡通"))
+        }
+        cachedProfile = cacheKey to parsed
+        return Result.success(merged)
+    }
+
+    private fun mergeAccount(
+        base: EcardAccountContext,
+        resolved: EcardAccountContext,
+    ): EcardAccountContext = base.copy(
+        userId = base.userId.ifBlank { resolved.userId },
+        schoolId = base.schoolId.ifBlank { resolved.schoolId },
+        campusType = base.campusType.ifBlank {
+            resolved.campusType.ifBlank { DEFAULT_CAMPUS_TYPE }
+        },
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun runOffscreenScript(
@@ -267,9 +348,63 @@ class EcardWebBridge(
         const val ECARD_HOST = "ykth5.swun.edu.cn"
         const val GATEWAY_HOST = "app.swun.edu.cn"
         const val MENU_API_PATH = "/interface_ddm/rest/http/ykt/getYktMenu.htm"
+        const val SKIP_LOGIN_API_PATH = "/baseCampus/login/skipLogin.do"
+        const val DEFAULT_CAMPUS_TYPE = "1"
         const val DEFAULT_PAGE_TIMEOUT_MS = 25_000L
 
         private val ALLOWED_HOSTS = setOf(ECARD_HOST, GATEWAY_HOST)
+        private val profileJson = Json { ignoreUnknownKeys = true }
+
+        @Volatile
+        private var cachedProfile: Pair<String, EcardAccountContext>? = null
+
+        fun clearSessionCache() {
+            cachedProfile = null
+        }
+
+        /**
+         * 从 `/baseCampus/login/skipLogin.do` 响应 JSON 中提取 `curSchoolId`（或 `schoolInfo.schoolId`）、
+         * `infoId`/`userId` 以及可选 `campusType`。缺失学校 ID 时返回 `null`。
+         */
+        fun parseSkipLoginProfile(raw: String): EcardAccountContext? {
+            if (raw.isBlank()) return null
+            val root = runCatching {
+                profileJson.parseToJsonElement(raw).jsonObject
+            }.getOrNull() ?: return null
+
+            val candidateObjects = listOfNotNull(
+                root,
+                root["data"] as? JsonObject,
+                root["obj"] as? JsonObject,
+            )
+            var schoolId = ""
+            var userId = ""
+            var campusType = ""
+
+            for (obj in candidateObjects) {
+                if (schoolId.isEmpty()) {
+                    schoolId = obj.stringOrEmpty("curSchoolId")
+                        .ifEmpty { (obj["schoolInfo"] as? JsonObject)?.stringOrEmpty("schoolId").orEmpty() }
+                        .ifEmpty { obj.stringOrEmpty("schoolId") }
+                }
+                if (userId.isEmpty()) {
+                    userId = obj.stringOrEmpty("infoId")
+                        .ifEmpty { obj.stringOrEmpty("userId") }
+                }
+                if (campusType.isEmpty()) {
+                    campusType = obj.stringOrEmpty("campusType")
+                }
+            }
+            if (schoolId.isEmpty()) return null
+            return EcardAccountContext(
+                userId = userId,
+                schoolId = schoolId,
+                campusType = campusType.ifBlank { DEFAULT_CAMPUS_TYPE },
+            )
+        }
+
+        private fun JsonObject.stringOrEmpty(key: String): String =
+            (this[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
 
         fun isAllowedUrl(url: String): Boolean {
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false

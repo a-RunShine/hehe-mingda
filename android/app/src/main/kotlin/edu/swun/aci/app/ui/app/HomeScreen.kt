@@ -273,12 +273,13 @@ fun HomeScreen(
     onRefreshClockInHome: () -> Unit = {},
     /** 晚打卡半卡「去验证」：走一次人工登录。 */
     onOpenClockInVerify: () -> Unit = {},
-    /** 五图标坞前四项：进入对应二级页。 */
+    /** 五图标坞入口：进入对应二级页。 */
     onOpenBus: () -> Unit = {},
     onOpenEmptyRooms: () -> Unit = {},
     onOpenScores: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
-    /** 一卡通占位：只出轻提示，不发请求。 */
+    onOpenEcard: () -> Unit = {},
+    /** 兼容保留：未启用入口占位回调。 */
     onDockCardStub: () -> Unit = {},
     /** 功能引导没收完的步骤；在双栏卡下方留一行小字，不新增清单卡。 */
     guideResidual: GuideResidual = GuideResidual.None,
@@ -442,6 +443,7 @@ fun HomeScreen(
             onOpenEmptyRooms = onOpenEmptyRooms,
             onOpenScores = onOpenScores,
             onOpenCalendar = onOpenCalendar,
+            onOpenEcard = onOpenEcard,
             onDockCardStub = onDockCardStub,
         )
         GuideCatalog.residualText(guideResidual)?.let { residualText ->
@@ -645,6 +647,7 @@ private fun CampusDock(
     onOpenEmptyRooms: () -> Unit,
     onOpenScores: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenEcard: () -> Unit,
     onDockCardStub: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
@@ -696,7 +699,7 @@ private fun CampusDock(
                                     DockId.ROOMS -> onOpenEmptyRooms()
                                     DockId.SCORES -> onOpenScores()
                                     DockId.CALENDAR -> onOpenCalendar()
-                                    DockId.CARD -> onDockCardStub()
+                                    DockId.CARD -> onOpenEcard()
                                 }
                             }
                         },

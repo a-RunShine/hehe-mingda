@@ -565,6 +565,23 @@ class MainActivity : ComponentActivity() {
      * 取不到就退回「学号」占位，绝不因为拿不到姓名而让同步失败。
      */
     private var studentNameState by mutableStateOf("")
+    private val ecardReader: edu.swun.aci.campus.ecard.EcardReader by lazy {
+        edu.swun.aci.campus.ecard.EcardReader(
+            source = edu.swun.aci.app.web.EcardWebBridge(
+                context = applicationContext,
+                nativeSession = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                accountProvider = {
+                    edu.swun.aci.app.web.EcardAccountContext(
+                        userName = when (val loaded = vault.load()) {
+                            is edu.swun.aci.signer.CredentialLoad.Present -> loaded.credential.username
+                            else -> ""
+                        },
+                        realName = studentNameState,
+                    )
+                },
+            ),
+        )
+    }
     private var studentClassState by mutableStateOf("")
     /** 正在前台跑同步的离屏探针：Activity 销毁时必须释放（与 Worker 同一套纪律）。 */
     private var foregroundProbe: edu.swun.aci.app.web.OffscreenWebViewProbe? = null
@@ -1276,6 +1293,9 @@ class MainActivity : ComponentActivity() {
                             browsingJob?.cancel()
                             browsingJob = null
                             termBrowser.clearOnAccountSwitch(clearActiveTerm = false)
+                            ecardReader.reset()
+                            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
+                            edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
                             clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
                             scoreReminderTermIdState = ""
@@ -1389,6 +1409,9 @@ class MainActivity : ComponentActivity() {
             browsingJob?.cancel()
             browsingJob = null
             termBrowser.clearOnAccountSwitch(clearActiveTerm = true)
+            ecardReader.reset()
+            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
+            edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
             semesterState = null
             snapshotState = null
             yesterdaySnapshotState = null
@@ -2063,11 +2086,17 @@ class MainActivity : ComponentActivity() {
             }
             loader
         }
+        val ecardState by ecardReader.state.collectAsState()
+        val ecardScope = rememberCoroutineScope()
         edu.swun.aci.app.ui.app.AppRoot(
             state = ui,
             tab = mainTab,
             overlay = overlay,
             actions = appActions,
+            ecardState = ecardState,
+            onRefreshEcard = {
+                ecardScope.launch { ecardReader.refresh() }
+            },
             meSubContent = { sub, open, closeAll ->
                 MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance, ui, pickupEntryVisible)
             },

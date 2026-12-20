@@ -353,6 +353,9 @@ fun AppRoot(
     pendingSignFailureOpenSource: SignFailurePopupSource = SignFailurePopupSource.NOTIFICATION,
     /** 待办已处理（展开或提示「已补签成功」），调用方清掉标志，避免反复触发。 */
     onSignFailureOpenConsumed: () -> Unit = {},
+    /** 一卡通只读状态与刷新回调（由 MainActivity 注入 EcardReader）。 */
+    ecardState: edu.swun.aci.campus.ecard.EcardUiState = edu.swun.aci.campus.ecard.EcardUiState.Idle,
+    onRefreshEcard: () -> Unit = {},
     /**
      * 空闲教室的只读取数入口（#351）。默认是「还没同步」：没有真实来源时
      * 页面必须诚实空态，不能编造教室。真实装配由后续接线传入同一签名。
@@ -824,6 +827,7 @@ fun AppRoot(
                                         onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
                                         onOpenScores = { meNav.open(SecondaryPage.Campus.SCORES) },
                                         onOpenCalendar = { meNav.open(SecondaryPage.Campus.CALENDAR) },
+                                        onOpenEcard = { meNav.open(SecondaryPage.Campus.ECARD) },
                                         onDockCardStub = {
                                             snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
                                         },
@@ -1054,6 +1058,12 @@ fun AppRoot(
                                         onBack = onBack,
                                     )
                                 }
+                                SecondaryPage.Campus.ECARD ->
+                                    edu.swun.aci.app.ui.campus.ecard.EcardScreen(
+                                        state = ecardState,
+                                        onRefresh = onRefreshEcard,
+                                        onBack = onBack,
+                                    )
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(
                                     today = java.time.LocalDate.now(),
                                     build = calendarBuild,

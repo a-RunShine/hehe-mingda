@@ -307,24 +307,17 @@ internal fun ColdStartLayer(
                 },
         )
 
-        // 页脚
+        // 页脚：去掉中文校名，避免与「民大 呵呵」手写字标重叠，仅保留英文校名
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset(y = (-30).dp)
+                .offset(y = (-28).dp)
                 .graphicsLayer {
                     alpha = anim.footAlpha
                     translationY = anim.footTy.dp.toPx()
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                "西南民族大学",
-                color = FootColor,
-                fontSize = 10.5.sp,
-                letterSpacing = 2.8.sp,
-            )
-            Spacer(Modifier.height(6.dp))
             Text(
                 "SOUTHWEST MINZU UNIVERSITY",
                 color = FootColor,
@@ -362,11 +355,11 @@ internal fun ColdStartLayer(
             }
         }
 
-        // 手写字标：落在底部落款区上方，不与图标及进度组重叠。
+        // 手写字标：落在英文校名上方，留出干净垂直间距，不与底部文字或建筑线稿重叠。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset(y = (-68).dp)
+                .offset(y = (-54).dp)
                 .graphicsLayer {
                     alpha = anim.footAlpha
                     translationY = anim.footTy.dp.toPx()

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.app.hehe.HeheAboutMascot
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
+import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
 import edu.swun.aci.app.update.UpdateCheckPhase
 import edu.swun.aci.app.update.UpdateManifest
 import edu.swun.aci.app.update.UpdateUiState
@@ -620,13 +621,8 @@ private fun AboutHeader(
         Box(modifier = Modifier.fillMaxWidth()) {
             // 右下角极淡暗纹：不遮挡应用名与免责声明。
             HeheWordmark(
-                tint = AppColors.PrimaryInk,
-                width = 88.dp,
-                opacity = 0.08f,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 6.dp)
-                    .graphicsLayer { rotationZ = -6f },
+                slot = HeheWordmarkSlot.ABOUT_WATERMARK,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 6.dp),
             )
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(

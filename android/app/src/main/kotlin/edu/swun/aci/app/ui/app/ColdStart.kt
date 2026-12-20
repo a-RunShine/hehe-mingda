@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.R
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
+import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
 import androidx.compose.animation.core.CubicBezierEasing
 import kotlin.math.roundToInt
 
@@ -371,11 +372,7 @@ internal fun ColdStartLayer(
                     translationY = anim.loadTy.dp.toPx()
                 },
         ) {
-            HeheWordmark(
-                tint = FootColor,
-                width = 88.dp,
-                opacity = 0.78f,
-            )
+            HeheWordmark(slot = HeheWordmarkSlot.COLD_START, tint = FootColor)
         }
 
         // 进度组：图标圆心下 96dp

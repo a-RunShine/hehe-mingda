@@ -93,12 +93,14 @@ import edu.swun.aci.app.ui.app.guide.GuideResidual
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.hehe.CoursePeekSpec
 import edu.swun.aci.app.ui.app.hehe.HeheCampusRule
+import edu.swun.aci.app.ui.app.hehe.HeheCoursePeekContainer
 import edu.swun.aci.app.ui.app.hehe.HeheFunCopy
 import edu.swun.aci.app.ui.app.hehe.HeheGreetingBadge
 import edu.swun.aci.app.ui.app.hehe.HeheSprings
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
+import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.FloatingCardRequest
@@ -461,16 +463,7 @@ fun HomeScreen(
         Spacer(Modifier.height(14.dp))
         TodaySection(state, onOpenSchedule, onOpenTodayCourse)
         // 底部留白小印章：克制收住首页底部。
-        Box(
-            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            HeheWordmark(
-                tint = AppColors.Ink4,
-                width = 68.dp,
-                opacity = 0.16f,
-            )
-        }
+        HeheWordmark(slot = HeheWordmarkSlot.HOME_STAMP)
         // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
         BottomBarSafeSpacer()
     }
@@ -1197,10 +1190,7 @@ private fun TodayRow(
     val tone = todayRowTone(state, Palettes.current)
     val interaction = remember { MutableInteractionSource() }
 
-    Row(
-        Modifier.fillMaxWidth().padding(top = if (peek != null) 16.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(44.dp).padding(end = 2.dp), horizontalAlignment = Alignment.End) {
             Text(
                 "${course.startSection}-${course.endSection}",
@@ -1236,7 +1226,10 @@ private fun TodayRow(
                     .border(if (tone.node == null) 2.dp else 0.dp, AppColors.TodayNodeRing, CircleShape),
             )
         }
-        Box(modifier = Modifier.weight(1f)) {
+        HeheCoursePeekContainer(
+            peek = peek,
+            modifier = Modifier.weight(1f),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1280,34 +1273,6 @@ private fun TodayRow(
                     Box(Modifier.size(6.dp).clip(CircleShape).background(tone.dot))
                     Spacer(Modifier.width(5.dp))
                     Text(state.label, color = tone.text, fontSize = 12.sp)
-                }
-            }
-            if (peek != null) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = 14.dp, y = (-15).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HeheMascot(
-                        expression = peek.expression,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        peek.bubbleText,
-                        color = AppColors.PrimaryInk,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = NoPadTextStyle,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(AppColors.PrimarySoft)
-                            .border(1.dp, AppColors.CardLine, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
                 }
             }
         }

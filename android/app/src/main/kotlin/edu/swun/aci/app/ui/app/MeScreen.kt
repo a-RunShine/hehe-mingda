@@ -43,6 +43,8 @@ import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.hehe.HeheGreetingBanner
+import edu.swun.aci.app.ui.app.hehe.HeheWordmark
+import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
 import edu.swun.aci.app.ui.app.hehe.pressScale
 
 /**
@@ -235,13 +237,14 @@ fun MeScreen(
                 }
             }
 
-            // .ver
+            // .ver 上方的极淡手写签名落款
+            HeheWordmark(slot = HeheWordmarkSlot.ME_FOOTER)
             Text(
                 "${AppIdentity.DISPLAY_NAME} v$versionName · $buildDate",
                 color = AppColors.Ink5,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
             // 共享的底部安全内边距：滚动内容不被悬浮胶囊与系统导航条压住。
             BottomBarSafeSpacer()

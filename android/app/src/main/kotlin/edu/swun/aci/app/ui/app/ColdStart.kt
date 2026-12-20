@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.R
+import edu.swun.aci.app.ui.app.hehe.HeheWordmark
+import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
 import androidx.compose.animation.core.CubicBezierEasing
 import kotlin.math.roundToInt
 
@@ -358,6 +360,19 @@ internal fun ColdStartLayer(
             ) {
                 SplashAppIcon()
             }
+        }
+
+        // 手写字标：落在底部落款区上方，不与图标及进度组重叠。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset(y = (-68).dp)
+                .graphicsLayer {
+                    alpha = anim.footAlpha
+                    translationY = anim.footTy.dp.toPx()
+                },
+        ) {
+            HeheWordmark(slot = HeheWordmarkSlot.COLD_START)
         }
 
         // 进度组：图标圆心下 96dp

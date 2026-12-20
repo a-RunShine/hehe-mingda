@@ -173,6 +173,54 @@ class NavMotionPolicyTest {
     }
 
     @Test
+    fun `拖拽到半路后调用 to 或 releaseTo 必须释放拖拽态并收敛到目标档位`() {
+        val nav = PillNavState(1f)
+        nav.grab(1f)
+        nav.dragTo(1.5f, 0f)
+        assertTrue("grab 后应处于拖拽态", nav.drag)
+        // 旧 bug：to() 只调 spring.retarget() 不释放 spring.dragging，导致胶囊永远停在 1.5。
+        nav.to(2f)
+        assertFalse("to() 必须同步释放底层弹簧拖拽态", nav.drag)
+        repeat(600) { nav.step(1f / 60f) }
+        assertTrue("释放后应能收敛", nav.settled())
+        assertEquals(2f, nav.v, 0.01f)
+    }
+
+    @Test
+    fun `长按不拖松手与拖到 1_4 取消均能回到原整数档位`() {
+        // 长按不拖就松手
+        val hold = PillNavState(1f)
+        hold.grab(1f)
+        hold.releaseTo(1f)
+        assertFalse(hold.drag)
+        repeat(600) { hold.step(1f / 60f) }
+        assertTrue(hold.settled())
+        assertEquals(1f, hold.v, 0.01f)
+
+        // 拖到 1.4 取消（回到原档位 1）
+        val cancel = PillNavState(1f)
+        cancel.grab(1f)
+        cancel.dragTo(1.4f, 0f)
+        cancel.releaseTo(1f)
+        assertFalse(cancel.drag)
+        repeat(600) { cancel.step(1f / 60f) }
+        assertTrue(cancel.settled())
+        assertEquals(1f, cancel.v, 0.01f)
+    }
+
+    @Test
+    fun `jumpTo 在拖拽途中调用也会释放拖拽态并立刻落位`() {
+        val nav = PillNavState(0f)
+        nav.grab(0f)
+        nav.dragTo(1.5f, 2f)
+        nav.jumpTo(1f)
+        assertFalse(nav.drag)
+        assertEquals(1f, nav.v, 0f)
+        assertEquals(0f, nav.vel, 0f)
+        assertTrue(nav.settled())
+    }
+
+    @Test
     fun `首屏落定后不在课表时就在后台预热课表页`() {
         assertTrue(shouldPreWarmSchedule(MainTab.HOME, ScheduleFirstEntryPreWarmDelayMs))
         assertTrue(shouldPreWarmSchedule(MainTab.HOME, ScheduleFirstEntryPreWarmDelayMs + 500))

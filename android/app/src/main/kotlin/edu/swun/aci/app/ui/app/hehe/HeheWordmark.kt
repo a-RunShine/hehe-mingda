@@ -24,7 +24,7 @@ enum class HeheWordmarkSlot(
     val opacity: Float,
     val rotationZ: Float = 0f,
 ) {
-    COLD_START(width = 88.dp, opacity = 0.78f),
+    COLD_START(width = 58.dp, opacity = 0.85f),
     ME_FOOTER(width = 58.dp, opacity = 0.32f),
     ABOUT_WATERMARK(width = 88.dp, opacity = 0.08f, rotationZ = -6f),
     HOME_STAMP(width = 68.dp, opacity = 0.16f),
@@ -41,7 +41,9 @@ fun HeheWordmark(
     slot: HeheWordmarkSlot,
     modifier: Modifier = Modifier,
     tint: Color = when (slot) {
-        HeheWordmarkSlot.ABOUT_WATERMARK -> AppColors.PrimaryInk
+        HeheWordmarkSlot.COLD_START,
+        HeheWordmarkSlot.ABOUT_WATERMARK,
+        -> AppColors.PrimaryInk
         else -> AppColors.Ink4
     },
     contentDescription: String? = null,

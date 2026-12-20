@@ -362,17 +362,17 @@ internal fun ColdStartLayer(
             }
         }
 
-        // 手写字标：落在图标卡片正下方，随加载区淡入淡出，不影响飞行动画。
+        // 手写字标：落在底部落款区上方，不与图标及进度组重叠。
         Box(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = maxHeight * 0.405f + 56.dp)
+                .align(Alignment.BottomCenter)
+                .offset(y = (-68).dp)
                 .graphicsLayer {
-                    alpha = anim.loadAlpha
-                    translationY = anim.loadTy.dp.toPx()
+                    alpha = anim.footAlpha
+                    translationY = anim.footTy.dp.toPx()
                 },
         ) {
-            HeheWordmark(slot = HeheWordmarkSlot.COLD_START, tint = FootColor)
+            HeheWordmark(slot = HeheWordmarkSlot.COLD_START)
         }
 
         // 进度组：图标圆心下 96dp

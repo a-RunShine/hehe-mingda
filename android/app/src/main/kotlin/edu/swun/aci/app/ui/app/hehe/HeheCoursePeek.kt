@@ -36,7 +36,9 @@ fun HeheCoursePeekContainer(
     content: @Composable () -> Unit,
 ) {
     if (peek == null) {
-        content()
+        Box(modifier = modifier) {
+            content()
+        }
         return
     }
     Box(modifier = modifier.padding(top = 16.dp)) {

@@ -822,11 +822,25 @@ private fun HomeGreetingRow(
     val isFreshman = remember(username, state.termName) {
         HeheCampusRule.isLikelyFreshman(username, state.termName)
     }
-    val morningQuip = remember(now.toLocalDate(), now.hour, hasEarlyClassToday, isFreshman) {
+    val hasEarlyClassTomorrow = remember(state.semester, state.week, now.toLocalDate()) {
+        val semester = state.semester ?: return@remember false
+        val tomorrowDow = now.dayOfWeek.plus(1).value
+        val tomorrowWeek = if (now.dayOfWeek == java.time.DayOfWeek.SUNDAY) state.week + 1 else state.week
+        HeheCampusRule.hasMorningEightThirty(
+            semester.items()
+                .filter { item ->
+                    val weekMask = item.skzc
+                    item.skxq == tomorrowDow &&
+                        (weekMask.isNullOrBlank() || weekMask.getOrNull(tomorrowWeek - 1) == '1')
+                }
+                .map { (it.ksjc.toIntOrNull() ?: 0) to it.kssj },
+        )
+    }
+    val morningQuip = remember(now.toLocalDate(), now.hour, hasEarlyClassToday, hasEarlyClassTomorrow, isFreshman) {
         HeheFunCopy.homeMorningQuip(
             now = now,
             hasEarlyClassToday = hasEarlyClassToday,
-            hasEarlyClassTomorrow = false,
+            hasEarlyClassTomorrow = hasEarlyClassTomorrow,
             isFreshman = isFreshman,
         )
     }

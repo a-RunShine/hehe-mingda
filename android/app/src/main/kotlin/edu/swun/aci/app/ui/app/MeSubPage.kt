@@ -632,13 +632,13 @@ private fun AboutHeader(
                     HeheAboutMascot(onMessageChange = { eggMessage = it })
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            AppIdentity.DISPLAY_NAME,
-                            color = AppColors.Ink,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                        )
+                Text(
+                    AppIdentity.DISPLAY_NAME,
+                    color = AppColors.Ink,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                )
                         Spacer(Modifier.height(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("v$versionName", color = AppColors.Ink3, fontSize = 12.5.sp)

@@ -61,6 +61,13 @@ object HeheCampusRule {
         if (isLateLightsOutDay(dayOfWeek)) "00:00" else "23:30"
 }
 
+/** 首页今日课表课程卡参与「探头小脸」挑选的纯输入。 */
+data class TodayCoursePeekCandidate(
+    val startSection: Int,
+    val startTime: String,
+    val isFinished: Boolean,
+)
+
 /** 首页今日课表特殊课程上沿的「探头小脸 + 一句话气泡」。 */
 data class CoursePeekSpec(
     val courseIndex: Int,
@@ -87,7 +94,7 @@ object HeheFunCopy {
             "笔记跟上节奏就行。",
         ),
         HeheTimeSlot.NOON to listOf(
-            "午饭高峰，5 食堂热拌菜错峰更香。",
+            "午饭高峰，5 食堂热拌菜或鸭腿饭错峰更香。",
             "吃完饭走两步，别急着坐下。",
             "午休十分钟也是赚到。",
         ),
@@ -167,7 +174,7 @@ object HeheFunCopy {
             return if (hasEarlyClassToday) {
                 "8:30 早八要来喽，豆浆油条拿着跑"
             } else {
-                "今天不用赶早八，呵呵躺平"
+                "今天不用赶早八，踏实多睡会儿"
             }
         }
         // 21:00 - 23:59 睡前
@@ -197,50 +204,123 @@ object HeheFunCopy {
         return null
     }
 
+    private fun pickRotating(options: List<String>, dayOfYear: Int): String =
+        options[Math.floorMod(dayOfYear, options.size)]
+
+    private fun isEveningClass(course: TodayCoursePeekCandidate): Boolean {
+        val hour = course.startTime.trim().substringBefore(":").toIntOrNull() ?: 0
+        return course.startSection >= 9 || hour >= 19
+    }
+
     /**
-     * 每天最多挑 1 节最值得吐槽的课，挂上「探头小脸 + 一句话气泡」：
-     * 1. 优先 8:30 早八（第 1 节或 08:30 开始）
-     * 2. 其次 3–4 节午饭前最后一节（第 3 节或约 10:25 开始）
-     * 3. 其次晚课（第 9 节及以后，或 19:00+）
-     * 都不命中返回 null。
+     * 每天最多挑 1 节课程卡挂上「探头小脸 + 一句话气泡」，优先跟着当天进度走：
+     * - 存在未上完的课时，只从未上完的课里按优先级挑选；
+     * - 全部上完时，挂在最后一节课并切换到收尾文案。
+     * 按 dayOfYear 做确定性轮换，不依赖随机数。
      */
     fun pickTodayCoursePeek(
-        courses: List<Triple<Int, String, Boolean>>,
+        courses: List<TodayCoursePeekCandidate>,
+        dayOfWeek: DayOfWeek,
+        dayOfYear: Int,
     ): CoursePeekSpec? {
-        // courses 元素为 (startSection, startTime, isFinished)
-        val earlyIdx = courses.indexOfFirst { (section, time, _) ->
-            HeheCampusRule.isMorningEightThirty(section, time)
-        }
-        if (earlyIdx >= 0) {
-            val finished = courses[earlyIdx].third
+        if (courses.isEmpty()) return null
+
+        val unfinished = courses.withIndex().filter { !it.value.isFinished }
+        if (unfinished.isEmpty()) {
+            val bubble = if (dayOfWeek == DayOfWeek.FRIDAY) {
+                "这周课全上完了，放假喽"
+            } else {
+                pickRotating(
+                    listOf("今天的课全上完了，去吃顿好的", "今天课上完喽，冲鸭腿饭奖励自己"),
+                    dayOfYear,
+                )
+            }
             return CoursePeekSpec(
-                courseIndex = earlyIdx,
-                expression = if (finished) HeheExpression.SMIRK else HeheExpression.RAISED_BROW,
-                bubbleText = if (finished) "早八撑过去了，呵呵" else "8:30 早八要来喽，挺住",
+                courseIndex = courses.lastIndex,
+                expression = HeheExpression.HAPPY_MOON,
+                bubbleText = bubble,
             )
         }
-        val lunchIdx = courses.indexOfFirst { (section, time, _) ->
-            val t = time.trim()
-            section == 3 || t.startsWith("10:25") || t.startsWith("10:20")
+
+        // 1. 8:30 早八
+        unfinished.firstOrNull { (_, c) ->
+            HeheCampusRule.isMorningEightThirty(c.startSection, c.startTime)
+        }?.let { (idx, _) ->
+            return CoursePeekSpec(idx, HeheExpression.RAISED_BROW, "8:30 早八要来喽，挺住")
         }
-        if (lunchIdx >= 0) {
+
+        // 2. 周五最后一节
+        if (dayOfWeek == DayOfWeek.FRIDAY) {
+            unfinished.firstOrNull { (idx, _) -> idx == courses.lastIndex }?.let { (idx, _) ->
+                return CoursePeekSpec(idx, HeheExpression.HAPPY_MOON, "这周最后一节，上完放假喽")
+            }
+        }
+
+        // 3. 午饭前 3–4 节
+        unfinished.firstOrNull { (_, c) ->
+            val t = c.startTime.trim()
+            c.startSection == 3 || t.startsWith("10:20") || t.startsWith("10:25")
+        }?.let { (idx, _) ->
             return CoursePeekSpec(
-                courseIndex = lunchIdx,
-                expression = HeheExpression.PEEK_RIGHT,
-                bubbleText = "下课冲 5 食堂热拌菜",
+                idx,
+                HeheExpression.PEEK_RIGHT,
+                pickRotating(listOf("下课冲 5 食堂热拌菜", "下课食堂鸭腿饭走起"), dayOfYear),
             )
         }
-        val eveningIdx = courses.indexOfFirst { (section, time, _) ->
-            val hour = time.trim().substringBefore(":").toIntOrNull() ?: 0
-            section >= 9 || hour >= 19
-        }
-        if (eveningIdx >= 0) {
+
+        // 4. 晚饭 / 健身前 7–8 节
+        unfinished.firstOrNull { (_, c) ->
+            val t = c.startTime.trim()
+            c.startSection == 7 || t.startsWith("15:55") || t.startsWith("16:00")
+        }?.let { (idx, _) ->
             return CoursePeekSpec(
-                courseIndex = eveningIdx,
-                expression = HeheExpression.CHILL_SMIRK,
-                bubbleText = "晚课撑完早点回寝室",
+                idx,
+                HeheExpression.PEEK_RIGHT,
+                pickRotating(
+                    listOf("下课练完冲鸭腿饭，蛋白质拉满", "晚饭 5 食堂热拌菜还是鸭腿饭"),
+                    dayOfYear,
+                ),
             )
         }
+
+        // 5. 今天最后一节
+        unfinished.firstOrNull { (idx, _) -> idx == courses.lastIndex }?.let { (idx, c) ->
+            return if (isEveningClass(c)) {
+                CoursePeekSpec(idx, HeheExpression.CHILL_SMIRK, "晚课撑完早点回寝室")
+            } else {
+                CoursePeekSpec(
+                    idx,
+                    HeheExpression.SMIRK,
+                    pickRotating(
+                        listOf("今天最后一节，上完去练完冲鸭腿饭", "撑完这节今天收工"),
+                        dayOfYear,
+                    ),
+                )
+            }
+        }
+
+        // 6. 下午两点犯困课（5–6 节）
+        unfinished.firstOrNull { (_, c) ->
+            val t = c.startTime.trim()
+            c.startSection == 5 || t.startsWith("14:00")
+        }?.let { (idx, _) ->
+            return CoursePeekSpec(idx, HeheExpression.CHILL_SMIRK, "下午两点最容易困，顶住")
+        }
+
+        // 7. 满课日吐槽（挂在第一节未上完的课上）
+        if (courses.size >= 4) {
+            return CoursePeekSpec(
+                unfinished.first().index,
+                HeheExpression.RAISED_BROW,
+                "今天满课，慢慢熬着吧",
+            )
+        }
+
+        // 8. 其他晚课
+        unfinished.firstOrNull { (_, c) -> isEveningClass(c) }?.let { (idx, _) ->
+            return CoursePeekSpec(idx, HeheExpression.CHILL_SMIRK, "晚课撑完早点回寝室")
+        }
+
         return null
     }
 

@@ -42,6 +42,7 @@ class HeheFunCopyTest {
                 assertTrue("${slot} 的语录不能为空", line.isNotBlank())
                 bannedSymbols.forEach { assertFalse("${slot} 含禁用符号 $it", line.contains(it)) }
                 bannedPromises.forEach { assertFalse("${slot} 含夸大承诺 $it", line.contains(it)) }
+                assertFalse("${slot} 面向用户语录不应含 呵呵", line.contains("呵呵"))
             }
         }
     }
@@ -141,7 +142,7 @@ class HeheFunCopyTest {
         )
         // 周末大一 → 不提醒早自习
         assertEquals(
-            "今天不用赶早八，呵呵躺平",
+            "今天不用赶早八，踏实多睡会儿",
             HeheFunCopy.homeMorningQuip(
                 LocalDateTime.of(saturday, LocalTime.of(7, 10)),
                 hasEarlyClassToday = false,
@@ -210,38 +211,155 @@ class HeheFunCopyTest {
     }
 
     @Test
-    fun `每日课表探头小脸最多挑一节且按早八_午饭前_晚课优先`() {
-        // 早八优先于午饭前和晚课
+    fun `每日课表探头小脸按当天进度与星期及日期确定性推进`() {
+        val bannedSymbols = listOf("⌄", "▾", "‹", "›", "▼", "▲")
+        val bannedPromises = listOf("官方应用", "永久免拍照", "永远免拍照", "保证打卡成功")
+        fun assertClean(spec: CoursePeekSpec?) {
+            val text = spec?.bubbleText ?: return
+            bannedSymbols.forEach { assertFalse("气泡含禁用符号 $it", text.contains(it)) }
+            bannedPromises.forEach { assertFalse("气泡含夸大承诺 $it", text.contains(it)) }
+            assertFalse("气泡面向用户文案不应含 呵呵", text.contains("呵呵"))
+        }
+
+        // 空列表返回 null
+        assertNull(HeheFunCopy.pickTodayCoursePeek(emptyList(), DayOfWeek.MONDAY, dayOfYear = 1))
+
+        // 早八未上完优先命中早八
         val allThree = listOf(
-            Triple(3, "10:25", false),
-            Triple(1, "08:30", false),
-            Triple(9, "19:00", false),
+            TodayCoursePeekCandidate(3, "10:25", isFinished = false),
+            TodayCoursePeekCandidate(1, "08:30", isFinished = false),
+            TodayCoursePeekCandidate(9, "19:00", isFinished = false),
         )
-        val early = HeheFunCopy.pickTodayCoursePeek(allThree)
+        val early = HeheFunCopy.pickTodayCoursePeek(allThree, DayOfWeek.MONDAY, dayOfYear = 0)
+        assertClean(early)
         assertEquals(1, early?.courseIndex)
         assertEquals(HeheExpression.RAISED_BROW, early?.expression)
         assertEquals("8:30 早八要来喽，挺住", early?.bubbleText)
 
-        // 早八上完切换文案
-        val earlyDone = HeheFunCopy.pickTodayCoursePeek(listOf(Triple(1, "08:30", true)))
-        assertEquals(HeheExpression.SMIRK, earlyDone?.expression)
-        assertEquals("早八撑过去了，呵呵", earlyDone?.bubbleText)
-
-        // 无早八时挑 3-4 节午饭前最后一节
-        val lunch = HeheFunCopy.pickTodayCoursePeek(
-            listOf(Triple(3, "10:25", false), Triple(9, "19:00", false)),
+        // 早八上完后自动挪到未上完的 3-4 节午饭前，且按 dayOfYear 轮换热拌菜与鸭腿饭
+        val afterEarly = listOf(
+            TodayCoursePeekCandidate(1, "08:30", isFinished = true),
+            TodayCoursePeekCandidate(3, "10:25", isFinished = false),
+            TodayCoursePeekCandidate(9, "19:00", isFinished = false),
         )
-        assertEquals(0, lunch?.courseIndex)
-        assertEquals(HeheExpression.PEEK_RIGHT, lunch?.expression)
-        assertEquals("下课冲 5 食堂热拌菜", lunch?.bubbleText)
+        val lunchDay0 = HeheFunCopy.pickTodayCoursePeek(afterEarly, DayOfWeek.MONDAY, dayOfYear = 0)
+        val lunchDay1 = HeheFunCopy.pickTodayCoursePeek(afterEarly, DayOfWeek.MONDAY, dayOfYear = 1)
+        assertClean(lunchDay0)
+        assertClean(lunchDay1)
+        assertEquals(1, lunchDay0?.courseIndex)
+        assertEquals(HeheExpression.PEEK_RIGHT, lunchDay0?.expression)
+        assertEquals("下课冲 5 食堂热拌菜", lunchDay0?.bubbleText)
+        assertEquals("下课食堂鸭腿饭走起", lunchDay1?.bubbleText)
 
-        // 只有晚课时挑晚课
-        val evening = HeheFunCopy.pickTodayCoursePeek(listOf(Triple(9, "19:00", false)))
-        assertEquals(0, evening?.courseIndex)
-        assertEquals(HeheExpression.CHILL_SMIRK, evening?.expression)
-        assertEquals("晚课撑完早点回寝室", evening?.bubbleText)
+        // 周五最后一节未上完时优先命中放假文案
+        val fridayLast = HeheFunCopy.pickTodayCoursePeek(
+            listOf(
+                TodayCoursePeekCandidate(3, "10:25", isFinished = false),
+                TodayCoursePeekCandidate(7, "16:00", isFinished = false),
+            ),
+            DayOfWeek.FRIDAY,
+            dayOfYear = 0,
+        )
+        assertClean(fridayLast)
+        assertEquals(1, fridayLast?.courseIndex)
+        assertEquals(HeheExpression.HAPPY_MOON, fridayLast?.expression)
+        assertEquals("这周最后一节，上完放假喽", fridayLast?.bubbleText)
 
-        // 普通下午课不显示
-        assertNull(HeheFunCopy.pickTodayCoursePeek(listOf(Triple(5, "14:00", false))))
+        // 7-8 节按 dayOfYear 轮换健身鸭腿饭与热拌菜
+        val dinnerDay0 = HeheFunCopy.pickTodayCoursePeek(
+            listOf(
+                TodayCoursePeekCandidate(7, "15:55", isFinished = false),
+                TodayCoursePeekCandidate(9, "19:00", isFinished = false),
+            ),
+            DayOfWeek.TUESDAY,
+            dayOfYear = 0,
+        )
+        val dinnerDay1 = HeheFunCopy.pickTodayCoursePeek(
+            listOf(
+                TodayCoursePeekCandidate(7, "15:55", isFinished = false),
+                TodayCoursePeekCandidate(9, "19:00", isFinished = false),
+            ),
+            DayOfWeek.TUESDAY,
+            dayOfYear = 1,
+        )
+        assertClean(dinnerDay0)
+        assertClean(dinnerDay1)
+        assertEquals(0, dinnerDay0?.courseIndex)
+        assertEquals(HeheExpression.PEEK_RIGHT, dinnerDay0?.expression)
+        assertEquals("下课练完冲鸭腿饭，蛋白质拉满", dinnerDay0?.bubbleText)
+        assertEquals("晚饭 5 食堂热拌菜还是鸭腿饭", dinnerDay1?.bubbleText)
+
+        // 平时最后一节：晚课 vs 非晚课
+        val eveningLast = HeheFunCopy.pickTodayCoursePeek(
+            listOf(TodayCoursePeekCandidate(9, "19:00", isFinished = false)),
+            DayOfWeek.WEDNESDAY,
+            dayOfYear = 0,
+        )
+        assertClean(eveningLast)
+        assertEquals(HeheExpression.CHILL_SMIRK, eveningLast?.expression)
+        assertEquals("晚课撑完早点回寝室", eveningLast?.bubbleText)
+
+        val afternoonLast0 = HeheFunCopy.pickTodayCoursePeek(
+            listOf(TodayCoursePeekCandidate(5, "14:00", isFinished = false)),
+            DayOfWeek.WEDNESDAY,
+            dayOfYear = 0,
+        )
+        val afternoonLast1 = HeheFunCopy.pickTodayCoursePeek(
+            listOf(TodayCoursePeekCandidate(5, "14:00", isFinished = false)),
+            DayOfWeek.WEDNESDAY,
+            dayOfYear = 1,
+        )
+        assertClean(afternoonLast0)
+        assertClean(afternoonLast1)
+        assertEquals(HeheExpression.SMIRK, afternoonLast0?.expression)
+        assertEquals("今天最后一节，上完去练完冲鸭腿饭", afternoonLast0?.bubbleText)
+        assertEquals("撑完这节今天收工", afternoonLast1?.bubbleText)
+
+        // 下午 14:00 犯困课（最后一节已结束时）
+        val sleepy = HeheFunCopy.pickTodayCoursePeek(
+            listOf(
+                TodayCoursePeekCandidate(5, "14:00", isFinished = false),
+                TodayCoursePeekCandidate(6, "15:00", isFinished = true),
+            ),
+            DayOfWeek.THURSDAY,
+            dayOfYear = 0,
+        )
+        assertClean(sleepy)
+        assertEquals(0, sleepy?.courseIndex)
+        assertEquals(HeheExpression.CHILL_SMIRK, sleepy?.expression)
+        assertEquals("下午两点最容易困，顶住", sleepy?.bubbleText)
+
+        // 满课日吐槽（4 节且无更优先规则命中，挂在第一节未上完的课上）
+        val fullDay = HeheFunCopy.pickTodayCoursePeek(
+            listOf(
+                TodayCoursePeekCandidate(2, "09:20", isFinished = true),
+                TodayCoursePeekCandidate(4, "11:20", isFinished = false),
+                TodayCoursePeekCandidate(6, "15:00", isFinished = false),
+                TodayCoursePeekCandidate(8, "17:00", isFinished = true),
+            ),
+            DayOfWeek.THURSDAY,
+            dayOfYear = 0,
+        )
+        assertClean(fullDay)
+        assertEquals(1, fullDay?.courseIndex)
+        assertEquals(HeheExpression.RAISED_BROW, fullDay?.expression)
+        assertEquals("今天满课，慢慢熬着吧", fullDay?.bubbleText)
+
+        // 全部上完：周五 vs 平日按天轮换
+        val allDone = listOf(
+            TodayCoursePeekCandidate(1, "08:30", isFinished = true),
+            TodayCoursePeekCandidate(3, "10:25", isFinished = true),
+        )
+        val fridayDone = HeheFunCopy.pickTodayCoursePeek(allDone, DayOfWeek.FRIDAY, dayOfYear = 0)
+        val monDone0 = HeheFunCopy.pickTodayCoursePeek(allDone, DayOfWeek.MONDAY, dayOfYear = 0)
+        val monDone1 = HeheFunCopy.pickTodayCoursePeek(allDone, DayOfWeek.MONDAY, dayOfYear = 1)
+        assertClean(fridayDone)
+        assertClean(monDone0)
+        assertClean(monDone1)
+        assertEquals(1, fridayDone?.courseIndex)
+        assertEquals(HeheExpression.HAPPY_MOON, fridayDone?.expression)
+        assertEquals("这周课全上完了，放假喽", fridayDone?.bubbleText)
+        assertEquals("今天的课全上完了，去吃顿好的", monDone0?.bubbleText)
+        assertEquals("今天课上完喽，冲鸭腿饭奖励自己", monDone1?.bubbleText)
     }
 }

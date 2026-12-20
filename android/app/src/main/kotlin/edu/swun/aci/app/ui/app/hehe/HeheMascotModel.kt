@@ -116,9 +116,9 @@ object HeheTapEasterEggReducer {
         }
         val nextCount = streak + 1
         val (expression, message) = when (nextCount) {
-            1 -> HeheExpression.PEEK_LEFT to "嗯？呵呵"
+            1 -> HeheExpression.PEEK_LEFT to "嗯？干嘛戳我"
             2 -> HeheExpression.PEEK_RIGHT to "再戳一下试试"
-            3 -> HeheExpression.SHY_CLOSED to "别戳了，呵呵"
+            3 -> HeheExpression.SHY_CLOSED to "别戳了，再戳要晕了"
             4 -> HeheExpression.RAISED_BROW to "课表看完了吗"
             else -> HeheExpression.HAPPY_MOON to hiddenLine(nextCount - 5)
         }

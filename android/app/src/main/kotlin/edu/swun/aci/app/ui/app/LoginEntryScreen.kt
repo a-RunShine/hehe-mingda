@@ -76,6 +76,7 @@ import edu.swun.aci.app.R
 import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
+import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.signer.LoginFailureKind
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -644,11 +645,7 @@ private fun LoginButton(label: String, loading: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .graphicsLayer {
-                val s = if (pressed && !loading) 0.98f else 1f
-                scaleX = s
-                scaleY = s
-            }
+            .pressScale(interaction, pressedScale = 0.98f, enabled = !loading)
             .shadow(
                 elevation = if (pressed && !loading) 6.dp else 10.dp,
                 shape = shape,

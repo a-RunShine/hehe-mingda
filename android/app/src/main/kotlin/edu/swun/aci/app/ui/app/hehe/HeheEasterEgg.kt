@@ -48,14 +48,16 @@ fun HeheAboutMascot(
             onMessageChange(null)
         }
     }
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(56.dp)
+            .pressScale(interaction, pressedScale = 0.9f)
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, AppColors.CardLine, RoundedCornerShape(16.dp))
             .semantics { contentDescription = "民大,Hehe 图标，轻点有隐藏表情" }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = ripple(color = AppColors.PressRipple),
                 role = Role.Button,
                 onClick = {

@@ -43,6 +43,7 @@ import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.hehe.HeheGreetingBanner
+import edu.swun.aci.app.ui.app.hehe.pressScale
 
 /**
  * 「我的」：身份条 + 一级入口卡 + 「高级 / 排障」折叠入口 + 底部版本行，照 0.2.0 原型的值右置版
@@ -270,12 +271,14 @@ private fun MeToggleRow(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(interaction, pressedScale = 0.98f)
             .clip(shape)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = ripple(color = AppColors.PressRipple),
                 onClick = onClick,
             )
@@ -370,13 +373,15 @@ private fun MeRow(
         if (divider) {
             Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(AppColors.Line))
         }
+        val interaction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pressScale(interaction, pressedScale = 0.98f)
                 .clip(shape)
                 .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = interaction,
                     indication = ripple(color = AppColors.PressRipple),
                     onClick = onClick,
                 )

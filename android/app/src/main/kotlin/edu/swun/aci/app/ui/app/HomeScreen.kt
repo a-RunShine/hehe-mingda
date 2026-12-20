@@ -92,6 +92,7 @@ import edu.swun.aci.app.ui.app.guide.GuideCatalog
 import edu.swun.aci.app.ui.app.guide.GuideResidual
 import edu.swun.aci.app.ui.app.guide.GuideStep
 import edu.swun.aci.app.ui.app.hehe.HeheGreetingBadge
+import edu.swun.aci.app.ui.app.hehe.HeheSprings
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HeheMascotMapper
 import edu.swun.aci.app.ui.app.guide.guideAnchor
@@ -311,7 +312,8 @@ fun HomeScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        AppColors.PrimarySoft.copy(alpha = 0.55f),
+                        // 主色纯色派生约 10% 淡晕：浅色约等于 PrimarySoft 的暖白，深色保持克制不糊红条。
+                        AppColors.Primary.copy(alpha = 0.10f),
                         Color.Transparent,
                     ),
                 ),
@@ -377,6 +379,7 @@ fun HomeScreen(
                         title = card.title,
                         subtitle = card.statusLabel,
                         content = {
+                            val actionInteraction = remember { MutableInteractionSource() }
                             Text(
                                 card.bottomLine,
                                 color = AppColors.Ink3,
@@ -389,9 +392,13 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(44.dp)
+                                        .pressScale(actionInteraction, pressedScale = 0.96f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(AppColors.Primary)
-                                        .androidClickable {
+                                        .clickable(
+                                            interactionSource = actionInteraction,
+                                            indication = ripple(color = AppColors.PressRipple),
+                                        ) {
                                             popups.dismiss(objectId)
                                             when (card.actionId) {
                                                 HomeDutyBoard.ACTION_CLASSROOM_FIX ->
@@ -550,6 +557,7 @@ private fun DutyHalf(
         animationSpec = tween(durationMillis = 260),
         label = "duty-half-bg",
     )
+    val interaction = remember { MutableInteractionSource() }
     val statusInk = when (card.tone) {
         DutyTone.BAD -> AppColors.BadInk
         DutyTone.WARN -> AppColors.WarnInk
@@ -564,8 +572,13 @@ private fun DutyHalf(
     Column(
         modifier = modifier
             .fillMaxHeight()
+            .pressScale(interaction, pressedScale = 0.985f)
             .background(background)
-            .androidClickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = AppColors.PressRipple),
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -728,6 +741,18 @@ private fun DutySwitch(
     onCheckedChange: (Boolean) -> Unit,
     showLabel: Boolean = false,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val haptics = LocalHapticFeedback.current
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 16.5.dp else 2.5.dp,
+        animationSpec = if (reducedMotion) tween(durationMillis = 0) else HeheSprings.snap(),
+        label = "dutySwitchThumb",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) AppColors.SwitchOn else AppColors.SwitchTrackOff,
+        animationSpec = if (reducedMotion) tween(durationMillis = 0) else tween(durationMillis = 180),
+        label = "dutySwitchTrack",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(vertical = 3.dp),
@@ -741,12 +766,17 @@ private fun DutySwitch(
                 .width(34.dp)
                 .height(20.dp)
                 .clip(CircleShape)
-                .background(if (checked) AppColors.SwitchOn else AppColors.SwitchTrackOff)
-                .androidClickable { onCheckedChange(!checked) },
+                .background(trackColor)
+                .androidClickable {
+                    if (!reducedMotion) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onCheckedChange(!checked)
+                },
         ) {
             Box(
                 Modifier
-                    .offset(x = if (checked) 16.5.dp else 2.5.dp, y = 2.5.dp)
+                    .offset(x = thumbOffset, y = 2.5.dp)
                     .size(15.dp)
                     .clip(CircleShape)
                     .background(AppColors.SwitchThumb),
@@ -842,6 +872,7 @@ private fun HomeWarningSlot(
     val ink = if (hard) AppColors.BadInk else AppColors.WarnInk
     val shape = RoundedCornerShape(16.dp)
     val triggerFocus = remember { FocusRequester() }
+    val interaction = remember { MutableInteractionSource() }
     var windowBounds by remember { mutableStateOf<Rect?>(null) }
     var morphHidden by remember { mutableStateOf(false) }
 
@@ -860,11 +891,16 @@ private fun HomeWarningSlot(
             .height(52.dp)
             // 只改绘制透明度，不摘掉节点，占位与点击区域都还在。
             .alpha(if (morphHidden) 0f else 1f)
+            .pressScale(interaction, pressedScale = 0.96f)
             .clip(shape)
             .border(1.dp, ink.copy(alpha = 0.16f), shape)
             .background(bg)
             .focusRequester(triggerFocus)
-            .androidClickable { onClickWithTrigger(trigger()) }
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = AppColors.PressRipple),
+                onClick = { onClickWithTrigger(trigger()) },
+            )
             .onGloballyPositioned { coordinates ->
                 windowBounds = coordinates.boundsInWindow()
             }
@@ -1103,6 +1139,7 @@ private fun TodayRow(
     // 非紧急状态（已上 / 待上）只让圆点带颜色，文字用中性灰；
     // 进行中整行用「当前时段」品牌红（#311 颜色修订二 / DESIGN_STANDARDS 第 3 条）。
     val tone = todayRowTone(state, Palettes.current)
+    val interaction = remember { MutableInteractionSource() }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(44.dp).padding(end = 2.dp), horizontalAlignment = Alignment.End) {
@@ -1143,6 +1180,7 @@ private fun TodayRow(
         Row(
             modifier = Modifier
                 .weight(1f)
+                .pressScale(interaction, pressedScale = 0.98f)
                 .cardShadowLayered(18.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(AppColors.Card)
@@ -1151,7 +1189,11 @@ private fun TodayRow(
                     tone.border,
                     RoundedCornerShape(18.dp),
                 )
-                .androidClickable(onClick)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(color = AppColors.PressRipple),
+                    onClick = onClick,
+                )
                 .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 14.dp),
             verticalAlignment = Alignment.Top,
         ) {

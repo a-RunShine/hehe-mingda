@@ -65,14 +65,16 @@ fun HeheGreetingBanner(modifier: Modifier = Modifier) {
     }
     LaunchedEffect(Unit) { refreshClock() }
     val greeting = HeheFunCopy.greetingFor(nowTime, greetingIndex)
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .padding(top = 2.dp, bottom = 10.dp)
+            .pressScale(interaction, pressedScale = 0.98f)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = ripple(color = AppColors.PressRipple),
                 role = Role.Button,
                 onClickLabel = "换一句",

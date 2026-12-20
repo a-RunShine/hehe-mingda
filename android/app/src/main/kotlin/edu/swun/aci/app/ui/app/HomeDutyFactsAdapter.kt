@@ -36,7 +36,7 @@ object HomeDutyFactsAdapter {
         val honesty = state.honesty
         val duty = state.duty
         val dutyStatus = duty?.status
-        val blocked = signFailure.visible || duty?.blocked == true
+        val blocked = signFailure.visible
         val coursesKnown = honesty.hasSemester && !honesty.syncing && honesty.syncFailure == null
         val totalCount = state.todayCourses.size
         // 已签数是**今天真实签过的课**，不是「DONE 时等于总数、其余恒 0」。
@@ -117,7 +117,11 @@ object HomeDutyFactsAdapter {
             }
             DutyStatus.Disabled -> ClassroomStatus.OFF
             DutyStatus.Syncing -> ClassroomStatus.SYNCING
-            is DutyStatus.Blocked -> ClassroomStatus.BLOCKED
+            is DutyStatus.Blocked -> when {
+                !coursesKnown -> ClassroomStatus.SYNC_UNKNOWN
+                todayCourseCount == 0 -> ClassroomStatus.NO_CLASS
+                else -> ClassroomStatus.WAITING
+            }
             is DutyStatus.WarmingUp -> if (coursesKnown) ClassroomStatus.WARMING else ClassroomStatus.SYNC_UNKNOWN
             is DutyStatus.Polling -> if (coursesKnown) ClassroomStatus.POLLING else ClassroomStatus.SYNC_UNKNOWN
             is DutyStatus.WaitingWindow -> when {

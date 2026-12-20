@@ -167,4 +167,24 @@ class HomeDutyFactsAdapterTest {
         )
         assertEquals(true, inside.clockIn.pollingActive)
     }
+
+    @Test
+    fun `今天无课且无真实漏签时，即使值守处于 Blocked 也不得映射为没签上`() {
+        val blocker = edu.swun.aci.app.data.DutyBlocker(
+            kind = edu.swun.aci.app.data.DutyBlockerKind.EXACT_ALARM_DENIED,
+            detail = "精确闹钟权限未授予",
+            occurredAtEpochMillis = 0L,
+        )
+        val guidance = edu.swun.aci.app.probe.DutyGuidance(
+            cause = "精确闹钟未允许",
+            steps = listOf("去系统设置允许闹钟和提醒"),
+            action = edu.swun.aci.app.probe.DutyRemediationAction.OPEN_EXACT_ALARM_SETTINGS,
+        )
+        val blockedStatus = DutyStatus.Blocked(
+            primary = edu.swun.aci.app.probe.DutyBlockerView(blocker, guidance),
+            secondary = emptyList(),
+        )
+        val facts = facts(state(dutyStatus = blockedStatus, courses = emptyList(), dutyEnabled = true))
+        assertEquals(ClassroomStatus.NO_CLASS, facts.classroom.status)
+    }
 }

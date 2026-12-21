@@ -102,6 +102,48 @@ data class EcardCropRect(
     val height: Int get() = bottom - top
 }
 
+/** 计算刚好填满目标比例时的基础裁切窗口（scale = 1f）。 */
+private fun computeBaseCropSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetAspect: Float,
+): Pair<Float, Float> {
+    val srcAspect = srcWidth.toFloat() / srcHeight.toFloat()
+    return if (srcAspect >= targetAspect) {
+        val baseH = srcHeight.toFloat()
+        (baseH * targetAspect) to baseH
+    } else {
+        val baseW = srcWidth.toFloat()
+        baseW to (baseW / targetAspect)
+    }
+}
+
+/**
+ * 纯计算函数：计算在给定缩放倍率 [scale] 下，相对于取景框尺寸（`cropW` / `cropH`）的
+ * 最大允许归一化平移比例 `(maxOffsetXFraction, maxOffsetYFraction)`。
+ *
+ * 与 [computeCropRect] 共用同一套 `baseW` / `baseH` 与 `cropW` / `cropH` 推导，
+ * 保证 UI 拖动钳制与实际裁切严格对齐、零黑边。
+ */
+fun computeMaxCropOffsetFraction(
+    srcWidth: Int,
+    srcHeight: Int,
+    scale: Float = 1f,
+    targetAspect: Float = ECARD_CARD_ASPECT,
+): Pair<Float, Float> {
+    require(srcWidth > 0 && srcHeight > 0) { "Source dimensions must be positive" }
+    require(targetAspect > 0f) { "Target aspect must be positive" }
+
+    val safeScale = scale.coerceIn(1f, 5f)
+    val (baseW, baseH) = computeBaseCropSize(srcWidth, srcHeight, targetAspect)
+    val cropW = (baseW / safeScale).coerceIn(1f, srcWidth.toFloat())
+    val cropH = (baseH / safeScale).coerceIn(1f, srcHeight.toFloat())
+
+    val maxOffsetXFraction = ((srcWidth - cropW) / (2f * cropW)).coerceAtLeast(0f)
+    val maxOffsetYFraction = ((srcHeight - cropH) / (2f * cropH)).coerceAtLeast(0f)
+    return maxOffsetXFraction to maxOffsetYFraction
+}
+
 /**
  * 纯计算函数：根据源图宽高、缩放倍率与归一化平移偏移，算出目标比例的源图裁切矩形。
  *
@@ -122,18 +164,7 @@ fun computeCropRect(
     require(targetAspect > 0f) { "Target aspect must be positive" }
 
     val safeScale = scale.coerceIn(1f, 5f)
-    val srcAspect = srcWidth.toFloat() / srcHeight.toFloat()
-
-    // 刚好填满目标比例时的基础裁切窗口（scale = 1f）
-    val baseW: Float
-    val baseH: Float
-    if (srcAspect >= targetAspect) {
-        baseH = srcHeight.toFloat()
-        baseW = baseH * targetAspect
-    } else {
-        baseW = srcWidth.toFloat()
-        baseH = baseW / targetAspect
-    }
+    val (baseW, baseH) = computeBaseCropSize(srcWidth, srcHeight, targetAspect)
 
     val cropW = (baseW / safeScale).coerceIn(1f, srcWidth.toFloat())
     val cropH = (baseH / safeScale).coerceIn(1f, srcHeight.toFloat())

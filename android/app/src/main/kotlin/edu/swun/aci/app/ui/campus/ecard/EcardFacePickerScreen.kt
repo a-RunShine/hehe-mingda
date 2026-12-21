@@ -4,10 +4,12 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -44,12 +47,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +77,7 @@ import edu.swun.aci.campus.ecard.ECARD_CARD_ASPECT
 import edu.swun.aci.campus.ecard.ECARD_MAX_CUSTOM_FACES
 import edu.swun.aci.campus.ecard.EcardCardFaceSelection
 import edu.swun.aci.campus.ecard.EcardFacePreset
+import edu.swun.aci.campus.ecard.computeMaxCropOffsetFraction
 import kotlinx.coroutines.launch
 
 private val FacePickerNoPadTextStyle = TextStyle(
@@ -599,51 +611,123 @@ private fun EcardFaceCropPane(
     var scale by remember(source) { mutableFloatStateOf(1f) }
     var offsetX by remember(source) { mutableFloatStateOf(0f) }
     var offsetY by remember(source) { mutableFloatStateOf(0f) }
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var frameSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+
+    val scrimColor = AppColors.Ink.copy(alpha = 0.56f)
+    val frameStrokeColor = AppColors.Card.copy(alpha = 0.92f)
+    val isAdjusted = scale > 1.005f || kotlin.math.abs(offsetX) > 0.5f || kotlin.math.abs(offsetY) > 0.5f
+
+    val resetTransform = {
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
+    val srcAspect = source.width.toFloat() / source.height.toFloat().coerceAtLeast(1f)
+    val baseImageW = if (frameSize.width > 0 && frameSize.height > 0) {
+        if (srcAspect >= ECARD_CARD_ASPECT) {
+            frameSize.height * srcAspect
+        } else {
+            frameSize.width.toFloat()
+        }
+    } else {
+        0f
+    }
+    val baseImageH = if (frameSize.width > 0 && frameSize.height > 0) {
+        if (srcAspect >= ECARD_CARD_ASPECT) {
+            frameSize.height.toFloat()
+        } else {
+            frameSize.width / srcAspect
+        }
+    } else {
+        0f
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 20.dp),
+            .background(AppColors.Page),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // 顶部提示与重置按钮
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "双指缩放、单指拖动调整构图",
+                text = "双指缩放、单指拖动，双击复原",
                 color = AppColors.Ink3,
                 fontSize = 13.sp,
                 style = FacePickerNoPadTextStyle,
             )
-            Box(
+            Text(
+                text = "重置位置",
+                color = if (isAdjusted) AppColors.PrimaryInk else AppColors.Ink4,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                style = FacePickerNoPadTextStyle,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ECARD_CARD_ASPECT)
-                    .cardShadowLayered(14.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(2.dp, AppColors.Primary, RoundedCornerShape(20.dp))
-                    .onSizeChanged { boxSize = it }
-                    .pointerInput(source) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = newScale
-                            val maxOffsetX = boxSize.width * (newScale - 1f) / 2f
-                            val maxOffsetY = boxSize.height * (newScale - 1f) / 2f
-                            offsetX = (offsetX + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
-                            offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
-                        }
-                    },
-            ) {
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = isAdjusted && !isSaving, onClick = resetTransform)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+
+        // 沉浸式大画布：整片区域作为手势热区，框外余量通过半透明遮罩可见
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(AppColors.Ink)
+                .clipToBounds()
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(source) {
+                    detectTapGestures(
+                        onDoubleTap = { resetTransform() },
+                    )
+                }
+                .pointerInput(source) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val oldScale = scale
+                        val newScale = (oldScale * zoom).coerceIn(1f, 5f)
+                        val zoomFactor = if (oldScale > 0f) newScale / oldScale else 1f
+                        val centerX = canvasSize.width / 2f
+                        val centerY = canvasSize.height / 2f
+
+                        val adjustedX = (offsetX - (centroid.x - centerX)) * zoomFactor + (centroid.x - centerX) + pan.x
+                        val adjustedY = (offsetY - (centroid.y - centerY)) * zoomFactor + (centroid.y - centerY) + pan.y
+
+                        val (maxFracX, maxFracY) = computeMaxCropOffsetFraction(
+                            srcWidth = source.width,
+                            srcHeight = source.height,
+                            scale = newScale,
+                            targetAspect = ECARD_CARD_ASPECT,
+                        )
+                        val maxOffsetX = frameSize.width * maxFracX
+                        val maxOffsetY = frameSize.height * maxFracY
+
+                        scale = newScale
+                        offsetX = adjustedX.coerceIn(-maxOffsetX, maxOffsetX)
+                        offsetY = adjustedY.coerceIn(-maxOffsetY, maxOffsetY)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            // 完整源图（不提前裁死在卡片小框内）
+            if (baseImageW > 0f && baseImageH > 0f) {
+                val baseWdp = with(density) { baseImageW.toDp() }
+                val baseHdp = with(density) { baseImageH.toDp() }
                 Image(
                     bitmap = source.asImageBitmap(),
                     contentDescription = "卡面裁切预览",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.FillBounds,
                     modifier = Modifier
-                        .fillMaxSize()
+                        .requiredSize(width = baseWdp, height = baseHdp)
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
@@ -652,10 +736,53 @@ private fun EcardFaceCropPane(
                         },
                 )
             }
+
+            // 居中取景框尺寸测量锚点
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .aspectRatio(ECARD_CARD_ASPECT)
+                    .onSizeChanged { frameSize = it },
+            )
+
+            // 半透明暗色遮罩 + 镂空 1536 × 969 圆角取景框 + 细描边
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    },
+            ) {
+                drawRect(color = scrimColor)
+                if (frameSize.width > 0 && frameSize.height > 0) {
+                    val left = (size.width - frameSize.width) / 2f
+                    val top = (size.height - frameSize.height) / 2f
+                    val radiusPx = 20.dp.toPx()
+                    val strokePx = 1.5.dp.toPx()
+                    drawRoundRect(
+                        color = scrimColor,
+                        topLeft = Offset(left, top),
+                        size = Size(frameSize.width.toFloat(), frameSize.height.toFloat()),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawRoundRect(
+                        color = frameStrokeColor,
+                        topLeft = Offset(left, top),
+                        size = Size(frameSize.width.toFloat(), frameSize.height.toFloat()),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
         }
 
+        // 底部操作栏
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
@@ -685,8 +812,8 @@ private fun EcardFaceCropPane(
                     .clickable(
                         enabled = !isSaving,
                         onClick = {
-                            val normX = if (boxSize.width > 0) offsetX / boxSize.width.toFloat() else 0f
-                            val normY = if (boxSize.height > 0) offsetY / boxSize.height.toFloat() else 0f
+                            val normX = if (frameSize.width > 0) offsetX / frameSize.width.toFloat() else 0f
+                            val normY = if (frameSize.height > 0) offsetY / frameSize.height.toFloat() else 0f
                             onConfirm(scale, normX, normY)
                         },
                     ),

@@ -56,6 +56,7 @@ import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.pickup.platform.PickupCookieCleaner
 import edu.swun.aci.app.ui.app.pickup.platform.YISHOUFA_INSTALL_HINT
 import edu.swun.aci.app.ui.app.pickup.platform.findPickupActivity
@@ -240,33 +241,37 @@ fun PickupCodeScreen(onBack: () -> Unit) {
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        PickupTopBar(
+        SecondaryTopBar(
+            title = "官方身份码",
+            backLabel = "我的",
             onBack = onBack,
-            onRefresh = {
-                pageFailed = false
-                pageLoaded = false
-                notice = null
-                holder.view?.reload()
-            },
-            onClearLogin = {
-                val webView = holder.view
-                if (webView != null) {
-                    PickupCookieCleaner.clear(CookieManager.getInstance())
+            trailing = {
+                PickupTopAction("刷新") {
                     pageFailed = false
                     pageLoaded = false
-                    if (webView.url.isNullOrBlank()) {
-                        activeTab = PickupDebugTab.TAOBAO_IDENTITY
-                        webView.loadUrl(
-                            PickupCodePolicy.identityUrl(PickupCodePolicy.DEFAULT_IDENTITY_PAGE),
-                        )
-                    } else {
-                        webView.reload()
+                    notice = null
+                    holder.view?.reload()
+                }
+                Spacer(Modifier.width(12.dp))
+                PickupTopAction("清除登录") {
+                    val webView = holder.view
+                    if (webView != null) {
+                        PickupCookieCleaner.clear(CookieManager.getInstance())
+                        pageFailed = false
+                        pageLoaded = false
+                        if (webView.url.isNullOrBlank()) {
+                            activeTab = PickupDebugTab.TAOBAO_IDENTITY
+                            webView.loadUrl(
+                                PickupCodePolicy.identityUrl(PickupCodePolicy.DEFAULT_IDENTITY_PAGE),
+                            )
+                        } else {
+                            webView.reload()
+                        }
+                        notice = PickupNotice("已清除菜鸟/淘宝登录状态，正在重新加载官方页面。", error = false)
                     }
-                    notice = PickupNotice("已清除菜鸟/淘宝登录状态，正在重新加载官方页面。", error = false)
                 }
             },
         )
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
 
         // 首次进入的说明放在页面外，不压住 WebView；用户看完可以收起。
         if (showFirstEntryHint) {
@@ -504,54 +509,6 @@ private fun createPickupWebView(
     webChromeClient = WebChromeClient()
     // 真机结论：默认淘宝页先登录淘宝才出码；菜鸟页由底部按钮切换。
     loadUrl(PickupCodePolicy.identityUrl(PickupCodePolicy.DEFAULT_IDENTITY_PAGE))
-}
-
-@Composable
-private fun PickupTopBar(
-    onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onClearLogin: () -> Unit,
-) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.Ink2,
-                size = 24.dp,
-                strokeWidth = 1.8.dp,
-            )
-            Spacer(Modifier.width(2.dp))
-            Text("我的", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-        Text(
-            "官方身份码",
-            color = AppColors.Ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight(650),
-            letterSpacing = (-0.15).sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 110.dp),
-        )
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PickupTopAction("刷新", onRefresh)
-            Spacer(Modifier.width(12.dp))
-            PickupTopAction("清除登录", onClearLogin)
-        }
-    }
 }
 
 @Composable

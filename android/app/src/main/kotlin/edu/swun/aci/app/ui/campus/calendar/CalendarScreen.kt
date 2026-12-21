@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.toneFor
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.campus.Readout
@@ -129,12 +130,33 @@ fun CalendarScreen(
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        CalendarHeader(
-            isToday = state.selected == today && state.month == YearMonth.from(today),
+        val isToday = state.selected == today && state.month == YearMonth.from(today)
+        SecondaryTopBar(
+            title = CalendarRoute.TITLE,
+            backLabel = "首页",
             onBack = onBack,
-            onToday = { state = state.backToToday(terms) },
+            trailing = {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isToday) AppColors.PrimarySoft else AppColors.Cell)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { state = state.backToToday(terms) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "今",
+                        color = if (isToday) AppColors.PrimaryInk else AppColors.Ink2,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
         )
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
         Column(
             Modifier
                 .fillMaxSize()
@@ -215,66 +237,6 @@ private fun detailOf(readout: Readout<CalendarBoard>): CalendarDayDetail? = when
     is Readout.Fresh -> (readout.value.detail as? Readout.Fresh)?.value
     is Readout.Stale -> (readout.value.detail as? Readout.Fresh)?.value
     else -> null
-}
-
-@Composable
-private fun CalendarHeader(
-    isToday: Boolean,
-    onBack: () -> Unit,
-    onToday: () -> Unit,
-) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onBack,
-                )
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BackChevron()
-            Text("首页", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-        Text(
-            "校历",
-            color = AppColors.Ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight(650),
-            letterSpacing = (-0.15).sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(width = 40.dp, height = 30.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (isToday) AppColors.PrimarySoft else AppColors.Cell)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onToday,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                "今",
-                color = if (isToday) AppColors.PrimaryInk else AppColors.Ink2,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
 }
 
 @Composable
@@ -831,24 +793,6 @@ private fun CalendarGlyph() {
             end = Offset(w * 0.68f, h * 0.28f),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
-        )
-    }
-}
-
-@Composable
-private fun BackChevron() {
-    Canvas(Modifier.size(19.dp)) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.6f, h * 0.22f)
-            lineTo(w * 0.34f, h * 0.5f)
-            lineTo(w * 0.6f, h * 0.78f)
-        }
-        drawPath(
-            path,
-            color = AppColors.Ink2,
-            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }

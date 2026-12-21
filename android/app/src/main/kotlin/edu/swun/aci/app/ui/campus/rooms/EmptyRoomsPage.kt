@@ -61,6 +61,7 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.MonoFont
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.UiPreferences
 import edu.swun.aci.app.ui.app.androidClickable
 import edu.swun.aci.app.ui.app.cardShadow
@@ -228,10 +229,27 @@ fun EmptyRoomsPage(
             .statusBarsPadding(),
     ) {
         val filteredCount = if (localFilter.isActive) (filtered?.total ?: 0) else null
-        RoomsTopBar(
+        val roomCount = countText(view, filteredCount)
+        val roomCountOk = view is EmptyRoomsView.Content && (filteredCount ?: 1) > 0
+        SecondaryTopBar(
+            title = EmptyRoomsRoute.TITLE,
+            backLabel = "首页",
             onBack = onBack,
-            count = countText(view, filteredCount),
-            ok = view is EmptyRoomsView.Content && (filteredCount ?: 1) > 0,
+            trailing = if (roomCount.isNotEmpty()) {
+                {
+                    Text(
+                        roomCount,
+                        color = if (roomCountOk) AppColors.OkInk else AppColors.Ink4,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                }
+            } else {
+                null
+            },
         )
 
         val scrollState = rememberScrollState()
@@ -478,51 +496,6 @@ fun EmptyRoomsPage(
 }
 
 private data class LoadRequest(val id: Int, val forceRefresh: Boolean)
-
-@Composable
-private fun RoomsTopBar(onBack: () -> Unit, count: String, ok: Boolean) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
-            .height(44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .androidClickable(onBack)
-                .semantics { contentDescription = "返回" },
-            contentAlignment = Alignment.Center,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.Ink2,
-                size = 20.dp,
-                strokeWidth = 2.dp,
-            )
-        }
-        Spacer(Modifier.width(2.dp))
-        Text(
-            EmptyRoomsRoute.TITLE,
-            color = AppColors.Ink,
-            fontSize = 16.sp,
-            fontWeight = FontWeight(650),
-            modifier = Modifier.weight(1f),
-        )
-        if (count.isNotEmpty()) {
-            Text(
-                count,
-                color = if (ok) AppColors.OkInk else AppColors.Ink4,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
 
 private fun countText(view: EmptyRoomsView?, filteredTotal: Int?): String = when (view) {
     null, EmptyRoomsView.Loading -> "正在读取…"

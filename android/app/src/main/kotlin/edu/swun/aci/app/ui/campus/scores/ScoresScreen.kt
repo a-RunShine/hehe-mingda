@@ -53,6 +53,7 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.Palettes
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.scores.ScoreBoard
@@ -112,12 +113,33 @@ fun ScoresScreen(
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        ScoresHeader(
-            blurred = blurred,
-            onToggleBlur = { blurred = !blurred },
+        SecondaryTopBar(
+            title = "成绩查询",
+            backLabel = "首页",
             onBack = onBack,
+            trailing = {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .semantics { contentDescription = if (blurred) "显示分数" else "隐藏分数" }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = if (blurred) "显示分数" else "隐藏分数",
+                            onClick = { blurred = !blurred },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LineSvgIcon(
+                        pathData = if (blurred) LineIcons.EYE_OFF else LineIcons.EYE,
+                        color = AppColors.Ink2,
+                        size = 20.dp,
+                        strokeWidth = 1.7.dp,
+                    )
+                }
+            },
         )
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
         Column(
             Modifier
                 .fillMaxSize()
@@ -157,85 +179,6 @@ fun ScoresScreen(
             }
             Footer(ui.footer)
         }
-    }
-}
-
-@Composable
-private fun ScoresHeader(
-    blurred: Boolean,
-    onToggleBlur: () -> Unit,
-    onBack: () -> Unit,
-) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onBack,
-                )
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BackChevron()
-            Text("首页", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-        Text(
-            "成绩查询",
-            color = AppColors.Ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight(650),
-            letterSpacing = (-0.15).sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(36.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .semantics { contentDescription = if (blurred) "显示分数" else "隐藏分数" }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClickLabel = if (blurred) "显示分数" else "隐藏分数",
-                    onClick = onToggleBlur,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            LineSvgIcon(
-                pathData = if (blurred) LineIcons.EYE_OFF else LineIcons.EYE,
-                color = AppColors.Ink2,
-                size = 20.dp,
-                strokeWidth = 1.7.dp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BackChevron() {
-    Canvas(Modifier.size(19.dp)) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.6f, h * 0.22f)
-            lineTo(w * 0.34f, h * 0.5f)
-            lineTo(w * 0.6f, h * 0.78f)
-        }
-        drawPath(
-            path,
-            color = AppColors.Ink2,
-            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 }
 

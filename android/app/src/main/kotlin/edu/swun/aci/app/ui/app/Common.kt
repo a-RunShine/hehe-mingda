@@ -1,16 +1,22 @@
 package edu.swun.aci.app.ui.app
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -20,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -31,11 +38,16 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.PathParser
+import edu.swun.aci.app.ui.app.hehe.pressScale
 
 /** 悬浮胶囊底栏占用的统一高度：底栏自身 64dp + 上下外边距 14dp，再留 26dp 余量。 */
 const val BottomBarSafeHeightDp: Int = 104
@@ -56,6 +68,97 @@ fun BottomBarSafeSpacer() {
 
 /** 轻量文字按钮的点击修饰（默认涟漪，便于看出「可点」）。 */
 fun Modifier.androidClickable(onClick: () -> Unit): Modifier = clickable(onClick = onClick)
+
+/** 二级页统一顶栏：固定 54dp 等高、左侧线标返回、居中标题带 Crossfade、可选右侧槽位与底部分割线。 */
+private val SecondaryTopBarNoPadTextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
+
+@Composable
+fun SecondaryTopBar(
+    title: String,
+    backLabel: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDivider: Boolean = true,
+    titleHorizontalPadding: Dp = 88.dp,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val backInteraction = remember { MutableInteractionSource() }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressScale(backInteraction, pressedScale = 0.94f)
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = null,
+                        onClick = onBack,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LineSvgIcon(
+                    pathData = LineIcons.CHEVRON_LEFT,
+                    color = AppColors.PrimaryInk,
+                    size = 20.dp,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = backLabel,
+                    color = AppColors.PrimaryInk,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    style = SecondaryTopBarNoPadTextStyle,
+                )
+            }
+
+            Crossfade(
+                targetState = title,
+                animationSpec = tween(durationMillis = 160),
+                label = "secondaryTopBarTitle",
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = titleHorizontalPadding),
+            ) { currentTitle ->
+                Text(
+                    text = currentTitle,
+                    color = AppColors.Ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    style = SecondaryTopBarNoPadTextStyle,
+                )
+            }
+
+            if (trailing != null) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = trailing,
+                )
+            }
+        }
+        if (showDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(AppColors.Line),
+            )
+        }
+    }
+}
 
 /** 引导 / 登录共用的页内顶栏：返回单独一行 54dp，标题区在其下（v3.34.1 的布局决定）。 */
 @Composable

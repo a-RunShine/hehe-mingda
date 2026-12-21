@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.cardShadowLayered
 import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.campus.ecard.ECARD_CARD_ASPECT
@@ -150,8 +151,9 @@ fun EcardFacePickerScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        FacePickerTopBar(
+        SecondaryTopBar(
             title = if (cropSourceBitmap != null) "调整卡面" else "选择卡面",
+            backLabel = "一卡通",
             onBack = {
                 if (cropSourceBitmap != null) {
                     cropSourceBitmap = null
@@ -159,12 +161,6 @@ fun EcardFacePickerScreen(
                     onBack()
                 }
             },
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(AppColors.Line),
         )
 
         val pendingCrop = cropSourceBitmap
@@ -355,61 +351,6 @@ fun EcardFacePickerScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun FacePickerTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    val backInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .padding(horizontal = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .pressScale(backInteraction, pressedScale = 0.94f)
-                .clickable(
-                    interactionSource = backInteraction,
-                    indication = null,
-                    onClick = onBack,
-                )
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.PrimaryInk,
-                size = 20.dp,
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.width(2.dp))
-            Text(
-                text = "一卡通",
-                color = AppColors.PrimaryInk,
-                fontSize = 15.sp,
-                style = FacePickerNoPadTextStyle,
-            )
-        }
-        Text(
-            text = title,
-            color = AppColors.Ink,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = FacePickerNoPadTextStyle,
-            modifier = Modifier.align(Alignment.Center),
-        )
-        Spacer(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(34.dp),
-        )
     }
 }
 

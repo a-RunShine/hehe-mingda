@@ -61,6 +61,7 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.Palettes
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.cardShadowLayered
 import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
@@ -166,9 +167,11 @@ fun EcardScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        EcardTopBar(
-            flipped = paymentCodeFlipped,
-            isLoading = isLoading,
+        val faceInteraction = remember { MutableInteractionSource() }
+        val refreshInteraction = remember { MutableInteractionSource() }
+        SecondaryTopBar(
+            title = if (paymentCodeFlipped) "付款码" else "一卡通",
+            backLabel = if (paymentCodeFlipped) "一卡通" else "首页",
             onBack = {
                 if (paymentCodeFlipped) {
                     flipToFront()
@@ -176,14 +179,64 @@ fun EcardScreen(
                     onBack()
                 }
             },
-            onRefresh = onRefresh,
-            onOpenFacePicker = onOpenFacePicker,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(AppColors.Line),
+            trailing = if (!paymentCodeFlipped) {
+                {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .pressScale(faceInteraction, pressedScale = 0.92f)
+                                .clickable(
+                                    interactionSource = faceInteraction,
+                                    indication = ripple(color = AppColors.PressRipple),
+                                    onClick = onOpenFacePicker,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LineSvgIcon(
+                                pathData = CARD_FACE_ICON_PATH,
+                                color = AppColors.Ink2,
+                                size = 18.dp,
+                                strokeWidth = 1.7.dp,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .pressScale(refreshInteraction, pressedScale = 0.92f)
+                                .clickable(
+                                    enabled = !isLoading,
+                                    interactionSource = refreshInteraction,
+                                    indication = ripple(color = AppColors.PressRipple),
+                                    onClick = onRefresh,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = AppColors.PrimaryInk,
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                LineSvgIcon(
+                                    pathData = REFRESH_ICON_PATH,
+                                    color = AppColors.Ink2,
+                                    size = 18.dp,
+                                    strokeWidth = 1.8.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            },
         )
 
         if (reducedMotion) {
@@ -375,130 +428,6 @@ private fun EcardFrontBody(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun EcardTopBar(
-    flipped: Boolean,
-    isLoading: Boolean,
-    onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onOpenFacePicker: () -> Unit,
-) {
-    val backInteraction = remember { MutableInteractionSource() }
-    val faceInteraction = remember { MutableInteractionSource() }
-    val refreshInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .padding(horizontal = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .pressScale(backInteraction, pressedScale = 0.94f)
-                .clickable(
-                    interactionSource = backInteraction,
-                    indication = null,
-                    onClick = onBack,
-                )
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.PrimaryInk,
-                size = 20.dp,
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.width(2.dp))
-            Text(
-                text = if (flipped) "一卡通" else "首页",
-                color = AppColors.PrimaryInk,
-                fontSize = 15.sp,
-                style = EcardNoPadTextStyle,
-            )
-        }
-
-        Crossfade(
-            targetState = flipped,
-            animationSpec = tween(durationMillis = 160),
-            label = "ecardTopBarTitle",
-            modifier = Modifier.align(Alignment.Center),
-        ) { showBack ->
-            Text(
-                text = if (showBack) "付款码" else "一卡通",
-                color = AppColors.Ink,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = EcardNoPadTextStyle,
-            )
-        }
-
-        if (!flipped) {
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .pressScale(faceInteraction, pressedScale = 0.92f)
-                        .clickable(
-                            interactionSource = faceInteraction,
-                            indication = ripple(color = AppColors.PressRipple),
-                            onClick = onOpenFacePicker,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LineSvgIcon(
-                        pathData = CARD_FACE_ICON_PATH,
-                        color = AppColors.Ink2,
-                        size = 18.dp,
-                        strokeWidth = 1.7.dp,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .pressScale(refreshInteraction, pressedScale = 0.92f)
-                        .clickable(
-                            enabled = !isLoading,
-                            interactionSource = refreshInteraction,
-                            indication = ripple(color = AppColors.PressRipple),
-                            onClick = onRefresh,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = AppColors.PrimaryInk,
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        LineSvgIcon(
-                            pathData = REFRESH_ICON_PATH,
-                            color = AppColors.Ink2,
-                            size = 18.dp,
-                            strokeWidth = 1.8.dp,
-                        )
-                    }
-                }
-            }
-        } else {
-            Spacer(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(34.dp),
-            )
         }
     }
 }

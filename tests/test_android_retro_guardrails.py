@@ -24,6 +24,17 @@ _STRING_LITERAL_RE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
 
 _VAR_DECL_RE = re.compile(r"^\s*var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _LOCAL_SCOPE_RE = re.compile(r"\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*rememberCoroutineScope\s*\(")
+_TOPBAR_OR_HEADER_DECL_RE = re.compile(r"\bfun\s+([A-Za-z_][A-Za-z0-9_]*(?:TopBar|Header))\s*\(")
+COMMON_KT_REL = "edu/swun/aci/app/ui/app/Common.kt"
+# 仅允许确属卡片 / 浮层 / 列表段头 / 弹层的 *Header 函数，不允许页面级手写顶栏。
+HEADER_ALLOWLIST = frozenset({
+    "AboutHeader",
+    "CourseArchiveHeader",
+    "FloatingCardHeader",
+    "FloatingCardSheetHeader",
+    "RouteHeader",
+    "SheetHeader",
+})
 
 
 def _strip_comments(text: str) -> str:
@@ -118,6 +129,33 @@ def ui_hehe_copy_violations(sources: dict[str, str]) -> list[str]:
     return problems
 
 
+def ui_private_topbar_violations(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, raw in sorted(sources.items()):
+        if not rel.startswith(UI_DIR_PREFIX) or rel == COMMON_KT_REL:
+            continue
+        code = _strip_comments(raw)
+        for match in _TOPBAR_OR_HEADER_DECL_RE.finditer(code):
+            name = match.group(1)
+            if name in HEADER_ALLOWLIST:
+                continue
+            problems.append(
+                f"{rel}: 禁止在 Common.kt 之外手写页面级顶栏/头部函数 {name}(...)，"
+                "请复用 SecondaryTopBar"
+            )
+    return problems
+
+
+def _bad_private_topbar_sample() -> dict[str, str]:
+    sources = _load_main_sources()
+    return _with_replacement(
+        sources,
+        LATE_ENTRY_REL,
+        "package edu.swun.aci.app.ui.clockin",
+        "package edu.swun.aci.app.ui.clockin\n\nprivate fun FooTopBar() {}",
+    )
+
+
 def _bad_hehe_copy_sample() -> dict[str, str]:
     sources = _load_main_sources()
     return _with_replacement(
@@ -172,6 +210,12 @@ RULES = [
         check=ui_hehe_copy_violations,
         bad_sample=_bad_hehe_copy_sample,
         expected="别戳了，呵呵",
+    ),
+    GuardRule(
+        name="Common.kt 之外禁止新增页面级 *TopBar / *Header 函数",
+        check=ui_private_topbar_violations,
+        bad_sample=_bad_private_topbar_sample,
+        expected="FooTopBar",
     ),
 ]
 

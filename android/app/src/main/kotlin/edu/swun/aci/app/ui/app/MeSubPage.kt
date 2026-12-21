@@ -101,63 +101,17 @@ fun MeSubPage(
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onBack,
-                    )
-                    .padding(vertical = 4.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BackChevron()
-                Text(backLabel, color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            Text(
-                sub.title,
-                color = AppColors.Ink,
-                fontSize = 15.sp,
-                fontWeight = FontWeight(650),
-                letterSpacing = (-0.15).sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 56.dp),
-            )
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+        SecondaryTopBar(
+            title = sub.title,
+            backLabel = backLabel,
+            onBack = onBack,
+        )
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 40.dp),
             content = content,
-        )
-    }
-}
-
-@Composable
-private fun BackChevron() {
-    Canvas(Modifier.size(19.dp)) {
-        val w = size.width
-        val h = size.height
-        val p = Path().apply {
-            moveTo(w * 0.6f, h * 0.22f)
-            lineTo(w * 0.34f, h * 0.5f)
-            lineTo(w * 0.6f, h * 0.78f)
-        }
-        drawPath(
-            p,
-            color = AppColors.Ink2,
-            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }

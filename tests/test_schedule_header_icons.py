@@ -162,11 +162,16 @@ def whitelist_narrow_problems(sources: dict[str, str]) -> list[str]:
 
 def vector_icon_problems(sources: dict[str, str]) -> list[str]:
     problems: list[str] = []
+    common_code = strip_comments(sources.get(COMMON, ""))
+    secondary_has_chevron = "fun SecondaryTopBar(" in common_code and "LineIcons.CHEVRON_LEFT" in common_code
     for rel, icons in VECTOR_EXPECTATIONS:
         code = strip_comments(sources.get(rel, ""))
         for icon in icons:
-            if icon not in code:
-                problems.append(f"{rel} 没有用上 {icon}：字符箭头应替换为矢量折角而不是直接删掉")
+            if icon in code:
+                continue
+            if icon == "LineIcons.CHEVRON_LEFT" and secondary_has_chevron and "SecondaryTopBar(" in code:
+                continue
+            problems.append(f"{rel} 没有用上 {icon}：字符箭头应替换为矢量折角而不是直接删掉")
     return problems
 
 

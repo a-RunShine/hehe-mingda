@@ -55,6 +55,7 @@ import androidx.lifecycle.LifecycleOwner
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.app.ui.app.pickup.ClipboardReadResult
 import edu.swun.aci.app.ui.app.pickup.OfficialIdentityCodeState
@@ -315,8 +316,11 @@ fun PickupHubScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            HubTopBar(onBack)
-            Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+            SecondaryTopBar(
+                title = "快递驿站",
+                backLabel = "我的",
+                onBack = onBack,
+            )
 
             Column(
                 modifier = Modifier
@@ -553,42 +557,6 @@ private fun clearFeedback(outcome: PickupClearOutcome): HubNotice = when (outcom
 
         is ScopedSessionClearResult.Failed ->
             HubNotice("包裹记录已清空，但淘宝 / 菜鸟登录状态没清干净，可以稍后重试。", error = true)
-    }
-}
-
-@Composable
-private fun HubTopBar(onBack: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.Ink2,
-                size = 24.dp,
-                strokeWidth = 1.8.dp,
-            )
-            Spacer(Modifier.width(2.dp))
-            Text("我的", color = AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-        Text(
-            "快递驿站",
-            color = AppColors.Ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight(650),
-            letterSpacing = (-0.15).sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 110.dp),
-        )
     }
 }
 

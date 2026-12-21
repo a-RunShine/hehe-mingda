@@ -42,14 +42,35 @@ class EcardPaymentCodeTest {
     }
 
     @Test
+    fun `payment code parser unwraps outer quotes and accepts common code chars`() {
+        val quoted = EcardPaymentCodeParser.parse("\"12345678901234567890\"", fetchedAtMillis = 1_000L)
+        assertTrue(quoted.isSuccess)
+        assertEquals("12345678901234567890", quoted.getOrThrow().code)
+
+        val singleQuoted = EcardPaymentCodeParser.parse(" '12345678901234567890' ", fetchedAtMillis = 1_000L)
+        assertTrue(singleQuoted.isSuccess)
+        assertEquals("12345678901234567890", singleQuoted.getOrThrow().code)
+
+        val encoded = EcardPaymentCodeParser.parse("abc+def/ghi=jkl:mno|pqr", fetchedAtMillis = 1_000L)
+        assertTrue(encoded.isSuccess)
+        assertEquals("abc+def/ghi=jkl:mno|pqr", encoded.getOrThrow().code)
+    }
+
+    @Test
     fun `payment code parser rejects blank html json short and invalid chars`() {
         assertTrue(EcardPaymentCodeParser.parse("", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("   ", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("<!DOCTYPE html><html>err</html>", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("<html><body>403</body></html>", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("""{"code":500,"msg":"fail"}""", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse("""[1,2,3,4,5,6]""", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse("系统繁忙，请稍后再试", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse(""""{"code":500}"""", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse("12345678\"90123456", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("12345", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse("1".repeat(65), 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("123456 78901234567890", 1L).isFailure)
+        assertTrue(EcardPaymentCodeParser.parse("123456\n78901234567890", 1L).isFailure)
         assertTrue(EcardPaymentCodeParser.parse("1234567890!@#$%", 1L).isFailure)
     }
 

@@ -3,14 +3,23 @@ package edu.swun.aci.campus.ecard
 object EcardPaymentCodeParser {
     private const val MIN_CODE_LENGTH = 8
     private const val MAX_CODE_LENGTH = 64
-    private val VALID_CODE_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
+    private val VALID_CODE_REGEX = Regex("""^[A-Za-z0-9_+\-/=:.\|$%*]+$""")
 
     fun parse(
         raw: String,
         fetchedAtMillis: Long,
         ttlMillis: Long = EcardPaymentCode.TTL_MILLIS,
     ): Result<EcardPaymentCode> {
-        val cleaned = raw.trim()
+        val trimmed = raw.trim()
+        val cleaned = if (
+            trimmed.length >= 2 &&
+            ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+                (trimmed.startsWith('\'') && trimmed.endsWith('\'')))
+        ) {
+            trimmed.substring(1, trimmed.length - 1).trim()
+        } else {
+            trimmed
+        }
         if (cleaned.isEmpty()) {
             return Result.failure(IllegalArgumentException("付款码响应为空"))
         }

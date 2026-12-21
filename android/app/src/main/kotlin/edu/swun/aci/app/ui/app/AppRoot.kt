@@ -356,6 +356,10 @@ fun AppRoot(
     /** 一卡通只读状态与刷新回调（由 MainActivity 注入 EcardReader）。 */
     ecardState: edu.swun.aci.campus.ecard.EcardUiState = edu.swun.aci.campus.ecard.EcardUiState.Idle,
     onRefreshEcard: () -> Unit = {},
+    ecardPaymentCodeState: edu.swun.aci.campus.ecard.EcardPaymentCodeState = edu.swun.aci.campus.ecard.EcardPaymentCodeState.Idle,
+    onRefreshEcardPaymentCode: () -> Unit = {},
+    onTickEcardPaymentCode: () -> Unit = {},
+    onCheckEcardPaymentCodeResume: () -> Unit = {},
     /**
      * 空闲教室的只读取数入口（#351）。默认是「还没同步」：没有真实来源时
      * 页面必须诚实空态，不能编造教室。真实装配由后续接线传入同一签名。
@@ -1062,6 +1066,18 @@ fun AppRoot(
                                     edu.swun.aci.app.ui.campus.ecard.EcardScreen(
                                         state = ecardState,
                                         onRefresh = onRefreshEcard,
+                                        onOpenPaymentCode = {
+                                            meNav.open(SecondaryPage.Campus.ECARD_PAYMENT_CODE)
+                                        },
+                                        onBack = onBack,
+                                    )
+                                SecondaryPage.Campus.ECARD_PAYMENT_CODE ->
+                                    edu.swun.aci.app.ui.campus.ecard.EcardPaymentCodeScreen(
+                                        state = ecardPaymentCodeState,
+                                        summary = (ecardState as? edu.swun.aci.campus.ecard.EcardUiState.Ready)?.summary,
+                                        onRefresh = onRefreshEcardPaymentCode,
+                                        onTick = onTickEcardPaymentCode,
+                                        onCheckResumeRefresh = onCheckEcardPaymentCodeResume,
                                         onBack = onBack,
                                     )
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(

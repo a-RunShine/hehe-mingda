@@ -74,3 +74,15 @@ Package: `edu.swun.aci.campus.ecard` (zero `android.*` imports).
 
 - **PR 1 (this change)**: Finalized spec (`docs/specs/ecard-readonly-v1.md`), pure JVM `core-campus` e-card module + unit tests, Android `EcardWebBridge` adapter.
 - **PR 2 (follow-up)**: `EcardScreen` Compose UI, `DockId.CARD` wiring in `HomeScreen.kt` / `AppRoot.kt` / `MainActivity.kt`, and device verification.
+
+## 6. v1.1 Payment Code Extension (Read-Only QR)
+
+- **Scope**: Read-only campus e-card payment QR code (`POST /qrcode/queryCardInfo.do` inside `ykth5.swun.edu.cn` same-origin WebView context). No recharge, transfer, loss report, freeze, or password change endpoints.
+- **Dynamic menu discovery**: `EcardMenuParser.findPaymentCodeEntry(entries)` matches entry names (`付款码` / `二维码` / `校园码` / `扫码支付`) or URL keywords (`menu=qrcode` / `qrcode` / `/qr` / `qr=` / `menu=pay` / `paycode`).
+- **Response handling**: `EcardPaymentCodeParser` trims whitespace, rejects blank/HTML/JSON/invalid strings, and wraps the 22-char plain-text code in `EcardPaymentCode` (with redacted `toString()`). Code values stay in memory only and are never written to logs, disk, or crash reports.
+- **Lifecycle & UX**:
+  - `EcardReader.refreshPaymentCode()` is decoupled from balance/bill `refresh()` and clears on `reset()`.
+  - 60-second countdown ring in brand red (`AppColors.Primary`), pure white/black QR quiet zone in both light and dark modes.
+  - Refresh failure before expiry keeps the current valid code with a soft retry hint; expiry immediately masks and hides the old code.
+  - `FLAG_SECURE` and full brightness (`1.0f`) are applied while viewing the payment code and restored on exit.
+  - Backgrounding pauses the countdown; resuming with `<= 5s` remaining or expired triggers an immediate refresh.

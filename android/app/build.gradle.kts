@@ -153,6 +153,7 @@ dependencies {
     // 液态玻璃：backdrop 做 SDF 折射 + 高斯模糊 + vibrancy，shapes 提供 Capsule。
     implementation(libs.backdrop)
     implementation(libs.kyant.shapes)
+    implementation(libs.zxing.core)
 
     // 凭据加密：Android Keystore 保管主密钥 + Tink AEAD。
     // **不用** androidx.security:security-crypto —— 它已废弃且部分机型 Keyset 损坏。

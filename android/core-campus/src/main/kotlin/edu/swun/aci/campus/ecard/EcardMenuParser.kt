@@ -10,6 +10,9 @@ import kotlinx.serialization.json.jsonObject
 object EcardMenuParser {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val PAYMENT_NAME_KEYWORDS = listOf("付款码", "二维码", "校园码", "扫码支付")
+    private val PAYMENT_URL_KEYWORDS = listOf("menu=qrcode", "qrcode", "/qr", "qr=", "menu=pay", "paycode")
+
     fun parse(rawJson: String): List<EcardMenuEntry> {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
             ?: return emptyList()
@@ -30,6 +33,14 @@ object EcardMenuParser {
 
     fun findBillEntry(entries: List<EcardMenuEntry>): EcardMenuEntry? =
         entries.firstOrNull { it.url.contains("menu=bill") }
+
+    fun findPaymentCodeEntry(entries: List<EcardMenuEntry>): EcardMenuEntry? =
+        entries.firstOrNull { entry ->
+            val name = entry.name
+            val urlLower = entry.url.lowercase()
+            PAYMENT_NAME_KEYWORDS.any { name.contains(it) } ||
+                PAYMENT_URL_KEYWORDS.any { urlLower.contains(it) }
+        }
 
     private fun JsonObject.stringField(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull

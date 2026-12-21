@@ -3,6 +3,10 @@ package edu.swun.aci.app.data
 import android.content.Context
 import edu.swun.aci.app.BuildConfig
 import edu.swun.aci.app.ui.app.UiPreferences
+import edu.swun.aci.campus.ecard.EcardPaymentCode
+import edu.swun.aci.campus.ecard.EcardReader
+import edu.swun.aci.campus.ecard.EcardSummary
+import edu.swun.aci.campus.ecard.EcardTransaction
 import edu.swun.aci.signer.CourseMeta
 import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.SemesterSchedule
@@ -57,6 +61,49 @@ object DebugScheduleSeed {
         )
         metaStore.save(DEMO_TERM, demoCourseMeta(), now)
         return true
+    }
+
+    @Volatile
+    private var pendingEcardDemo: Boolean = false
+
+    /** 注入一卡通与付款码内存演示态（仅 debug，不写盘、不连网）。 */
+    fun seedEcard(reader: EcardReader) {
+        if (!BuildConfig.DEBUG) return
+        pendingEcardDemo = true
+        applyEcardDemo(reader)
+    }
+
+    /** `recreate()` 后的新 Activity 实例补注内存演示态。 */
+    fun applyPendingEcard(reader: EcardReader) {
+        if (!BuildConfig.DEBUG || !pendingEcardDemo) return
+        applyEcardDemo(reader)
+    }
+
+    private fun applyEcardDemo(reader: EcardReader) {
+        val now = System.currentTimeMillis()
+        reader.seedDemo(
+            summary = EcardSummary(
+                balanceFen = 12850L,
+                fetchedAtMillis = now,
+                statusText = "正常",
+            ),
+            transactions = listOf(
+                EcardTransaction(
+                    area = "演示食堂",
+                    clientNo = "101",
+                    consumeAmountFen = 1450L,
+                    consumeTime = "12:15",
+                    operateTypeName = "消费",
+                    tradeBranchName = "演示窗口",
+                ),
+            ),
+            paymentCode = EcardPaymentCode(
+                code = "0000000000000000000001",
+                fetchedAtMillis = now,
+                expiresAtMillis = now + EcardPaymentCode.TTL_MILLIS,
+                isDemo = true,
+            ),
+        )
     }
 
     /** 合成课表：周一到周日每天都有课，教室全部用内置楼栋前缀，整学期扫描 0 个未匹配地点。 */

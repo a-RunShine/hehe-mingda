@@ -1,5 +1,11 @@
 package edu.swun.aci.app.ui.campus.ecard
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +58,8 @@ import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.hehe.pressScale
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import edu.swun.aci.campus.ecard.EcardPaymentCodeState
 import edu.swun.aci.campus.ecard.EcardSummary
 import edu.swun.aci.campus.ecard.EcardTransaction
 import edu.swun.aci.campus.ecard.EcardUiState
@@ -86,13 +96,27 @@ fun EcardScreen(
     state: EcardUiState,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
-    onOpenPaymentCode: () -> Unit = {},
+    paymentCodeState: EcardPaymentCodeState = EcardPaymentCodeState.Idle,
+    paymentCodeFlipped: Boolean = false,
+    onPaymentCodeFlippedChange: (Boolean) -> Unit = {},
+    onRefreshPaymentCode: () -> Unit = {},
+    onTickPaymentCode: () -> Unit = {},
+    onCheckPaymentCodeResume: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) {
         if (state is EcardUiState.Idle) {
             onRefresh()
         }
+    }
+
+    if (paymentCodeFlipped) {
+        EcardPaymentCodeSecurityEffect(
+            state = paymentCodeState,
+            onRefresh = onRefreshPaymentCode,
+            onTick = onTickPaymentCode,
+            onCheckResumeRefresh = onCheckPaymentCodeResume,
+        )
     }
 
     val isLoading = state is EcardUiState.Loading
@@ -129,7 +153,13 @@ fun EcardScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "card-face") {
-                    EcardFaceCard(onOpenPaymentCode = onOpenPaymentCode)
+                    EcardFlippableCard(
+                        flipped = paymentCodeFlipped,
+                        paymentCodeState = paymentCodeState,
+                        onFlipToBack = { onPaymentCodeFlippedChange(true) },
+                        onFlipToFront = { onPaymentCodeFlippedChange(false) },
+                        onRefreshPaymentCode = onRefreshPaymentCode,
+                    )
                 }
 
                 when (state) {
@@ -154,7 +184,10 @@ fun EcardScreen(
                         item(key = "summary") {
                             EcardBalanceCard(
                                 summary = state.summary,
-                                onOpenPaymentCode = onOpenPaymentCode,
+                                flipped = paymentCodeFlipped,
+                                onTogglePaymentCode = {
+                                    onPaymentCodeFlippedChange(!paymentCodeFlipped)
+                                },
                             )
                         }
                         item(key = "tx-header") {
@@ -284,6 +317,84 @@ private fun EcardTopBar(
 }
 
 /**
+ * 原地 3D 翻面 + 平滑拉高展开容器：
+ * - 正常动态下使用阻尼弹簧 3D Y 轴旋转（`cameraDistance = 12f * density`），
+ *   过 90° 后对背面内容施加 `rotationY = 180f` 补偿，严禁二维码左右镜像。
+ * - 系统开启减弱动态时退化为简洁交叉淡入淡出 + 高度展开，不做 3D 旋转。
+ */
+@Composable
+private fun EcardFlippableCard(
+    flipped: Boolean,
+    paymentCodeState: EcardPaymentCodeState,
+    onFlipToBack: () -> Unit,
+    onFlipToFront: () -> Unit,
+    onRefreshPaymentCode: () -> Unit,
+) {
+    val reducedMotion = rememberReducedMotion()
+    val sizeSpec = if (reducedMotion) {
+        snap<androidx.compose.ui.unit.IntSize>()
+    } else {
+        spring(dampingRatio = 0.85f, stiffness = 320f)
+    }
+
+    if (reducedMotion) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = sizeSpec),
+        ) {
+            Crossfade(
+                targetState = flipped,
+                animationSpec = tween(durationMillis = 180),
+                label = "ecardReducedFlip",
+            ) { showBack ->
+                if (showBack) {
+                    EcardPaymentCodeBackFace(
+                        state = paymentCodeState,
+                        onRefresh = onRefreshPaymentCode,
+                        onFlipBack = onFlipToFront,
+                    )
+                } else {
+                    EcardFaceCard(onOpenPaymentCode = onFlipToBack)
+                }
+            }
+        }
+    } else {
+        val rotation by animateFloatAsState(
+            targetValue = if (flipped) 180f else 0f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+            label = "ecardFlipRotation",
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = sizeSpec)
+                .graphicsLayer {
+                    rotationY = rotation
+                    cameraDistance = 12f * density
+                },
+        ) {
+            if (rotation <= 90f) {
+                EcardFaceCard(onOpenPaymentCode = onFlipToBack)
+            } else {
+                // 关键：翻转过 90° 后补偿 180°，确保二维码与文字完全正向、绝不镜像。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { rotationY = 180f },
+                ) {
+                    EcardPaymentCodeBackFace(
+                        state = paymentCodeState,
+                        onRefresh = onRefreshPaymentCode,
+                        onFlipBack = onFlipToFront,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * 纯画面卡面（1536 × 969 比例）：不展示芯片、卡号、姓名或角标。
  */
 @Composable
@@ -348,7 +459,8 @@ private fun EcardFaceCard(onOpenPaymentCode: () -> Unit) {
 @Composable
 private fun EcardBalanceCard(
     summary: EcardSummary,
-    onOpenPaymentCode: () -> Unit,
+    flipped: Boolean,
+    onTogglePaymentCode: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
     val updatedAt = formatEcardUpdatedAt(summary.fetchedAtMillis)
@@ -397,18 +509,24 @@ private fun EcardBalanceCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
-                    .background(AppColors.Primary)
+                    .background(if (flipped) AppColors.PrimarySoft else AppColors.Primary)
                     .pressScale(paycodeInteraction, pressedScale = 0.95f)
                     .clickable(
                         interactionSource = paycodeInteraction,
-                        indication = ripple(color = Palettes.current.status.onPrimary.copy(alpha = 0.25f)),
-                        onClick = onOpenPaymentCode,
+                        indication = ripple(
+                            color = if (flipped) {
+                                AppColors.PressRipple
+                            } else {
+                                Palettes.current.status.onPrimary.copy(alpha = 0.25f)
+                            },
+                        ),
+                        onClick = onTogglePaymentCode,
                     )
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
-                    text = "付款码",
-                    color = Palettes.current.status.onPrimary,
+                    text = if (flipped) "翻回卡面" else "付款码",
+                    color = if (flipped) AppColors.PrimaryInk else Palettes.current.status.onPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     style = EcardNoPadTextStyle,

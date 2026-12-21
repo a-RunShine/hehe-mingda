@@ -204,10 +204,14 @@ fun EcardFacePickerScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 item(key = "preview") {
+                    val previewBitmap = when (selectedFace) {
+                        is EcardCardFaceSelection.Custom -> customThumbs[selectedFace.filename] ?: customFaceBitmap
+                        is EcardCardFaceSelection.Preset -> null
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         EcardFaceArtwork(
                             selection = selectedFace,
-                            customBitmap = customFaceBitmap,
+                            customBitmap = previewBitmap,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(ECARD_CARD_ASPECT)
@@ -215,7 +219,9 @@ fun EcardFacePickerScreen(
                                 .clip(RoundedCornerShape(20.dp)),
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -238,7 +244,7 @@ fun EcardFacePickerScreen(
                                         .clickable {
                                             store.saveSelection(EcardCardFaceSelection.DEFAULT)
                                             onSelectFace(EcardCardFaceSelection.DEFAULT)
-                                            statusMessage = "已恢复默认「经典民大红」"
+                                            statusMessage = null
                                         }
                                         .padding(horizontal = 6.dp, vertical = 4.dp),
                                 )
@@ -345,13 +351,6 @@ fun EcardFacePickerScreen(
                                 )
                             }
                         }
-                        Text(
-                            text = "图片按 1536 × 969 比例裁切后仅保存在手机本地，不申请存储权限、不上传服务器。",
-                            color = AppColors.Ink4,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            style = FacePickerNoPadTextStyle,
-                        )
                     }
                 }
             }
@@ -368,7 +367,8 @@ private fun FacePickerTopBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .height(54.dp)
+            .padding(horizontal = 12.dp),
     ) {
         Row(
             modifier = Modifier
@@ -404,6 +404,11 @@ private fun FacePickerTopBar(
             fontWeight = FontWeight.SemiBold,
             style = FacePickerNoPadTextStyle,
             modifier = Modifier.align(Alignment.Center),
+        )
+        Spacer(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .size(34.dp),
         )
     }
 }
@@ -452,10 +457,12 @@ private fun PresetFaceTile(
             text = preset.title,
             color = if (selected) AppColors.PrimaryInk else AppColors.Ink2,
             fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = FacePickerNoPadTextStyle,
+            modifier = Modifier.height(16.dp),
         )
     }
 }
@@ -506,7 +513,9 @@ private fun AddCustomFaceTile(onClick: () -> Unit) {
             text = "新增卡面",
             color = AppColors.Ink3,
             fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             style = FacePickerNoPadTextStyle,
+            modifier = Modifier.height(16.dp),
         )
     }
 }
@@ -576,8 +585,10 @@ private fun CustomFaceTile(
             text = if (selected) "当前使用" else "自定义",
             color = if (selected) AppColors.PrimaryInk else AppColors.Ink3,
             fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             style = FacePickerNoPadTextStyle,
+            modifier = Modifier.height(16.dp),
         )
     }
 }

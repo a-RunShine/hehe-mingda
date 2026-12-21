@@ -393,7 +393,8 @@ private fun EcardTopBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .height(54.dp)
+            .padding(horizontal = 12.dp),
     ) {
         Row(
             modifier = Modifier

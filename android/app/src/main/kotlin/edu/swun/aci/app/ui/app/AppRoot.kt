@@ -393,6 +393,12 @@ fun AppRoot(
     // 空教室 / 成绩 / 校历（#351 / #353 / #354）与「我的」二级页共用同一个导航句柄，
     // 入口只交出要打开的页；转场、预测性返回与栈都留在 SecondaryNavigator 里。
     val scoresOpen = meNav.scene.target?.page == SecondaryPage.Campus.SCORES
+    val ecardOpen = meNav.scene.target?.page == SecondaryPage.Campus.ECARD
+    // 一卡通付款码翻面状态由根部统一持有：返回手势先翻回正面，离开一卡通页自动复位。
+    var ecardPaymentCodeFlipped by remember { mutableStateOf(false) }
+    LaunchedEffect(ecardOpen) {
+        if (!ecardOpen) ecardPaymentCodeFlipped = false
+    }
     // 快递驿站（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
     var pickupCodeOpen by remember { mutableStateOf(false) }
     // 驿站页里的「官方身份码」内层页；返回键优先回到驿站页。
@@ -1065,19 +1071,13 @@ fun AppRoot(
                                 SecondaryPage.Campus.ECARD ->
                                     edu.swun.aci.app.ui.campus.ecard.EcardScreen(
                                         state = ecardState,
+                                        paymentCodeState = ecardPaymentCodeState,
+                                        paymentCodeFlipped = ecardPaymentCodeFlipped,
+                                        onPaymentCodeFlippedChange = { ecardPaymentCodeFlipped = it },
                                         onRefresh = onRefreshEcard,
-                                        onOpenPaymentCode = {
-                                            meNav.open(SecondaryPage.Campus.ECARD_PAYMENT_CODE)
-                                        },
-                                        onBack = onBack,
-                                    )
-                                SecondaryPage.Campus.ECARD_PAYMENT_CODE ->
-                                    edu.swun.aci.app.ui.campus.ecard.EcardPaymentCodeScreen(
-                                        state = ecardPaymentCodeState,
-                                        summary = (ecardState as? edu.swun.aci.campus.ecard.EcardUiState.Ready)?.summary,
-                                        onRefresh = onRefreshEcardPaymentCode,
-                                        onTick = onTickEcardPaymentCode,
-                                        onCheckResumeRefresh = onCheckEcardPaymentCodeResume,
+                                        onRefreshPaymentCode = onRefreshEcardPaymentCode,
+                                        onTickPaymentCode = onTickEcardPaymentCode,
+                                        onCheckPaymentCodeResume = onCheckEcardPaymentCodeResume,
                                         onBack = onBack,
                                     )
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(
@@ -1104,6 +1104,13 @@ fun AppRoot(
                                 )
                             }
                         }
+                    }
+                }
+                // 一卡通付款码翻面时，系统返回手势只翻回正面，不退出一卡通页。
+                // 放在 SecondaryPageHost 之后，保证在 LIFO 返回分发里优先于二级页出栈。
+                if (state.loggedIn && ecardOpen && ecardPaymentCodeFlipped) {
+                    BackHandler(enabled = true) {
+                        ecardPaymentCodeFlipped = false
                     }
                 }
 

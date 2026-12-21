@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,7 +55,6 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import edu.swun.aci.app.ui.app.AppColors
-import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.Palettes
 import edu.swun.aci.app.ui.app.cardShadowLayered
@@ -66,7 +63,6 @@ import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.campus.ecard.EcardPaymentCode
 import edu.swun.aci.campus.ecard.EcardPaymentCodeState
-import edu.swun.aci.campus.ecard.EcardSummary
 import kotlinx.coroutines.delay
 
 private const val PAYCODE_REFRESH_ICON_PATH =
@@ -77,21 +73,23 @@ private val PaycodeNoPadTextStyle = TextStyle(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 
+/**
+ * 付款码背面展开期间的安全与生命周期护航：
+ * - 开启 `FLAG_SECURE` 防截屏/录屏，屏幕亮度调至 1.0f；离开背面或页面立即恢复。
+ * - 监听 `ON_PAUSE` / `ON_STOP` 暂停倒计时，`ON_RESUME` 检查是否 `<= 5s` 或已过期并刷新。
+ * - 首次进入（`Idle`）或已过期（`Expired`）时自动触发刷新。
+ */
 @Composable
-fun EcardPaymentCodeScreen(
+internal fun EcardPaymentCodeSecurityEffect(
     state: EcardPaymentCodeState,
-    summary: EcardSummary?,
     onRefresh: () -> Unit,
     onTick: () -> Unit,
     onCheckResumeRefresh: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isForeground by remember { mutableStateOf(true) }
 
-    // 防截屏/录屏 + 提亮屏幕，退出时恢复原窗口状态。
     DisposableEffect(context) {
         val window = context.findActivity()?.window
         val hadSecureFlag = window != null &&
@@ -118,7 +116,6 @@ fun EcardPaymentCodeScreen(
         }
     }
 
-    // 生命周期监听：切后台暂停倒计时；回前台检查是否过期或 <= 5 秒。
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -140,14 +137,12 @@ fun EcardPaymentCodeScreen(
         }
     }
 
-    // 首次进入若尚未拉码则自动获取。
     LaunchedEffect(Unit) {
-        if (state is EcardPaymentCodeState.Idle) {
+        if (state is EcardPaymentCodeState.Idle || state is EcardPaymentCodeState.Expired) {
             onRefresh()
         }
     }
 
-    // 前台每秒驱动一次状态机滴答；倒计时归零自动触发刷新。
     val shouldTick = isForeground && state is EcardPaymentCodeState.Ready
     LaunchedEffect(shouldTick) {
         if (!shouldTick) return@LaunchedEffect
@@ -156,58 +151,57 @@ fun EcardPaymentCodeScreen(
             onTick()
         }
     }
+}
+
+/**
+ * 一卡通原地翻面后的大尺寸付款码背面卡片。
+ * 调用方在 3D 翻转角度 > 90° 时必须对本容器施加 `rotationY = 180f` 补偿，确保二维码正向无镜像。
+ */
+@Composable
+internal fun EcardPaymentCodeBackFace(
+    state: EcardPaymentCodeState,
+    onRefresh: () -> Unit,
+    onFlipBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val flipBackInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
-            .fillMaxSize()
-            .background(AppColors.Page)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .fillMaxWidth()
+            .cardShadowLayered(14.dp)
+            .clip(cardShape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, cardShape)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PaymentCodeTopBar(onBack = onBack)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(AppColors.Line),
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val cardShape = RoundedCornerShape(24.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .cardShadowLayered(14.dp)
-                    .clip(cardShape)
-                    .background(AppColors.Card)
-                    .border(1.dp, AppColors.CardLine, cardShape)
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = "向商家展示扫码支付",
                     color = AppColors.Ink2,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
                     style = PaycodeNoPadTextStyle,
                 )
                 if (state is EcardPaymentCodeState.Ready && state.paymentCode.isDemo) {
-                    Spacer(Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(AppColors.PrimarySoft)
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            text = "演示码 · 不可真实支付",
+                            text = "演示码",
                             color = AppColors.PrimaryInk,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -215,145 +209,114 @@ fun EcardPaymentCodeScreen(
                         )
                     }
                 }
+            }
 
-                Spacer(Modifier.height(20.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(AppColors.PrimarySoft)
+                    .pressScale(flipBackInteraction, pressedScale = 0.95f)
+                    .clickable(
+                        interactionSource = flipBackInteraction,
+                        indication = ripple(color = AppColors.PressRipple),
+                        onClick = onFlipBack,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "翻回卡面",
+                    color = AppColors.PrimaryInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = PaycodeNoPadTextStyle,
+                )
+            }
+        }
 
-                when (state) {
-                    EcardPaymentCodeState.Idle,
-                    EcardPaymentCodeState.Loading,
-                    -> {
-                        Box(
-                            modifier = Modifier.size(PAYCODE_RING_SIZE.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(32.dp),
-                                color = AppColors.Primary,
-                                strokeWidth = 3.dp,
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(18.dp))
+
+        when (state) {
+            EcardPaymentCodeState.Idle,
+            EcardPaymentCodeState.Loading,
+            -> {
+                Box(
+                    modifier = Modifier.size(PAYCODE_RING_SIZE.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                        color = AppColors.Primary,
+                        strokeWidth = 3.dp,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "正在获取付款码…",
+                    color = AppColors.Ink3,
+                    fontSize = 13.sp,
+                    style = PaycodeNoPadTextStyle,
+                )
+            }
+
+            is EcardPaymentCodeState.Ready -> {
+                PaymentCodeRingSurface(
+                    paymentCode = state.paymentCode,
+                    remainingSeconds = state.remainingSeconds,
+                    isRefreshing = state.isRefreshing,
+                    onTapQr = onRefresh,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = if (state.isRefreshing) {
+                        "正在刷新付款码…"
+                    } else {
+                        "${state.remainingSeconds} 秒后自动刷新 · 点码立即刷新"
+                    },
+                    color = AppColors.Ink3,
+                    fontSize = 12.5.sp,
+                    style = PaycodeNoPadTextStyle,
+                )
+                if (!state.refreshError.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(AppColors.PrimarySoft)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
                         Text(
-                            text = "正在获取付款码…",
-                            color = AppColors.Ink3,
-                            fontSize = 13.sp,
+                            text = state.refreshError.orEmpty(),
+                            color = AppColors.PrimaryInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                             style = PaycodeNoPadTextStyle,
-                        )
-                    }
-
-                    is EcardPaymentCodeState.Ready -> {
-                        PaymentCodeRingSurface(
-                            paymentCode = state.paymentCode,
-                            remainingSeconds = state.remainingSeconds,
-                            isRefreshing = state.isRefreshing,
-                            onTapQr = onRefresh,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = if (state.isRefreshing) {
-                                "正在刷新付款码…"
-                            } else {
-                                "${state.remainingSeconds} 秒后自动刷新 · 点码立即刷新"
-                            },
-                            color = AppColors.Ink3,
-                            fontSize = 12.5.sp,
-                            style = PaycodeNoPadTextStyle,
-                        )
-                        if (!state.refreshError.isNullOrBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(AppColors.PrimarySoft)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    text = state.refreshError.orEmpty(),
-                                    color = AppColors.PrimaryInk,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    style = PaycodeNoPadTextStyle,
-                                )
-                            }
-                        }
-                    }
-
-                    is EcardPaymentCodeState.Expired -> {
-                        ExpiredQrCard(
-                            message = state.message,
-                            onRefresh = onRefresh,
-                        )
-                    }
-
-                    is EcardPaymentCodeState.Error -> {
-                        ErrorQrCard(
-                            message = state.message,
-                            onRetry = onRefresh,
                         )
                     }
                 }
             }
 
-            if (summary != null) {
-                Spacer(Modifier.height(16.dp))
-                PaymentCodeBalanceSummary(summary = summary)
+            is EcardPaymentCodeState.Expired -> {
+                ExpiredQrCard(
+                    message = state.message,
+                    onRefresh = onRefresh,
+                )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "本页已开启防截屏保护并自动调高亮度",
-                color = AppColors.Ink4,
-                fontSize = 11.5.sp,
-                textAlign = TextAlign.Center,
-                style = PaycodeNoPadTextStyle,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PaymentCodeTopBar(onBack: () -> Unit) {
-    val backInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(8.dp))
-                .pressScale(backInteraction, pressedScale = 0.94f)
-                .clickable(
-                    interactionSource = backInteraction,
-                    indication = null,
-                    onClick = onBack,
+            is EcardPaymentCodeState.Error -> {
+                ErrorQrCard(
+                    message = state.message,
+                    onRetry = onRefresh,
                 )
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_LEFT,
-                color = AppColors.PrimaryInk,
-                size = 20.dp,
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.width(2.dp))
-            Text(
-                text = "一卡通",
-                color = AppColors.PrimaryInk,
-                fontSize = 15.sp,
-                style = PaycodeNoPadTextStyle,
-            )
+            }
         }
 
+        Spacer(Modifier.height(14.dp))
         Text(
-            text = "付款码",
-            color = AppColors.Ink,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            text = "已开启防截屏保护并自动调高亮度",
+            color = AppColors.Ink4,
+            fontSize = 11.5.sp,
+            textAlign = TextAlign.Center,
             style = PaycodeNoPadTextStyle,
-            modifier = Modifier.align(Alignment.Center),
         )
     }
 }
@@ -548,54 +511,6 @@ private fun ErrorQrCard(
                 fontWeight = FontWeight.Medium,
                 style = PaycodeNoPadTextStyle,
             )
-        }
-    }
-}
-
-@Composable
-private fun PaymentCodeBalanceSummary(summary: EcardSummary) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(AppColors.Card)
-            .border(1.dp, AppColors.CardLine, shape)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column {
-            Text(
-                text = "当前余额",
-                color = AppColors.Ink3,
-                fontSize = 12.sp,
-                style = PaycodeNoPadTextStyle,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "¥${formatEcardYuan(summary.balanceFen)}",
-                color = AppColors.Ink,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                style = PaycodeNoPadTextStyle,
-            )
-        }
-        if (!summary.statusText.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(AppColors.PrimarySoft)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = summary.statusText.orEmpty(),
-                    color = AppColors.PrimaryInk,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = PaycodeNoPadTextStyle,
-                )
-            }
         }
     }
 }

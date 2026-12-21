@@ -82,7 +82,9 @@ Package: `edu.swun.aci.campus.ecard` (zero `android.*` imports).
 - **Response handling**: `EcardPaymentCodeParser` trims whitespace, rejects blank/HTML/JSON/invalid strings, and wraps the 22-char plain-text code in `EcardPaymentCode` (with redacted `toString()`). Code values stay in memory only and are never written to logs, disk, or crash reports.
 - **Lifecycle & UX**:
   - `EcardReader.refreshPaymentCode()` is decoupled from balance/bill `refresh()` and clears on `reset()`.
+  - Tapping the e-card face or the balance card's `付款码` button triggers an in-place 3D Y-axis card flip (`cameraDistance = 12f * density`, back face compensated by `rotationY = 180f` so QR modules are never mirrored) combined with smooth height expansion (`animateContentSize`). Reduced-motion mode falls back to crossfade + height expansion with no 3D rotation.
+  - Flip state is hoisted to `AppRoot` (`ecardPaymentCodeFlipped`): system back flips back to the front face without exiting the e-card page; leaving the e-card page resets it automatically. The standalone `SecondaryPage.Campus.ECARD_PAYMENT_CODE` route is removed.
   - 60-second countdown ring in brand red (`AppColors.Primary`), pure white/black QR quiet zone in both light and dark modes.
   - Refresh failure before expiry keeps the current valid code with a soft retry hint; expiry immediately masks and hides the old code.
-  - `FLAG_SECURE` and full brightness (`1.0f`) are applied while viewing the payment code and restored on exit.
+  - `FLAG_SECURE` and full brightness (`1.0f`) are applied while flipped to the payment code back face and restored immediately when flipped back or leaving the e-card page.
   - Backgrounding pauses the countdown; resuming with `<= 5s` remaining or expired triggers an immediate refresh.

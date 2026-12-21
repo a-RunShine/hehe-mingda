@@ -2087,6 +2087,7 @@ class MainActivity : ComponentActivity() {
             loader
         }
         val ecardState by ecardReader.state.collectAsState()
+        val ecardPaymentCodeState by ecardReader.paymentCodeState.collectAsState()
         val ecardScope = rememberCoroutineScope()
         edu.swun.aci.app.ui.app.AppRoot(
             state = ui,
@@ -2096,6 +2097,20 @@ class MainActivity : ComponentActivity() {
             ecardState = ecardState,
             onRefreshEcard = {
                 ecardScope.launch { ecardReader.refresh() }
+            },
+            ecardPaymentCodeState = ecardPaymentCodeState,
+            onRefreshEcardPaymentCode = {
+                ecardScope.launch { ecardReader.refreshPaymentCode() }
+            },
+            onTickEcardPaymentCode = {
+                ecardReader.tickPaymentCode()
+            },
+            onCheckEcardPaymentCodeResume = {
+                if (ecardReader.shouldRefreshPaymentCodeOnResume()) {
+                    ecardScope.launch { ecardReader.refreshPaymentCode() }
+                } else {
+                    ecardReader.tickPaymentCode()
+                }
             },
             meSubContent = { sub, open, closeAll ->
                 MeSubContents(sub, open, closeAll, ui.versionName, ui.appearance, ui, pickupEntryVisible)

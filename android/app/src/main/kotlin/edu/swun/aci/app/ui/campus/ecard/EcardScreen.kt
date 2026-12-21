@@ -28,7 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,11 +47,13 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.Palettes
 import edu.swun.aci.app.ui.app.cardShadowLayered
 import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.hehe.pressScale
+import edu.swun.aci.campus.ecard.EcardPaymentCodeState
 import edu.swun.aci.campus.ecard.EcardSummary
 import edu.swun.aci.campus.ecard.EcardTransaction
 import edu.swun.aci.campus.ecard.EcardUiState
@@ -85,12 +90,32 @@ fun EcardScreen(
     state: EcardUiState,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
+    paymentCodeState: EcardPaymentCodeState = EcardPaymentCodeState.Idle,
+    onRefreshPaymentCode: () -> Unit = {},
+    onTickPaymentCode: () -> Unit = {},
+    onCheckPaymentCodeResume: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var showPaymentCode by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         if (state is EcardUiState.Idle) {
             onRefresh()
         }
+    }
+
+    if (showPaymentCode) {
+        val summary = (state as? EcardUiState.Ready)?.summary
+        EcardPaymentCodeScreen(
+            state = paymentCodeState,
+            summary = summary,
+            onRefresh = onRefreshPaymentCode,
+            onTick = onTickPaymentCode,
+            onCheckResumeRefresh = onCheckPaymentCodeResume,
+            onBack = { showPaymentCode = false },
+            modifier = modifier,
+        )
+        return
     }
 
     val isLoading = state is EcardUiState.Loading
@@ -127,7 +152,7 @@ fun EcardScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "card-face") {
-                    EcardFaceCard()
+                    EcardFaceCard(onOpenPaymentCode = { showPaymentCode = true })
                 }
 
                 when (state) {
@@ -150,7 +175,10 @@ fun EcardScreen(
 
                     is EcardUiState.Ready -> {
                         item(key = "summary") {
-                            EcardBalanceCard(summary = state.summary)
+                            EcardBalanceCard(
+                                summary = state.summary,
+                                onOpenPaymentCode = { showPaymentCode = true },
+                            )
                         }
                         item(key = "tx-header") {
                             Row(
@@ -282,8 +310,9 @@ private fun EcardTopBar(
  * 纯画面卡面（1536 × 969 比例）：不展示芯片、卡号、姓名或角标。
  */
 @Composable
-private fun EcardFaceCard() {
+private fun EcardFaceCard(onOpenPaymentCode: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
+    val cardInteraction = remember { MutableInteractionSource() }
     val startColor = AppColors.Primary
     val endColor = AppColors.PrimaryDeep
     val ringColor = AppColors.Card.copy(alpha = 0.22f)
@@ -293,6 +322,12 @@ private fun EcardFaceCard() {
             .aspectRatio(ECARD_CARD_ASPECT)
             .cardShadowLayered(14.dp)
             .clip(shape)
+            .pressScale(cardInteraction, pressedScale = 0.98f)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = ripple(color = AppColors.Card.copy(alpha = 0.2f)),
+                onClick = onOpenPaymentCode,
+            )
             .background(
                 Brush.linearGradient(
                     colors = listOf(startColor, endColor),
@@ -320,13 +355,27 @@ private fun EcardFaceCard() {
                 style = Stroke(width = h * 0.04f),
             )
         }
+        Text(
+            text = "轻点卡面展示付款码",
+            color = Palettes.current.status.onPrimary.copy(alpha = 0.84f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            style = EcardNoPadTextStyle,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        )
     }
 }
 
 @Composable
-private fun EcardBalanceCard(summary: EcardSummary) {
+private fun EcardBalanceCard(
+    summary: EcardSummary,
+    onOpenPaymentCode: () -> Unit,
+) {
     val shape = RoundedCornerShape(18.dp)
     val updatedAt = formatEcardUpdatedAt(summary.fetchedAtMillis)
+    val paycodeInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -341,27 +390,52 @@ private fun EcardBalanceCard(summary: EcardSummary) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "账户余额",
-                color = AppColors.Ink3,
-                fontSize = 13.sp,
-                style = EcardNoPadTextStyle,
-            )
-            if (!summary.statusText.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(AppColors.PrimarySoft)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = summary.statusText.orEmpty(),
-                        color = AppColors.PrimaryInk,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = EcardNoPadTextStyle,
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "账户余额",
+                    color = AppColors.Ink3,
+                    fontSize = 13.sp,
+                    style = EcardNoPadTextStyle,
+                )
+                if (!summary.statusText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(AppColors.PrimarySoft)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = summary.statusText.orEmpty(),
+                            color = AppColors.PrimaryInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = EcardNoPadTextStyle,
+                        )
+                    }
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(AppColors.Primary)
+                    .pressScale(paycodeInteraction, pressedScale = 0.95f)
+                    .clickable(
+                        interactionSource = paycodeInteraction,
+                        indication = ripple(color = Palettes.current.status.onPrimary.copy(alpha = 0.25f)),
+                        onClick = onOpenPaymentCode,
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "付款码",
+                    color = Palettes.current.status.onPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = EcardNoPadTextStyle,
+                )
             }
         }
         Spacer(Modifier.height(10.dp))

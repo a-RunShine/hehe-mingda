@@ -14,6 +14,7 @@ class EcardReaderTest {
             listOf(
                 EcardMenuEntry("1", "余额信息", "https://ykth5.swun.edu.cn/menu/menu.do?menu=data"),
                 EcardMenuEntry("2", "账单查询", "https://ykth5.swun.edu.cn/menu/menu.do?menu=bill"),
+                EcardMenuEntry("3", "付款码", "https://ykth5.swun.edu.cn/menu/menu.do?menu=qrcode"),
             ),
         ),
         var balanceResult: Result<EcardSummary> = Result.success(
@@ -31,6 +32,14 @@ class EcardReaderTest {
                 ),
             ),
         ),
+        var paymentCodeResult: Result<EcardPaymentCode> = Result.success(
+            EcardPaymentCode(
+                code = "1122334455667788990011",
+                fetchedAtMillis = 1_000L,
+                expiresAtMillis = 61_000L,
+            ),
+        ),
+        var balanceCallCount: Int = 0,
         var gate: CompletableDeferred<Unit>? = null,
     ) : EcardSource {
         override suspend fun fetchMenu(): Result<List<EcardMenuEntry>> {
@@ -38,10 +47,16 @@ class EcardReaderTest {
             return menuResult
         }
 
-        override suspend fun fetchBalance(menuUrl: String): Result<EcardSummary> = balanceResult
+        override suspend fun fetchBalance(menuUrl: String): Result<EcardSummary> {
+            balanceCallCount++
+            return balanceResult
+        }
 
         override suspend fun fetchTransactions(menuUrl: String): Result<List<EcardTransaction>> =
             transactionsResult
+
+        override suspend fun fetchPaymentCode(menuUrl: String): Result<EcardPaymentCode> =
+            paymentCodeResult
     }
 
     @Test
@@ -86,6 +101,25 @@ class EcardReaderTest {
 
         gate.complete(Unit)
         job.await()
+        assertEquals(EcardUiState.Idle, reader.state.value)
+    }
+
+    @Test
+    fun `refreshPaymentCode is independent from balance and cleared on reset`() = runBlocking {
+        var now = 1_000L
+        val source = FakeEcardSource()
+        val reader = EcardReader(source, nowMillis = { now })
+
+        reader.refreshPaymentCode()
+        assertEquals(0, source.balanceCallCount)
+        assertTrue(reader.paymentCodeState.value is EcardPaymentCodeState.Ready)
+
+        now = 61_000L
+        reader.tickPaymentCode()
+        assertTrue(reader.paymentCodeState.value is EcardPaymentCodeState.Expired)
+
+        reader.reset()
+        assertEquals(EcardPaymentCodeState.Idle, reader.paymentCodeState.value)
         assertEquals(EcardUiState.Idle, reader.state.value)
     }
 }

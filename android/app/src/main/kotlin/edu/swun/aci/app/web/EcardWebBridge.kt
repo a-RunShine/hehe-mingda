@@ -11,6 +11,8 @@ import edu.swun.aci.campus.ecard.EcardBalanceHtmlParser
 import edu.swun.aci.campus.ecard.EcardBillParser
 import edu.swun.aci.campus.ecard.EcardMenuEntry
 import edu.swun.aci.campus.ecard.EcardMenuParser
+import edu.swun.aci.campus.ecard.EcardPaymentCode
+import edu.swun.aci.campus.ecard.EcardPaymentCodeParser
 import edu.swun.aci.campus.ecard.EcardSource
 import edu.swun.aci.campus.ecard.EcardSummary
 import edu.swun.aci.campus.ecard.EcardTransaction
@@ -151,6 +153,39 @@ class EcardWebBridge(
         )
         val raw = billJsonResult.getOrElse { return Result.failure(it) }
         return EcardBillParser.parse(raw)
+    }
+
+    override suspend fun fetchPaymentCode(menuUrl: String): Result<EcardPaymentCode> {
+        if (!isAllowedUrl(menuUrl)) {
+            return Result.failure(IllegalArgumentException("不支持的一卡通域名"))
+        }
+        val account = resolveAccount().getOrElse { return Result.failure(it) }
+        val accoId = account.userName.trim()
+        val schoolId = account.schoolId.trim()
+        if (accoId.isEmpty()) {
+            return Result.failure(IllegalStateException("缺少学号信息，无法获取付款码"))
+        }
+        if (schoolId.isEmpty()) {
+            return Result.failure(IllegalStateException("缺少学校信息，无法获取付款码"))
+        }
+        val menuId = resolveMenuId(menuUrl, fallback = "qrcode")
+        val rawResult = runOffscreenScript(
+            menuUrl = menuUrl,
+            menuId = menuId,
+            accoId = accoId,
+            schoolId = schoolId,
+            extractJs = """
+                (function(){
+                  var xhr=new XMLHttpRequest();
+                  xhr.open('POST','/qrcode/queryCardInfo.do',false);
+                  xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded; charset=UTF-8');
+                  xhr.send('');
+                  return xhr.status>=200&&xhr.status<300?xhr.responseText:'';
+                })()
+            """.trimIndent(),
+        )
+        val raw = rawResult.getOrElse { return Result.failure(it) }
+        return EcardPaymentCodeParser.parse(raw, fetchedAtMillis = nowMillis())
     }
 
     private suspend fun resolveAccount(): Result<EcardAccountContext> {
@@ -411,6 +446,11 @@ class EcardWebBridge(
             if (!uri.scheme.equals("https", ignoreCase = true)) return false
             val host = uri.host?.lowercase() ?: return false
             return host in ALLOWED_HOSTS
+        }
+
+        fun resolveMenuId(menuUrl: String, fallback: String): String {
+            val uri = runCatching { Uri.parse(menuUrl) }.getOrNull() ?: return fallback
+            return uri.getQueryParameter("menu")?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
         }
 
         fun buildFunctionUrl(

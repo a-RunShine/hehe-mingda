@@ -7,12 +7,22 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class EcardReader(
     private val source: EcardSource,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val _state = MutableStateFlow<EcardUiState>(EcardUiState.Idle)
     val state: StateFlow<EcardUiState> = _state.asStateFlow()
 
+    private val _paymentCodeState = MutableStateFlow<EcardPaymentCodeState>(EcardPaymentCodeState.Idle)
+    val paymentCodeState: StateFlow<EcardPaymentCodeState> = _paymentCodeState.asStateFlow()
+
     @Volatile
     private var generation: Long = 0L
+
+    @Volatile
+    private var paymentCodeGeneration: Long = 0L
+
+    @Volatile
+    private var cachedMenu: List<EcardMenuEntry>? = null
 
     suspend fun refresh() {
         val currentGen = ++generation
@@ -26,6 +36,7 @@ class EcardReader(
                 return
             }
             if (generation != currentGen) return
+            cachedMenu = menu
 
             val balanceEntry = EcardMenuParser.findBalanceEntry(menu)
             if (balanceEntry == null) {
@@ -69,9 +80,99 @@ class EcardReader(
         }
     }
 
+    suspend fun refreshPaymentCode() {
+        val currentGen = ++paymentCodeGeneration
+        val startNow = nowMillis()
+        _paymentCodeState.value = EcardPaymentCodePolicy.onRefreshStarted(
+            state = _paymentCodeState.value,
+            nowMillis = startNow,
+        )
+
+        try {
+            val menu = cachedMenu ?: source.fetchMenu().getOrElse { error ->
+                if (paymentCodeGeneration == currentGen) {
+                    _paymentCodeState.value = EcardPaymentCodePolicy.onRefreshFailed(
+                        state = _paymentCodeState.value,
+                        nowMillis = nowMillis(),
+                        errorMessage = scrubMessage(error, "获取一卡通菜单失败"),
+                    )
+                }
+                return
+            }.also { cachedMenu = it }
+            if (paymentCodeGeneration != currentGen) return
+
+            val paymentEntry = EcardMenuParser.findPaymentCodeEntry(menu)
+            if (paymentEntry == null) {
+                if (paymentCodeGeneration == currentGen) {
+                    _paymentCodeState.value = EcardPaymentCodePolicy.onRefreshFailed(
+                        state = _paymentCodeState.value,
+                        nowMillis = nowMillis(),
+                        errorMessage = "未找到一卡通付款码入口",
+                    )
+                }
+                return
+            }
+
+            val code = source.fetchPaymentCode(paymentEntry.url).getOrElse { error ->
+                if (paymentCodeGeneration == currentGen) {
+                    _paymentCodeState.value = EcardPaymentCodePolicy.onRefreshFailed(
+                        state = _paymentCodeState.value,
+                        nowMillis = nowMillis(),
+                        errorMessage = scrubMessage(error, "获取付款码失败"),
+                    )
+                }
+                return
+            }
+            if (paymentCodeGeneration != currentGen) return
+
+            val afterNow = nowMillis()
+            _paymentCodeState.value = if (code.isExpired(afterNow)) {
+                EcardPaymentCodeState.Expired()
+            } else {
+                EcardPaymentCodeState.Ready(
+                    paymentCode = code,
+                    remainingSeconds = code.remainingSeconds(afterNow),
+                    isRefreshing = false,
+                    refreshError = null,
+                )
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            if (paymentCodeGeneration == currentGen) {
+                _paymentCodeState.value = EcardPaymentCodePolicy.onRefreshFailed(
+                    state = _paymentCodeState.value,
+                    nowMillis = nowMillis(),
+                    errorMessage = scrubMessage(e, "获取付款码失败"),
+                )
+            }
+        }
+    }
+
+    fun tickPaymentCode() {
+        _paymentCodeState.value = EcardPaymentCodePolicy.onTick(
+            state = _paymentCodeState.value,
+            nowMillis = nowMillis(),
+        )
+    }
+
+    fun shouldRefreshPaymentCodeOnResume(): Boolean =
+        EcardPaymentCodePolicy.shouldRefreshOnResume(
+            state = _paymentCodeState.value,
+            nowMillis = nowMillis(),
+        )
+
+    fun clearPaymentCode() {
+        paymentCodeGeneration++
+        _paymentCodeState.value = EcardPaymentCodeState.Idle
+    }
+
     fun reset() {
         generation++
+        paymentCodeGeneration++
+        cachedMenu = null
         _state.value = EcardUiState.Idle
+        _paymentCodeState.value = EcardPaymentCodeState.Idle
     }
 
     private fun scrubMessage(error: Throwable, fallback: String): String {

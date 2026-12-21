@@ -90,3 +90,11 @@ Package: `edu.swun.aci.campus.ecard` (zero `android.*` imports).
   - Refresh failure before expiry keeps the current valid code with a soft retry hint; expiry immediately masks and hides the old code.
   - `FLAG_SECURE` and full brightness (`1.0f`) are applied while flipped to the payment code back face and restored immediately when flipped back or leaving the e-card page.
   - Backgrounding pauses the countdown; resuming with `<= 5s` remaining or expired triggers an immediate refresh.
+
+## 7. v1.2 Custom Card Face
+
+- **Entry & Front Card Purity**: Front card face (`1536 × 969`) stays completely clean with no badges or icons; tapping still flips to the payment code. A subtle card-face icon sits next to the refresh button in `EcardTopBar` on the front face only (hidden on the payment code back face).
+- **5 Curated Presets**: `CLASSIC_RED` (default, brand red gradient & rings), `AMBER_GOLD` (warm amber & diagonal stripes), `CELADON_GREEN` (fresh teal & wave arcs), `DUSK_BLUE` (deep dusk blue & orbit rings), `INK_MINIMAL` (matte charcoal & hairline frame). Preset colors are exposed as derived properties on `AppPalette` (zero extra JVM constructor slots, zero hardcoded colors outside `AppPalette.kt`).
+- **System Photo Picker & Crop**: Uses `ActivityResultContracts.PickVisualMedia` (zero storage permissions). Selected images open an inline `1536 × 969` crop pane with pinch-to-zoom and single-finger pan computed by pure function `computeCropRect(...)`.
+- **Local Persistence & Safety**: Cropped JPEGs are stored strictly inside `context.filesDir/ecard_faces/` (up to 10 images, oldest evicted on overflow) and never uploaded. Selection (`preset:<id>` or `custom:<filename>`) persists in `SharedPreferences("ecard_prefs")` under `selected_card_face`. Missing/corrupt files or unsafe filenames automatically fall back to `CLASSIC_RED`.
+- **Navigation & Back Contract**: `ecardFacePickerOpen` and `ecardSelectedFace` are hoisted to `AppRoot`, where system back closes the picker before exiting the e-card screen (no `BackHandler` in child screens).

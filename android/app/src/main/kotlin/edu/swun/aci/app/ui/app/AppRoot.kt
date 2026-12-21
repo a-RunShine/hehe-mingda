@@ -394,10 +394,35 @@ fun AppRoot(
     // 入口只交出要打开的页；转场、预测性返回与栈都留在 SecondaryNavigator 里。
     val scoresOpen = meNav.scene.target?.page == SecondaryPage.Campus.SCORES
     val ecardOpen = meNav.scene.target?.page == SecondaryPage.Campus.ECARD
-    // 一卡通付款码翻面状态由根部统一持有：返回手势先翻回正面，离开一卡通页自动复位。
+    // 一卡通付款码翻面与卡面选择状态由根部统一持有：返回手势先关选卡面页/翻回正面，离开一卡通页自动复位。
     var ecardPaymentCodeFlipped by remember { mutableStateOf(false) }
+    var ecardFacePickerOpen by remember { mutableStateOf(false) }
+    val ecardContext = androidx.compose.ui.platform.LocalContext.current
+    val ecardFaceStore = remember(ecardContext) {
+        edu.swun.aci.app.ui.campus.ecard.EcardCardFaceStore(ecardContext)
+    }
+    var ecardSelectedFace by remember(ecardFaceStore) {
+        mutableStateOf(ecardFaceStore.loadSelection())
+    }
+    var ecardCustomFaceBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(ecardSelectedFace) {
+        val current = ecardSelectedFace
+        if (current is edu.swun.aci.campus.ecard.EcardCardFaceSelection.Custom) {
+            val loaded = ecardFaceStore.loadCustomBitmap(current.filename)
+            if (loaded == null) {
+                ecardFaceStore.saveSelection(edu.swun.aci.campus.ecard.EcardCardFaceSelection.DEFAULT)
+                ecardSelectedFace = edu.swun.aci.campus.ecard.EcardCardFaceSelection.DEFAULT
+            }
+            ecardCustomFaceBitmap = loaded
+        } else {
+            ecardCustomFaceBitmap = null
+        }
+    }
     LaunchedEffect(ecardOpen) {
-        if (!ecardOpen) ecardPaymentCodeFlipped = false
+        if (!ecardOpen) {
+            ecardPaymentCodeFlipped = false
+            ecardFacePickerOpen = false
+        }
     }
     // 快递驿站（仅调试包）：全屏盖住底栏，离开页面即销毁 WebView。
     var pickupCodeOpen by remember { mutableStateOf(false) }
@@ -1069,17 +1094,29 @@ fun AppRoot(
                                     )
                                 }
                                 SecondaryPage.Campus.ECARD ->
-                                    edu.swun.aci.app.ui.campus.ecard.EcardScreen(
-                                        state = ecardState,
-                                        paymentCodeState = ecardPaymentCodeState,
-                                        paymentCodeFlipped = ecardPaymentCodeFlipped,
-                                        onPaymentCodeFlippedChange = { ecardPaymentCodeFlipped = it },
-                                        onRefresh = onRefreshEcard,
-                                        onRefreshPaymentCode = onRefreshEcardPaymentCode,
-                                        onTickPaymentCode = onTickEcardPaymentCode,
-                                        onCheckPaymentCodeResume = onCheckEcardPaymentCodeResume,
-                                        onBack = onBack,
-                                    )
+                                    if (ecardFacePickerOpen) {
+                                        edu.swun.aci.app.ui.campus.ecard.EcardFacePickerScreen(
+                                            selectedFace = ecardSelectedFace,
+                                            customFaceBitmap = ecardCustomFaceBitmap,
+                                            onSelectFace = { ecardSelectedFace = it },
+                                            onBack = { ecardFacePickerOpen = false },
+                                        )
+                                    } else {
+                                        edu.swun.aci.app.ui.campus.ecard.EcardScreen(
+                                            state = ecardState,
+                                            paymentCodeState = ecardPaymentCodeState,
+                                            paymentCodeFlipped = ecardPaymentCodeFlipped,
+                                            onPaymentCodeFlippedChange = { ecardPaymentCodeFlipped = it },
+                                            selectedFace = ecardSelectedFace,
+                                            customFaceBitmap = ecardCustomFaceBitmap,
+                                            onOpenFacePicker = { ecardFacePickerOpen = true },
+                                            onRefresh = onRefreshEcard,
+                                            onRefreshPaymentCode = onRefreshEcardPaymentCode,
+                                            onTickPaymentCode = onTickEcardPaymentCode,
+                                            onCheckPaymentCodeResume = onCheckEcardPaymentCodeResume,
+                                            onBack = onBack,
+                                        )
+                                    }
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(
                                     today = java.time.LocalDate.now(),
                                     build = calendarBuild,
@@ -1106,9 +1143,13 @@ fun AppRoot(
                         }
                     }
                 }
-                // 一卡通付款码翻面时，系统返回手势只翻回正面，不退出一卡通页。
+                // 一卡通选卡面页 / 付款码翻面时，系统返回手势只回到上一状态，不退出一卡通页。
                 // 放在 SecondaryPageHost 之后，保证在 LIFO 返回分发里优先于二级页出栈。
-                if (state.loggedIn && ecardOpen && ecardPaymentCodeFlipped) {
+                if (state.loggedIn && ecardOpen && ecardFacePickerOpen) {
+                    BackHandler(enabled = true) {
+                        ecardFacePickerOpen = false
+                    }
+                } else if (state.loggedIn && ecardOpen && ecardPaymentCodeFlipped) {
                     BackHandler(enabled = true) {
                         ecardPaymentCodeFlipped = false
                     }

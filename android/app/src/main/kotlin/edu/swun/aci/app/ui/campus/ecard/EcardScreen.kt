@@ -28,10 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,7 +50,6 @@ import edu.swun.aci.app.ui.app.hehe.HeheExpression
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.hehe.pressScale
-import edu.swun.aci.campus.ecard.EcardPaymentCodeState
 import edu.swun.aci.campus.ecard.EcardSummary
 import edu.swun.aci.campus.ecard.EcardTransaction
 import edu.swun.aci.campus.ecard.EcardUiState
@@ -90,32 +86,13 @@ fun EcardScreen(
     state: EcardUiState,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
-    paymentCodeState: EcardPaymentCodeState = EcardPaymentCodeState.Idle,
-    onRefreshPaymentCode: () -> Unit = {},
-    onTickPaymentCode: () -> Unit = {},
-    onCheckPaymentCodeResume: () -> Unit = {},
+    onOpenPaymentCode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var showPaymentCode by remember { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
         if (state is EcardUiState.Idle) {
             onRefresh()
         }
-    }
-
-    if (showPaymentCode) {
-        val summary = (state as? EcardUiState.Ready)?.summary
-        EcardPaymentCodeScreen(
-            state = paymentCodeState,
-            summary = summary,
-            onRefresh = onRefreshPaymentCode,
-            onTick = onTickPaymentCode,
-            onCheckResumeRefresh = onCheckPaymentCodeResume,
-            onBack = { showPaymentCode = false },
-            modifier = modifier,
-        )
-        return
     }
 
     val isLoading = state is EcardUiState.Loading
@@ -152,7 +129,7 @@ fun EcardScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "card-face") {
-                    EcardFaceCard(onOpenPaymentCode = { showPaymentCode = true })
+                    EcardFaceCard(onOpenPaymentCode = onOpenPaymentCode)
                 }
 
                 when (state) {
@@ -177,7 +154,7 @@ fun EcardScreen(
                         item(key = "summary") {
                             EcardBalanceCard(
                                 summary = state.summary,
-                                onOpenPaymentCode = { showPaymentCode = true },
+                                onOpenPaymentCode = onOpenPaymentCode,
                             )
                         }
                         item(key = "tx-header") {

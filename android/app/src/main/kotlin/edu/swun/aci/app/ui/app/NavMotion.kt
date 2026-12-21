@@ -143,9 +143,11 @@ sealed interface SecondaryPage {
         SCORES("成绩查询"),
         CALENDAR("校历"),
         ECARD("一卡通"),
+        ECARD_PAYMENT_CODE("付款码"),
         ;
 
-        override val rootBackLabel: String get() = "首页"
+        override val rootBackLabel: String
+            get() = if (this == ECARD_PAYMENT_CODE) "一卡通" else "首页"
     }
 }
 

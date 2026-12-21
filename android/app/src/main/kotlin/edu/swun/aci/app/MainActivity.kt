@@ -580,7 +580,7 @@ class MainActivity : ComponentActivity() {
                     )
                 },
             ),
-        )
+        ).also { edu.swun.aci.app.data.DebugScheduleSeed.applyPendingEcard(it) }
     }
     private var studentClassState by mutableStateOf("")
     /** 正在前台跑同步的离屏探针：Activity 销毁时必须释放（与 Worker 同一套纪律）。 */
@@ -2619,6 +2619,7 @@ class MainActivity : ComponentActivity() {
             // 已经在运行时从 onNewIntent 到达，写完重建 Activity 让组合重新加载演示状态。
             DebugIntentCommand.SeedDemo -> {
                 if (DebugScheduleSeed.seed(applicationContext)) {
+                    DebugScheduleSeed.seedEcard(ecardReader)
                     // 旧安装残留的待播放引导会盖住刚解锁的壳层；启动壳是引导存储的合法持有者。
                     functionGuideStore.clearPending()
                     AcceptanceLog.event("demo_seeded")

@@ -1066,10 +1066,18 @@ fun AppRoot(
                                     edu.swun.aci.app.ui.campus.ecard.EcardScreen(
                                         state = ecardState,
                                         onRefresh = onRefreshEcard,
-                                        paymentCodeState = ecardPaymentCodeState,
-                                        onRefreshPaymentCode = onRefreshEcardPaymentCode,
-                                        onTickPaymentCode = onTickEcardPaymentCode,
-                                        onCheckPaymentCodeResume = onCheckEcardPaymentCodeResume,
+                                        onOpenPaymentCode = {
+                                            meNav.open(SecondaryPage.Campus.ECARD_PAYMENT_CODE)
+                                        },
+                                        onBack = onBack,
+                                    )
+                                SecondaryPage.Campus.ECARD_PAYMENT_CODE ->
+                                    edu.swun.aci.app.ui.campus.ecard.EcardPaymentCodeScreen(
+                                        state = ecardPaymentCodeState,
+                                        summary = (ecardState as? edu.swun.aci.campus.ecard.EcardUiState.Ready)?.summary,
+                                        onRefresh = onRefreshEcardPaymentCode,
+                                        onTick = onTickEcardPaymentCode,
+                                        onCheckResumeRefresh = onCheckEcardPaymentCodeResume,
                                         onBack = onBack,
                                     )
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(

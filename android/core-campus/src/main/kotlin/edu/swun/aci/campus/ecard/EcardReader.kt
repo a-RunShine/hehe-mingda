@@ -167,6 +167,26 @@ class EcardReader(
         _paymentCodeState.value = EcardPaymentCodeState.Idle
     }
 
+    fun seedDemo(
+        summary: EcardSummary,
+        transactions: List<EcardTransaction>,
+        paymentCode: EcardPaymentCode,
+    ) {
+        generation++
+        paymentCodeGeneration++
+        cachedMenu = null
+        _state.value = EcardUiState.Ready(
+            summary = summary,
+            transactions = transactions,
+        )
+        _paymentCodeState.value = EcardPaymentCodeState.Ready(
+            paymentCode = paymentCode,
+            remainingSeconds = paymentCode.remainingSeconds(nowMillis()),
+            isRefreshing = false,
+            refreshError = null,
+        )
+    }
+
     fun reset() {
         generation++
         paymentCodeGeneration++

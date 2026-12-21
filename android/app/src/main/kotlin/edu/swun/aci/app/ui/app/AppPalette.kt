@@ -59,6 +59,20 @@ data class AppPalette(
     val barcodeInk: Color get() = Color(0xFF101318)
     val barcodeInkMuted: Color get() = Color(0xFF626C7C)
     val barcodeBadInk: Color get() = Color(0xFF7D2018)
+
+    /**
+     * 一卡通预设卡面渐变色（派生属性，不占构造参数槽）。
+     * 经典民大红直接复用 `surface.primary` / `surface.primaryDeep`，其余四款在浅深模式下
+     * 都保持稳定的实体卡质感，不随文字墨色反转。
+     */
+    val ecardAmberStart: Color get() = Color(0xFFD99A4E)
+    val ecardAmberEnd: Color get() = Color(0xFF9C5D24)
+    val ecardCeladonStart: Color get() = Color(0xFF5FA59A)
+    val ecardCeladonEnd: Color get() = Color(0xFF2D6A68)
+    val ecardDuskStart: Color get() = Color(0xFF4A6FA5)
+    val ecardDuskEnd: Color get() = Color(0xFF1F3354)
+    val ecardInkStart: Color get() = Color(0xFF3E424A)
+    val ecardInkEnd: Color get() = Color(0xFF1E2026)
 }
 
 /** 基础表面、文字、主色、导航、中性控件、图表与玻璃底：页面最常用的骨架色。 */

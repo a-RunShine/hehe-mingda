@@ -1,11 +1,13 @@
 package edu.swun.aci.app.ui.campus.ecard
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,10 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -61,6 +67,8 @@ import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import edu.swun.aci.campus.ecard.EcardCardFaceSelection
+import edu.swun.aci.campus.ecard.EcardFacePreset
 import edu.swun.aci.campus.ecard.EcardPaymentCodeState
 import edu.swun.aci.campus.ecard.EcardSummary
 import edu.swun.aci.campus.ecard.EcardTransaction
@@ -75,6 +83,8 @@ private const val ECARD_PREFS_NAME = "ecard_prefs"
 private const val ECARD_FLIP_HINT_SEEN_KEY = "ecard_flip_hint_seen"
 private const val REFRESH_ICON_PATH =
     "M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"
+private const val CARD_FACE_ICON_PATH =
+    "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7zM4 11h16M8 15h3"
 private val EcardNoPadTextStyle = TextStyle(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
@@ -103,6 +113,9 @@ fun EcardScreen(
     paymentCodeState: EcardPaymentCodeState = EcardPaymentCodeState.Idle,
     paymentCodeFlipped: Boolean = false,
     onPaymentCodeFlippedChange: (Boolean) -> Unit = {},
+    selectedFace: EcardCardFaceSelection = EcardCardFaceSelection.DEFAULT,
+    customFaceBitmap: Bitmap? = null,
+    onOpenFacePicker: () -> Unit = {},
     onRefreshPaymentCode: () -> Unit = {},
     onTickPaymentCode: () -> Unit = {},
     onCheckPaymentCodeResume: () -> Unit = {},
@@ -164,6 +177,7 @@ fun EcardScreen(
                 }
             },
             onRefresh = onRefresh,
+            onOpenFacePicker = onOpenFacePicker,
         )
         Box(
             modifier = Modifier
@@ -194,6 +208,8 @@ fun EcardScreen(
                         state = state,
                         isLoading = isLoading,
                         showFlipHint = !flipHintSeen,
+                        selectedFace = selectedFace,
+                        customFaceBitmap = customFaceBitmap,
                         onRefresh = onRefresh,
                         onFlipToBack = flipToBack,
                         modifier = Modifier.fillMaxSize(),
@@ -220,6 +236,8 @@ fun EcardScreen(
                         state = state,
                         isLoading = isLoading,
                         showFlipHint = !flipHintSeen,
+                        selectedFace = selectedFace,
+                        customFaceBitmap = customFaceBitmap,
                         onRefresh = onRefresh,
                         onFlipToBack = flipToBack,
                         modifier = Modifier.fillMaxSize(),
@@ -250,6 +268,8 @@ private fun EcardFrontBody(
     state: EcardUiState,
     isLoading: Boolean,
     showFlipHint: Boolean,
+    selectedFace: EcardCardFaceSelection,
+    customFaceBitmap: Bitmap?,
     onRefresh: () -> Unit,
     onFlipToBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -269,7 +289,11 @@ private fun EcardFrontBody(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    EcardFaceCard(onOpenPaymentCode = onFlipToBack)
+                    EcardFaceCard(
+                        selectedFace = selectedFace,
+                        customFaceBitmap = customFaceBitmap,
+                        onOpenPaymentCode = onFlipToBack,
+                    )
                     if (showFlipHint) {
                         Spacer(Modifier.height(10.dp))
                         Box(
@@ -361,8 +385,10 @@ private fun EcardTopBar(
     isLoading: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenFacePicker: () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
+    val faceInteraction = remember { MutableInteractionSource() }
     val refreshInteraction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -413,33 +439,57 @@ private fun EcardTopBar(
         }
 
         if (!flipped) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .pressScale(refreshInteraction, pressedScale = 0.92f)
-                    .clickable(
-                        enabled = !isLoading,
-                        interactionSource = refreshInteraction,
-                        indication = ripple(color = AppColors.PressRipple),
-                        onClick = onRefresh,
-                    ),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = AppColors.PrimaryInk,
-                        strokeWidth = 2.dp,
-                    )
-                } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .pressScale(faceInteraction, pressedScale = 0.92f)
+                        .clickable(
+                            interactionSource = faceInteraction,
+                            indication = ripple(color = AppColors.PressRipple),
+                            onClick = onOpenFacePicker,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     LineSvgIcon(
-                        pathData = REFRESH_ICON_PATH,
+                        pathData = CARD_FACE_ICON_PATH,
                         color = AppColors.Ink2,
                         size = 18.dp,
-                        strokeWidth = 1.8.dp,
+                        strokeWidth = 1.7.dp,
                     )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .pressScale(refreshInteraction, pressedScale = 0.92f)
+                        .clickable(
+                            enabled = !isLoading,
+                            interactionSource = refreshInteraction,
+                            indication = ripple(color = AppColors.PressRipple),
+                            onClick = onRefresh,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = AppColors.PrimaryInk,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        LineSvgIcon(
+                            pathData = REFRESH_ICON_PATH,
+                            color = AppColors.Ink2,
+                            size = 18.dp,
+                            strokeWidth = 1.8.dp,
+                        )
+                    }
                 }
             }
         } else {
@@ -456,13 +506,16 @@ private fun EcardTopBar(
  * 纯画面卡面（1536 × 969 比例）：不展示芯片、卡号、姓名或角标。
  */
 @Composable
-private fun EcardFaceCard(onOpenPaymentCode: () -> Unit) {
+private fun EcardFaceCard(
+    selectedFace: EcardCardFaceSelection,
+    customFaceBitmap: Bitmap?,
+    onOpenPaymentCode: () -> Unit,
+) {
     val shape = RoundedCornerShape(20.dp)
     val cardInteraction = remember { MutableInteractionSource() }
-    val startColor = AppColors.Primary
-    val endColor = AppColors.PrimaryDeep
-    val ringColor = AppColors.Card.copy(alpha = 0.22f)
-    Box(
+    EcardFaceArtwork(
+        selection = selectedFace,
+        customBitmap = customFaceBitmap,
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(ECARD_CARD_ASPECT)
@@ -473,33 +526,151 @@ private fun EcardFaceCard(onOpenPaymentCode: () -> Unit) {
                 interactionSource = cardInteraction,
                 indication = ripple(color = AppColors.Card.copy(alpha = 0.2f)),
                 onClick = onOpenPaymentCode,
-            )
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(startColor, endColor),
-                ),
             ),
+    )
+}
+
+/**
+ * 复用的一卡通卡面渲染组件：支持 5 款精选预设与本机自定义图片。
+ */
+@Composable
+internal fun EcardFaceArtwork(
+    selection: EcardCardFaceSelection,
+    customBitmap: Bitmap?,
+    modifier: Modifier = Modifier,
+) {
+    if (selection is EcardCardFaceSelection.Custom && customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = "一卡通卡面",
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val preset = (selection as? EcardCardFaceSelection.Preset)?.preset ?: EcardFacePreset.CLASSIC_RED
+    val (startColor, endColor) = when (preset) {
+        EcardFacePreset.CLASSIC_RED -> AppColors.Primary to AppColors.PrimaryDeep
+        EcardFacePreset.AMBER_GOLD -> AppColors.EcardAmberStart to AppColors.EcardAmberEnd
+        EcardFacePreset.CELADON_GREEN -> AppColors.EcardCeladonStart to AppColors.EcardCeladonEnd
+        EcardFacePreset.DUSK_BLUE -> AppColors.EcardDuskStart to AppColors.EcardDuskEnd
+        EcardFacePreset.INK_MINIMAL -> AppColors.EcardInkStart to AppColors.EcardInkEnd
+    }
+    val accent = AppColors.BarcodeCanvas
+
+    Box(
+        modifier = modifier.background(
+            Brush.linearGradient(colors = listOf(startColor, endColor)),
+        ),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            drawCircle(
-                color = ringColor,
-                radius = h * 0.72f,
-                center = Offset(w * 0.9f, h * 0.14f),
-                style = Stroke(width = h * 0.16f),
-            )
-            drawCircle(
-                color = ringColor.copy(alpha = 0.14f),
-                radius = h * 0.48f,
-                center = Offset(w * 0.12f, h * 1.02f),
-            )
-            drawCircle(
-                color = ringColor.copy(alpha = 0.1f),
-                radius = h * 0.24f,
-                center = Offset(w * 0.62f, h * 0.78f),
-                style = Stroke(width = h * 0.04f),
-            )
+            when (preset) {
+                EcardFacePreset.CLASSIC_RED -> {
+                    val ringColor = accent.copy(alpha = 0.22f)
+                    drawCircle(
+                        color = ringColor,
+                        radius = h * 0.72f,
+                        center = Offset(w * 0.9f, h * 0.14f),
+                        style = Stroke(width = h * 0.16f),
+                    )
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.14f),
+                        radius = h * 0.48f,
+                        center = Offset(w * 0.12f, h * 1.02f),
+                    )
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.1f),
+                        radius = h * 0.24f,
+                        center = Offset(w * 0.62f, h * 0.78f),
+                        style = Stroke(width = h * 0.04f),
+                    )
+                }
+                EcardFacePreset.AMBER_GOLD -> {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.18f),
+                        radius = h * 0.62f,
+                        center = Offset(w * 0.86f, h * 0.22f),
+                    )
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.12f),
+                        topLeft = Offset(w * 0.08f, h * 0.68f),
+                        size = Size(w * 0.56f, h * 0.08f),
+                        cornerRadius = CornerRadius(h * 0.04f, h * 0.04f),
+                    )
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.09f),
+                        topLeft = Offset(w * 0.08f, h * 0.82f),
+                        size = Size(w * 0.34f, h * 0.06f),
+                        cornerRadius = CornerRadius(h * 0.03f, h * 0.03f),
+                    )
+                }
+                EcardFacePreset.CELADON_GREEN -> {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.16f),
+                        radius = h * 0.95f,
+                        center = Offset(w * 0.18f, h * 1.25f),
+                        style = Stroke(width = h * 0.12f),
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.12f),
+                        radius = h * 0.58f,
+                        center = Offset(w * 0.92f, h * 0.88f),
+                        style = Stroke(width = h * 0.08f),
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.16f),
+                        radius = h * 0.09f,
+                        center = Offset(w * 0.78f, h * 0.26f),
+                    )
+                }
+                EcardFacePreset.DUSK_BLUE -> {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.12f),
+                        radius = h * 0.82f,
+                        center = Offset(w * 0.88f, h * 0.1f),
+                        style = Stroke(width = h * 0.025f),
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.16f),
+                        radius = h * 0.56f,
+                        center = Offset(w * 0.88f, h * 0.1f),
+                        style = Stroke(width = h * 0.02f),
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.18f),
+                        radius = h * 0.04f,
+                        center = Offset(w * 0.22f, h * 0.28f),
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.12f),
+                        radius = h * 0.025f,
+                        center = Offset(w * 0.34f, h * 0.72f),
+                    )
+                }
+                EcardFacePreset.INK_MINIMAL -> {
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.1f),
+                        topLeft = Offset(w * 0.1f, h * 0.16f),
+                        size = Size(w * 0.8f, h * 0.68f),
+                        cornerRadius = CornerRadius(h * 0.08f, h * 0.08f),
+                        style = Stroke(width = h * 0.015f),
+                    )
+                    drawLine(
+                        color = accent.copy(alpha = 0.08f),
+                        start = Offset(w * 0.1f, h * 0.62f),
+                        end = Offset(w * 0.9f, h * 0.62f),
+                        strokeWidth = h * 0.012f,
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = 0.16f),
+                        radius = h * 0.07f,
+                        center = Offset(w * 0.8f, h * 0.34f),
+                    )
+                }
+            }
         }
     }
 }

@@ -99,6 +99,16 @@ object AppColors {
     /** 身份码条码区 / 全屏大码页的纯白底：扫描识别要求绝对白，不跟深浅。 */
     val BarcodeCanvas: Color get() = p.barcodeCanvas
 
+    /** 一卡通预设卡面渐变色。 */
+    val EcardAmberStart: Color get() = p.ecardAmberStart
+    val EcardAmberEnd: Color get() = p.ecardAmberEnd
+    val EcardCeladonStart: Color get() = p.ecardCeladonStart
+    val EcardCeladonEnd: Color get() = p.ecardCeladonEnd
+    val EcardDuskStart: Color get() = p.ecardDuskStart
+    val EcardDuskEnd: Color get() = p.ecardDuskEnd
+    val EcardInkStart: Color get() = p.ecardInkStart
+    val EcardInkEnd: Color get() = p.ecardInkEnd
+
     /** 纯白条码底上的固定深墨：正文 / 次级说明 / 失败提示，不跟深浅。 */
     val BarcodeInk: Color get() = p.barcodeInk
     val BarcodeInkMuted: Color get() = p.barcodeInkMuted

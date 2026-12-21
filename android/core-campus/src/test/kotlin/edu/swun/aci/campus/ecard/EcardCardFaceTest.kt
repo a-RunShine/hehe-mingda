@@ -94,6 +94,59 @@ class EcardCardFaceTest {
     }
 
     @Test
+    fun computeMaxCropOffsetFractionPortraitAt1xCanPanVertically() {
+        val (maxX, maxY) = computeMaxCropOffsetFraction(srcWidth = 1000, srcHeight = 2000, scale = 1f)
+        assertEquals(0f, maxX, 1e-5f)
+        assertTrue(maxY > 0.5f)
+
+        val topEdge = computeCropRect(srcWidth = 1000, srcHeight = 2000, scale = 1f, offsetYFraction = maxY)
+        val bottomEdge = computeCropRect(srcWidth = 1000, srcHeight = 2000, scale = 1f, offsetYFraction = -maxY)
+        assertEquals(0, topEdge.top)
+        assertEquals(2000, bottomEdge.bottom)
+        assertEquals(0, topEdge.left)
+        assertEquals(1000, topEdge.right)
+    }
+
+    @Test
+    fun computeMaxCropOffsetFractionUltraWideAt1xCanPanHorizontally() {
+        val (maxX, maxY) = computeMaxCropOffsetFraction(srcWidth = 3000, srcHeight = 1000, scale = 1f)
+        assertTrue(maxX > 0.2f)
+        assertEquals(0f, maxY, 1e-5f)
+
+        val leftEdge = computeCropRect(srcWidth = 3000, srcHeight = 1000, scale = 1f, offsetXFraction = maxX)
+        val rightEdge = computeCropRect(srcWidth = 3000, srcHeight = 1000, scale = 1f, offsetXFraction = -maxX)
+        assertEquals(0, leftEdge.left)
+        assertEquals(3000, rightEdge.right)
+        assertEquals(0, leftEdge.top)
+        assertEquals(1000, leftEdge.bottom)
+    }
+
+    @Test
+    fun computeMaxCropOffsetFractionZoomedMatchesCropRectEdges() {
+        val (maxX, maxY) = computeMaxCropOffsetFraction(srcWidth = 1000, srcHeight = 2000, scale = 2.5f)
+        assertTrue(maxX > 0f && maxY > 0f)
+
+        val topLeft = computeCropRect(
+            srcWidth = 1000,
+            srcHeight = 2000,
+            scale = 2.5f,
+            offsetXFraction = maxX,
+            offsetYFraction = maxY,
+        )
+        val bottomRight = computeCropRect(
+            srcWidth = 1000,
+            srcHeight = 2000,
+            scale = 2.5f,
+            offsetXFraction = -maxX,
+            offsetYFraction = -maxY,
+        )
+        assertEquals(0, topLeft.left)
+        assertEquals(0, topLeft.top)
+        assertEquals(1000, bottomRight.right)
+        assertEquals(2000, bottomRight.bottom)
+    }
+
+    @Test
     fun appendCustomFaceFilenameEvictsOldest() {
         val existing = (1..10).map { "face_$it.jpg" }
         val (kept, evicted) = appendCustomFaceFilename(existing, "face_11.jpg", maxCount = 10)

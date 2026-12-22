@@ -7,7 +7,7 @@ After a verified login the `首页` tab shows a greeting, two independent duty h
 - `home-greeting` shows the time-of-day greeting and today's date line.
 - `duty-classroom` shows the classroom duty half card with independent switch (`开` / `关`), status and action.
 - `duty-late-checkin` shows the `晚打卡` half card with independent switch, five states, `去验证` and the detail sheet.
-- `home-dock` shows the five quick entries `校车` / `空教室` / `成绩` / `校历` / `一卡通` (`待接入` stub shows a light toast only); the first four open through the shared secondary-page host with the right-to-left slide, mirrored back and predictive-back drag (see `navigation-motion.md` `home-campus-shared-axis`).
+- `home-dock` shows the five quick entries `校车` / `空教室` / `成绩` / `校历` / `一卡通`; all five open through the shared secondary-page host with the right-to-left slide, mirrored back and predictive-back drag (see `navigation-motion.md` `home-campus-shared-axis`). `一卡通` opens the native read-only e-card page (balance/bills read-only, tap card face to 3D-flip payment code, and `选择卡面`).
 - `home-today` lists `今日课表` rows; tapping a row opens `这一节的签到进度`.
 - `home-warnings` shows the fixed `去处理 ›` warning slot and `待处理提醒 · 共 N 项` sheet.
 - `schedule-week` shows `课表`, `第 N 周`, vector chevron week arrows（无障碍描述 `上一周` / `下一周`）, the `隐藏非本周课程` / `显示非本周课程` top-bar icon and the `空教室` capsule; swiping or tapping the arrows moves to the neighbouring week; tapping a course opens `课程档案`.
@@ -41,7 +41,7 @@ Preconditions:
 
 - Everything here sits behind the verified login gate; a fresh cleared emulator without credentials or the demo fixture cannot reach the home shell.
 - `晚打卡` appears on both the home half card and the sheet title; use the first visible match on home and confirm the sheet subtitle.
-- `一卡通` is a dark `待接入` stub that only shows a light toast; the full interaction lives in `prototype/yikatong/index.html`.
+- `一卡通` (v0.2.0) opens the native read-only e-card secondary page (balance/bills read-only, tap card face to 3D-flip payment code, and `选择卡面`); `seed-demo` can verify layout, top bar, flip, and face picker offline, while live balance and payment code still require a real login.
 - The warning slot only appears with real pending warnings; absence on a clean login is not a bug.
 - Sign-failure popup proof for the debug command requires `popup_opened trigger=debug` in logcat; auto or notification openings use other trigger values.
 - Real duty toggles start foreground services and schedule alarms; toggle and restore the switch, and leave automatic duty off after cleanup.

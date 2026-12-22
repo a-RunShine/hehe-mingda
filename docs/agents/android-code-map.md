@@ -38,11 +38,20 @@
 | 二级页壳、「我的」入口与账号状态投影 | `android/app/.../ui/app/MeSubPage.kt`、`MeScreen.kt`、`AccountStatusProjector.kt` |
 | 「我的」入口投影（8 常用 / 2 高级排障 / 2 调试） | `android/app/.../ui/app/MeRowProjector.kt` |
 | 自动值守配置（4 开关即时生效、仅调试节奏参数） | `android/app/.../ui/app/AutoGuardConfig.kt` |
-| 二级页导航与预测性返回（Shared Axis / 弹簧） | `android/app/.../ui/app/SecondaryNavModel.kt`、`SecondaryNavHost.kt`、`SecondaryBack.kt` |
+| 二级页导航、共享顶栏与预测性返回（Shared Axis / 弹簧） | `android/app/.../ui/app/SecondaryNavModel.kt`、`SecondaryNavHost.kt`、`SecondaryBack.kt`、`Common.kt`（`SecondaryTopBar`）、`tests/test_android_retro_guardrails.py` |
 | 导航动效、转场与课表切周动效 | `android/app/.../ui/app/NavMotion.kt`、`NavTransitions.kt`、`ScheduleWeekMotion.kt` |
 | 课程进度抽屉、选点/改绑、地图选点弹层 | `android/app/.../ui/app/CourseDrawers.kt`、`MapSheet.kt` |
 
 对应 JVM 单测：`android/app/src/test/kotlin/edu/swun/aci/app/ui/app/MeRowProjectorTest.kt`、`AccountStatusProjectorTest.kt`、`AutoGuardConfigTest.kt`、`SecondaryNavigationTest.kt`、`SecondaryBackContractTest.kt`、`NavMotionPolicyTest.kt`、`ScheduleWeekMotionTest.kt`。
+
+## 校园一卡通（只读、付款码与自定义卡面）
+
+| 关心什么 | 先看 |
+|---|---|
+| 余额 / 流水 / 菜单 / 付款码解析与卡面模型 | `android/core-campus/.../campus/ecard/`（`EcardReader.kt`、`EcardModels.kt`、`EcardBalanceHtmlParser.kt`、`EcardBillParser.kt`、`EcardMenuParser.kt`、`EcardPaymentCodeParser.kt`、`EcardCardFace.kt`、`EcardSource.kt`） |
+| 原生页面、付款码翻面、选卡面与本地存储 | `android/app/.../ui/campus/ecard/EcardScreen.kt`、`EcardFacePickerScreen.kt`、`EcardPaymentCodeScreen.kt`、`EcardCardFaceStore.kt` |
+| 受控 WebView 桥与规格说明 | `android/app/.../web/EcardWebBridge.kt`、`docs/specs/ecard-readonly-v1.md` |
+| 对应 JVM 单测 | `android/core-campus/src/test/.../ecard/EcardParsersTest.kt`、`EcardPaymentCodeTest.kt`、`EcardCardFaceTest.kt`、`EcardReaderTest.kt`、`android/app/src/test/.../ecard/EcardFormatTest.kt`、`android/app/src/test/.../web/EcardWebBridgeProfileTest.kt` |
 
 ## 弹窗系统
 

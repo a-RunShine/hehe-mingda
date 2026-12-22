@@ -1,9 +1,7 @@
 # 界面原型
 
-Android App 的界面原型目录。原型是产品形态的先行定义，不是产品代码：
-改功能先改原型，再改 Compose 实现；真机验收通过后按版本归档，只把校园底图、
-图标母版与楼栋坐标留在 `docs/shared-assets/`。
+Android App 的历史视觉原型目录，不再作为改代码的前置条件；共享校园底图、图标母版与楼栋坐标留在 `docs/shared-assets/`。
 
 | 目录 | 说明 |
 |---|---|
-| [`yikatong/`](yikatong/index.html) | 一卡通（v4.2.3）：卡面自选、自定义多卡与裁剪、上翻充值（校园卡 / 电费 / 淋浴）、下翻付款码 |
+| [`yikatong/`](yikatong/index.html) | 一卡通历史视觉参考与离线原型基线（`tests/test_prototype_offline.py`）。正式只读查询、付款码与自定义卡面已在 Compose（v0.2.0）落地，且产品坚持只读、不做充值 |

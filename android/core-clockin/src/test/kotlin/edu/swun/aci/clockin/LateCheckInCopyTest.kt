@@ -44,7 +44,8 @@ class LateCheckInCopyTest {
         val home = homeCard(enabled = true, now = after)
         val detail = LateCheckInProjector.project(now = after, plan = null, enabled = true)
         assertEquals("时段未取到", detail.title)
-        assertEquals("时段未取到", home.bottomLine)
+        assertEquals("时段未取到", home.statusLabel)
+        assertEquals("点一下重试", home.bottomLine)
     }
 
     @Test

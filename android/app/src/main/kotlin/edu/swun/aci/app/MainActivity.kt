@@ -667,7 +667,10 @@ class MainActivity : ComponentActivity() {
                 // 权限数变化也会经 AppUiState → GuideFacts 让功能引导的权限步自动前进。
                 refreshPermissionFlags()
                 permissionSummary = buildPermissionSummary()
-                scope.launch { refreshClockInHome() }
+                scope.launch {
+                    LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
+                    refreshClockInHome()
+                }
                 if (configState.dutyEnabled) {
                     scope.launch { reconcileDutyForeground() }
                 }

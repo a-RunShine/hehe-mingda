@@ -236,6 +236,36 @@ object LateCheckInRuntime {
     }
 
     /**
+     * 回到前台时的晚打卡兜底对齐：
+     * 已开启自动值守、当前处于 21:30–23:50 轮询窗口、今天未核验完成且后台未在轮询时，
+     * 补排下一次 21:30 并立即拉起前台轮询（兜住精确闹钟被系统延迟或漏触发）。
+     */
+    suspend fun reconcileOnForeground(
+        context: Context,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val appContext = context.applicationContext
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        if (!config.enabled) return
+        if (!ServiceRuntimeLogic.shouldStartLateClockInNow(config.enabled, now)) return
+        val doneToday = runCatching {
+            store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
+        }.getOrDefault(false)
+        if (doneToday) return
+        if (ProbeForegroundService.activeServiceMode == LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN) {
+            return
+        }
+        syncSchedule(
+            context = appContext,
+            now = now,
+            zoneId = zoneId,
+            startNowIfDue = true,
+        )
+    }
+
+    /**
      * 执行一次晚打卡（自动首轮或手动「立即打卡」）。结果同时交给通知层。
      *
      * 手动与自动共用同一账本与前置核验规则：传输失败后允许再次手动提交，

@@ -1,6 +1,7 @@
 package edu.swun.aci.clockin.home
 
 import edu.swun.aci.clockin.LateCheckInCopy
+import edu.swun.aci.clockin.LateCheckInSchedule
 import java.time.format.DateTimeFormatter
 
 /**
@@ -184,15 +185,32 @@ object HomeDutyBoard {
         }
         return when (facts.status) {
             ClockInStatus.NOT_YET -> {
-                // 21:30 之前开着开关且尚未拉取当天时段：不误报「时段未取到」，
-                // 直接写「21:30 自动开始」（状态行已经是「未到时段」）。
-                val bottom = facts.windowText()?.let { it + " 可打卡" }
-                    ?: LateCheckInCopy.noWindow(enabled = true, now = now).bottom
-                card(
-                    "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
-                    bottom,
-                    DutyTone.NORMAL, facts.enabled, null,
-                )
+                val windowText = facts.windowText()
+                when {
+                    windowText != null -> card(
+                        "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
+                        "$windowText 可打卡",
+                        DutyTone.NORMAL, facts.enabled, null,
+                    )
+                    facts.pollingActive -> card(
+                        "clockIn", "晚打卡", "正在检查",
+                        "正在自动打卡…",
+                        DutyTone.NORMAL, facts.enabled, null,
+                    )
+                    !LateCheckInSchedule.isBeforeFixedStart(now.toLocalTime()) -> {
+                        val copy = LateCheckInCopy.noWindow(enabled = true, now = now)
+                        card(
+                            "clockIn", "晚打卡", copy.title,
+                            copy.subtitle,
+                            DutyTone.NORMAL, facts.enabled, null,
+                        )
+                    }
+                    else -> card(
+                        "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.NOT_YET),
+                        LateCheckInCopy.noWindow(enabled = true, now = now).bottom,
+                        DutyTone.NORMAL, facts.enabled, null,
+                    )
+                }
             }
             ClockInStatus.READY -> card(
                 "clockIn", "晚打卡", ClockInStatusMapper.label(ClockInStatus.READY),

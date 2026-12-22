@@ -228,25 +228,28 @@ class DefaultLateCheckInDuty(
         error: ClockInLedgerCorrupt,
     ): ClockInOutcome {
         runLog.append("晚打卡：本地账本损坏（" + error.javaClass.simpleName + "），先核验，不重提")
-        val record = safeVerify(today)
-        if (record != null) {
-            store.saveLedger(
-                ClockInLedgerEntry(
-                    date = today,
-                    attemptAt = now,
-                    point = point,
-                    phase = ClockInPhase.VERIFIED,
-                    result = ClockInResult.SUCCESS,
-                    verifiedAt = now,
-                    detail = "账本损坏后核验到记录，已重新收口",
-                ),
+        when (val lookup = lookupVerify(today)) {
+            is VerifyLookup.Found -> {
+                store.saveLedger(
+                    ClockInLedgerEntry(
+                        date = today,
+                        attemptAt = now,
+                        point = point,
+                        phase = ClockInPhase.VERIFIED,
+                        result = ClockInResult.SUCCESS,
+                        verifiedAt = now,
+                        detail = "账本损坏后核验到记录，已重新收口",
+                    ),
+                )
+                return ClockInOutcome.Submitted(lookup.record)
+            }
+            VerifyLookup.NotFound,
+            is VerifyLookup.Failed,
+            -> return ClockInOutcome.NeedsHuman(
+                ClockInHumanReason.LEDGER_CORRUPT,
+                "本地账本损坏，本次没有提交；请先到官方入口核对今天是否已经打过卡",
             )
-            return ClockInOutcome.Submitted(record)
         }
-        return ClockInOutcome.NeedsHuman(
-            ClockInHumanReason.LEDGER_CORRUPT,
-            "本地账本损坏，本次没有提交；请先到官方入口核对今天是否已经打过卡",
-        )
     }
 
     /**
@@ -308,19 +311,22 @@ class DefaultLateCheckInDuty(
         ClockInPhase.SUBMITTED -> {
             // 已回包成功待核对：本轮只核验，绝不重复提交；核验到即收口成功。
             runLog.append("晚打卡：今天已提交待核对，只核验不重提")
-            val record = safeVerify(today)
-            if (record != null) {
-                store.saveLedger(
-                    entry.copy(
-                        phase = ClockInPhase.VERIFIED,
-                        result = ClockInResult.SUCCESS,
-                        verifiedAt = now,
-                        detail = "待核对后核验到记录，已收口",
-                    ),
+            when (val lookup = lookupVerify(today)) {
+                is VerifyLookup.Found -> {
+                    store.saveLedger(
+                        entry.copy(
+                            phase = ClockInPhase.VERIFIED,
+                            result = ClockInResult.SUCCESS,
+                            verifiedAt = now,
+                            detail = "待核对后核验到记录，已收口",
+                        ),
+                    )
+                    ClockInOutcome.Submitted(lookup.record)
+                }
+                VerifyLookup.NotFound -> ClockInOutcome.SubmittedUnverified("今天已提交，记录待核对")
+                is VerifyLookup.Failed -> ClockInOutcome.SubmittedUnverified(
+                    "今天已提交，核验查询失败（${lookup.detail}），稍后再核对",
                 )
-                ClockInOutcome.Submitted(record)
-            } else {
-                ClockInOutcome.SubmittedUnverified("今天已提交，记录待核对")
             }
         }
         ClockInPhase.FAILED -> when (entry.result) {
@@ -354,21 +360,29 @@ class DefaultLateCheckInDuty(
         point: ClockInPoint,
         verifiedDetail: String,
     ): ClockInOutcome {
-        val record = safeVerify(today)
-        if (record != null) {
-            store.saveLedger(
-                entry.copy(
-                    phase = ClockInPhase.VERIFIED,
-                    result = ClockInResult.SUCCESS,
-                    verifiedAt = now,
-                    detail = verifiedDetail,
-                ),
-            )
-            return ClockInOutcome.Submitted(record)
+        return when (val lookup = lookupVerify(today)) {
+            is VerifyLookup.Found -> {
+                store.saveLedger(
+                    entry.copy(
+                        phase = ClockInPhase.VERIFIED,
+                        result = ClockInResult.SUCCESS,
+                        verifiedAt = now,
+                        detail = verifiedDetail,
+                    ),
+                )
+                ClockInOutcome.Submitted(lookup.record)
+            }
+            VerifyLookup.NotFound -> {
+                runLog.append("晚打卡：核验无记录且服务端未打卡，允许再次提交")
+                // 补提使用本轮最新校验通过的点位（用户可能已经换点），不能沿用旧账本里的点位。
+                return submitNow(today, now, point)
+            }
+            is VerifyLookup.Failed -> {
+                // 核验接口本身出错时「上次到底落上没有」未知，绝不重提，留给下一轮再核验。
+                runLog.append("晚打卡：核验查询失败（${lookup.detail}），本次不重提，下一轮再核验")
+                ClockInOutcome.Failed("核验记录查询失败（${lookup.detail}），本次不重提")
+            }
         }
-        runLog.append("晚打卡：核验无记录且服务端未打卡，允许再次提交")
-        // 补提使用本轮最新校验通过的点位（用户可能已经换点），不能沿用旧账本里的点位。
-        return submitNow(today, now, point)
     }
 
     /** `code == 0` 之后必须核验；核验不到不显示成功。 */
@@ -384,22 +398,28 @@ class DefaultLateCheckInDuty(
                 detail = "回包成功，等待核验",
             ),
         )
-        val record = safeVerify(today)
-        return if (record != null) {
-            val verifiedAt = clock.currentLocalDateTime()
-            store.saveLedger(
-                attempting.copy(
-                    phase = ClockInPhase.VERIFIED,
-                    result = ClockInResult.SUCCESS,
-                    verifiedAt = verifiedAt,
-                    detail = "已核验到当天记录",
-                ),
-            )
-            runLog.append("晚打卡：提交成功且已核验（提交于 ${submittedAt.toLocalTime()}）")
-            ClockInOutcome.Submitted(record)
-        } else {
-            runLog.append("晚打卡：提交回包成功，但核验不到记录")
-            ClockInOutcome.SubmittedUnverified("提交回包成功，但核验不到当天记录")
+        return when (val lookup = lookupVerify(today)) {
+            is VerifyLookup.Found -> {
+                val verifiedAt = clock.currentLocalDateTime()
+                store.saveLedger(
+                    attempting.copy(
+                        phase = ClockInPhase.VERIFIED,
+                        result = ClockInResult.SUCCESS,
+                        verifiedAt = verifiedAt,
+                        detail = "已核验到当天记录",
+                    ),
+                )
+                runLog.append("晚打卡：提交成功且已核验（提交于 ${submittedAt.toLocalTime()}）")
+                ClockInOutcome.Submitted(lookup.record)
+            }
+            VerifyLookup.NotFound -> {
+                runLog.append("晚打卡：提交回包成功，但核验不到记录")
+                ClockInOutcome.SubmittedUnverified("提交回包成功，但核验不到当天记录")
+            }
+            is VerifyLookup.Failed -> {
+                runLog.append("晚打卡：提交回包成功，但核验查询失败（${lookup.detail}）")
+                ClockInOutcome.SubmittedUnverified("提交回包成功，但核验查询失败（${lookup.detail}）")
+            }
         }
     }
 
@@ -453,13 +473,25 @@ class DefaultLateCheckInDuty(
         StatusLookup.Failed
     }
 
-    private suspend fun safeVerify(today: LocalDate): ClockInRecord? = try {
-        gateway.verifyRecord(today)
+    private sealed class VerifyLookup {
+        data class Found(val record: ClockInRecord) : VerifyLookup()
+        data object NotFound : VerifyLookup()
+        data class Failed(val detail: String) : VerifyLookup()
+    }
+
+    /**
+     * 区分「核验到记录」「服务端确认无记录」与「核验接口出错」。
+     *
+     * 把异常吞成 `null` 会把断网误判成未打卡，进而在上一轮提交其实已落上时发出第二次提交。
+     */
+    private suspend fun lookupVerify(today: LocalDate): VerifyLookup = try {
+        gateway.verifyRecord(today)?.let { VerifyLookup.Found(it) } ?: VerifyLookup.NotFound
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        runLog.append("晚打卡：核验异常（" + error.javaClass.simpleName + "）")
-        null
+        val detail = ClockInRedaction.scrub(error.javaClass.simpleName)
+        runLog.append("晚打卡：核验异常（$detail）")
+        VerifyLookup.Failed(detail)
     }
 
     private fun endOfDay(window: ClockInWindow, date: LocalDate): LocalDateTime =

@@ -647,4 +647,27 @@ class LateCheckInDutyTest {
         assertEquals(ClockInPhase.VERIFIED, store.ledgers[date]?.phase)
         assertEquals(ClockInResult.SUCCESS, store.ledgers[date]?.result)
     }
+
+    @Test
+    @DisplayName("传输失败后核验接口抛异常：绝不吞异常重提，留给下一轮再核验")
+    fun 核验异常时不重提() = runBlocking {
+        val store = InMemoryClockInStore()
+        val gateway = ScriptedClockInGateway().apply {
+            triggerResult = ClockInTriggerResult.TransportFailed("SocketTimeoutException")
+        }
+        val instance = duty(gateway, store)
+
+        val first = instance.run(ready())
+        assertTrue(first is ClockInOutcome.Failed)
+        assertEquals(1, gateway.triggerCalls)
+        assertEquals(ClockInPhase.FAILED, store.ledgers[date]?.phase)
+        assertEquals(ClockInResult.TRANSPORT_FAILED, store.ledgers[date]?.result)
+
+        // 第 2 轮：status() 滞后仍返回 isClock=false，且 verifyRecord 抛网络异常。
+        gateway.status = ClockInStatusFacts(isNeedClock = true, isClock = false)
+        gateway.verifyError = RuntimeException("网络断开")
+        val second = instance.run(ready())
+        assertTrue(second is ClockInOutcome.Failed, "核验异常应返回 Failed 留给下一轮：$second")
+        assertEquals(1, gateway.triggerCalls, "核验失败时绝不能重提")
+    }
 }

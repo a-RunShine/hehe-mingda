@@ -26,6 +26,8 @@ class ScriptedClockInGateway : ClockInGateway {
     var statusError: Exception? = null
     var status: ClockInStatusFacts = ClockInStatusFacts(isNeedClock = true, isClock = false)
     var triggerResult: ClockInTriggerResult = ClockInTriggerResult.Accepted
+    /** 非空时 [verifyRecord] 抛出它，用来模拟核验接口断网/超时。 */
+    var verifyError: Exception? = null
     var verifyRecordValue: ClockInRecord? = ClockInRecord(
         clockAt = LocalDateTime.of(2026, 12, 8, 21, 32),
         pointName = "校园安全中心点",
@@ -71,6 +73,7 @@ class ScriptedClockInGateway : ClockInGateway {
     override suspend fun verifyRecord(today: LocalDate): ClockInRecord? {
         verifyCalls += 1
         onVerify?.invoke()
+        verifyError?.let { throw it }
         return verifyRecordValue
     }
 }

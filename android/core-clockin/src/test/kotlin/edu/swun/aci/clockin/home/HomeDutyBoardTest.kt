@@ -468,4 +468,47 @@ class HomeDutyBoardTest {
             ),
         )
     }
+
+    @Test
+    @DisplayName("21:35 已过 21:30 且无时段：不显示矛盾的「未到时段 / 时段未取到」")
+    fun 已过2130无时段不矛盾() {
+        val at2135 = LocalDateTime.of(2026, 12, 22, 21, 35)
+        val idleBoard = HomeDutyBoard.project(
+            HomeDutyFacts(
+                classroom = classroom(),
+                clockIn = clockIn(
+                    enabled = true,
+                    status = ClockInStatus.NOT_YET,
+                    windowStart = null,
+                    windowEnd = null,
+                    remaining = null,
+                    pollingActive = false,
+                ),
+                alerts = emptyList(),
+                todayCourses = emptyList(),
+                now = at2135,
+            ),
+        )
+        assertEquals("时段未取到", idleBoard.clockIn.statusLabel)
+        assertEquals("点一下重试", idleBoard.clockIn.bottomLine)
+
+        val pollingBoard = HomeDutyBoard.project(
+            HomeDutyFacts(
+                classroom = classroom(),
+                clockIn = clockIn(
+                    enabled = true,
+                    status = ClockInStatus.NOT_YET,
+                    windowStart = null,
+                    windowEnd = null,
+                    remaining = null,
+                    pollingActive = true,
+                ),
+                alerts = emptyList(),
+                todayCourses = emptyList(),
+                now = at2135,
+            ),
+        )
+        assertEquals("正在检查", pollingBoard.clockIn.statusLabel)
+        assertEquals("正在自动打卡…", pollingBoard.clockIn.bottomLine)
+    }
 }

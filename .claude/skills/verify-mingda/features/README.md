@@ -1,22 +1,6 @@
 # 民大,Hehe verification map
 
-Maintained source for verifying the user-facing behavior of 民大,Hehe (debug APK, Android Compose app). Read this index, then use the matching feature file as the recipe.
-
-## Baseline preconditions
-
-- Launch and doctor follow `SKILL.md`: fresh run id, `control-mingda launch --run-id "$RUN_ID"`, then `doctor --run-id "$RUN_ID"` must print only `[OK]`.
-- A cleared install starts on `欢迎使用`. Features behind a verified school login need real test credentials, an authenticated instance, or the debug-only demo fixture for UI/layout/motion checks only (never real login, network, sync or sign proof; see `SKILL.md`).
-- Never drive or kill an emulator this run did not launch. Proof artifacts live in `artifacts/verify-mingda/<run-id>/` and survive cleanup.
-
-## Driving conventions
-
-- Start from the baseline fresh-install state unless the recipe preconditions say otherwise.
-- Treat commands literally, keep Chinese labels and flags unchanged, and wait for resulting copy with `wait --text` instead of sleeping.
-- Capture snapshots (`snapshot --label <name>`) for the action and resulting screen; use `logcat --out <file>` for side-effect proof.
-
-## Proof and skip reporting
-
-Follow the proof standards in `SKILL.md`: capture action plus resulting state, record feature ID and entry point, and report unreachable paths with the attempted command and unmet precondition.
+Maintained source for verifying the user-facing behavior of 民大,Hehe (debug APK, Android Compose app). Launch, doctor, login/demo boundaries, driving conventions, and proof/skip reporting rules live in `../SKILL.md`.
 
 ## Features
 

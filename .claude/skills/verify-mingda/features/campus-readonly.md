@@ -47,6 +47,6 @@ Preconditions:
 - Empty states are expected behavior on a fresh login; assert the copy rather than a fabricated value.
 - The rooms page now opens on the search-first home rather than the old grouped list: to see real room grids on a fresh demo fixture a board must exist (the demo fixture does not seed the empty-room cache; a real login sync or a seeded cache file under `files/empty-rooms-cache` is needed). Report any skipped live-data path and the unmet precondition.
 - `control-mingda type` types ASCII only; for Chinese queries (`博才楼`) use `adb shell input text` with escaped UTF-8 or tap a seeded query, and snapshot the result.
-- `一卡通` is only a `待接入` stub in the dock; its design prototype is `prototype/yikatong/index.html` (`tests/test_prototype_offline.py`).
+- `一卡通` in the dock opens the native read-only e-card secondary page (v0.2.0): read-only balance/bills, tap the card face to 3D-flip to the payment code, and `选择卡面`. `seed-demo` can verify layout, top bar, flip, and face picker offline; real balance and payment code still require a real login.
 - Airplane mode affects the whole emulator; restore connectivity and never run it on an emulator this run did not start.
 - Score and calendar pages use the `首页` back label; pass `--exact` when other copy contains `首页`.

@@ -249,6 +249,26 @@ object LateCheckInRuntime {
         return SyncReport.Scheduled(next, exactAlarmGranted = exactAlarmGranted)
     }
 
+    private suspend fun evaluateWake(
+        appContext: Context,
+        now: LocalDateTime,
+    ): LateCheckInFallbackPolicy.WakeDecision {
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        if (!config.enabled) return LateCheckInFallbackPolicy.WakeDecision.Disabled
+        val doneToday = runCatching {
+            store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
+        }.getOrDefault(false)
+        val pollingActive = ProbeForegroundService.activeServiceMode ==
+            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
+        return LateCheckInFallbackPolicy.decideWake(
+            enabled = true,
+            now = now,
+            doneToday = doneToday,
+            pollingActive = pollingActive,
+        )
+    }
+
     /**
      * 回到前台时的晚打卡兜底对齐：
      * 已开启自动值守、当前处于 21:30–23:50 轮询窗口、今天未核验完成且后台未在轮询时，
@@ -260,22 +280,7 @@ object LateCheckInRuntime {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
         val appContext = context.applicationContext
-        val store = store(appContext)
-        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
-        if (!config.enabled) return
-        val doneToday = runCatching {
-            store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
-        }.getOrDefault(false)
-        val pollingActive = ProbeForegroundService.activeServiceMode ==
-            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
-        when (
-            LateCheckInFallbackPolicy.decideWake(
-                enabled = true,
-                now = now,
-                doneToday = doneToday,
-                pollingActive = pollingActive,
-            )
-        ) {
+        when (evaluateWake(appContext, now)) {
             LateCheckInFallbackPolicy.WakeDecision.StartPolling -> syncSchedule(
                 context = appContext,
                 now = now,
@@ -305,20 +310,7 @@ object LateCheckInRuntime {
         zoneId: ZoneId,
     ): Boolean {
         val appContext = context.applicationContext
-        val store = store(appContext)
-        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
-        if (!config.enabled) return false
-        val doneToday = runCatching {
-            store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
-        }.getOrDefault(false)
-        val pollingActive = ProbeForegroundService.activeServiceMode ==
-            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
-        val decision = LateCheckInFallbackPolicy.decideWake(
-            enabled = config.enabled,
-            now = now,
-            doneToday = doneToday,
-            pollingActive = pollingActive,
-        )
+        val decision = evaluateWake(appContext, now)
         if (decision == LateCheckInFallbackPolicy.WakeDecision.Disabled) return false
         runCatching {
             LateCheckInAlarmPlanner.scheduleFixedStart(
@@ -372,12 +364,7 @@ object LateCheckInRuntime {
                 }
             }
             if (config.enabled) {
-                LateCheckInAlarmPlanner.scheduleFixedStart(
-                    appContext,
-                    LateCheckInAlarmPlanner.nextFixedStartAt(now),
-                    zoneId,
-                )
-                enqueueFallback(appContext, now, zoneId)
+                scheduleNextFixedStartAndFallback(appContext, now, zoneId)
             }
             RunReport(plan, outcome, describe(plan, outcome))
         } finally {
@@ -492,12 +479,7 @@ object LateCheckInRuntime {
                 enqueueFallback(appContext, now, zoneId)
             }
             ServiceRuntimeLogic.LateClockInBootAction.ScheduleNext -> {
-                LateCheckInAlarmPlanner.scheduleFixedStart(
-                    appContext,
-                    LateCheckInAlarmPlanner.nextFixedStartAt(now),
-                    zoneId,
-                )
-                enqueueFallback(appContext, now, zoneId)
+                scheduleNextFixedStartAndFallback(appContext, now, zoneId)
                 Log.i(TAG, "开机重排晚打卡：排下一次 21:30")
             }
         }
@@ -517,6 +499,19 @@ object LateCheckInRuntime {
                 "拉起晚打卡前台服务失败：" + error.javaClass.simpleName,
             )
         }
+    }
+
+    private fun scheduleNextFixedStartAndFallback(
+        context: Context,
+        now: LocalDateTime,
+        zoneId: ZoneId,
+    ) {
+        LateCheckInAlarmPlanner.scheduleFixedStart(
+            context,
+            LateCheckInAlarmPlanner.nextFixedStartAt(now),
+            zoneId,
+        )
+        enqueueFallback(context, now, zoneId)
     }
 
     private fun scheduleNextFixedStartIfEnabled(

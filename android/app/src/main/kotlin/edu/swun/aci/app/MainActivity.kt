@@ -567,23 +567,22 @@ class MainActivity : ComponentActivity() {
      * 取不到就退回「学号」占位，绝不因为拿不到姓名而让同步失败。
      */
     private var studentNameState by mutableStateOf("")
-    private val ecardReader: edu.swun.aci.campus.ecard.EcardReader by lazy {
-        edu.swun.aci.campus.ecard.EcardReader(
-            source = edu.swun.aci.app.web.EcardWebBridge(
-                context = applicationContext,
-                nativeSession = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                accountProvider = {
-                    edu.swun.aci.app.web.EcardAccountContext(
-                        userName = when (val loaded = vault.load()) {
-                            is edu.swun.aci.signer.CredentialLoad.Present -> loaded.credential.username
-                            else -> ""
-                        },
-                        realName = studentNameState,
-                    )
-                },
-            ),
-        ).also { edu.swun.aci.app.data.DebugScheduleSeed.applyPendingEcard(it) }
+    private val campusReadout: edu.swun.aci.app.data.CampusReadoutFacade by lazy {
+        edu.swun.aci.app.data.CampusReadoutFacade(
+            context = applicationContext,
+            accountProvider = {
+                edu.swun.aci.app.web.EcardAccountContext(
+                    userName = when (val loaded = vault.load()) {
+                        is edu.swun.aci.signer.CredentialLoad.Present -> loaded.credential.username
+                        else -> ""
+                    },
+                    realName = studentNameState,
+                )
+            },
+        )
     }
+    private val ecardReader: edu.swun.aci.campus.ecard.EcardReader
+        get() = campusReadout.ecardReader
     private var studentClassState by mutableStateOf("")
     /** 入学年份：过滤入学前学期（成绩页 + 课表学期切换）；取不到为 null。 */
     private var admissionYearState by mutableStateOf<Int?>(null)
@@ -1304,9 +1303,7 @@ class MainActivity : ComponentActivity() {
                             browsingJob?.cancel()
                             browsingJob = null
                             termBrowser.clearOnAccountSwitch(clearActiveTerm = false)
-                            ecardReader.reset()
-                            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
-                            edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
+                            campusReadout.resetOnAccountChange()
                             clearScoreAndNativeSessionForAccountChange()
                             uiPrefs.clearIdentity()
                             scoreReminderTermIdState = ""
@@ -1421,9 +1418,7 @@ class MainActivity : ComponentActivity() {
             browsingJob?.cancel()
             browsingJob = null
             termBrowser.clearOnAccountSwitch(clearActiveTerm = true)
-            ecardReader.reset()
-            edu.swun.aci.app.web.EcardWebBridge.clearSessionCache()
-            edu.swun.aci.app.web.EcardWebBridge.clearEcardCookies()
+            campusReadout.resetOnAccountChange()
             semesterState = null
             snapshotState = null
             yesterdaySnapshotState = null
@@ -1900,7 +1895,6 @@ class MainActivity : ComponentActivity() {
             } catch (e: CorruptionException) {
                 recordCorruption("读取运行时账本", e)
             }
-            LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
             reconcileDutyForeground()
         }
         LaunchedEffect(formDutyEnabled, lifecycleStarted) {
@@ -2067,11 +2061,8 @@ class MainActivity : ComponentActivity() {
         val examsLoader: suspend (String) -> edu.swun.aci.campus.exams.ExamFetch =
             remember(applicationContext) {
             val loader: suspend (String) -> edu.swun.aci.campus.exams.ExamFetch = { termId ->
-                val source = edu.swun.aci.app.data.JwxtExamSource(
-                    session = edu.swun.aci.app.web.JwxtCampusSession(),
-                )
                 withContext(Dispatchers.IO) {
-                    source.loadTerm(termId)
+                    campusReadout.loadExams(termId)
                 }
             }
             loader
@@ -2079,13 +2070,8 @@ class MainActivity : ComponentActivity() {
         val creditSummaryLoader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> =
             remember(applicationContext) {
             val loader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> = {
-                val readout = edu.swun.aci.campus.scores.CreditSummaryReadout(
-                    source = edu.swun.aci.campus.scores.ZhengfangScoreSource(
-                        session = edu.swun.aci.app.web.JwxtCampusSession(),
-                    ),
-                )
                 withContext(Dispatchers.IO) {
-                    readout.load(
+                    campusReadout.loadCreditSummary(
                         gradeYear = admissionYearState?.toString(),
                         customTargets = creditTargetsState,
                     )
@@ -2095,37 +2081,11 @@ class MainActivity : ComponentActivity() {
         }
         val scoresLoaderAsync: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> =
             remember(applicationContext) {
-            val loader: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> = loader@{ termId ->
+            val loader: suspend (String) -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.ScoreBoard> = { termId ->
                 // 学期 id 为空就如实报「没有数据」：以前这里会回落到展示别名，
                 // 于是「课表配置里改的名字」被当成真实学期代号去查成绩（Spec #53 移除别名后一并收口）。
-                val effectiveTermId = termId.trim()
-                if (effectiveTermId.isEmpty()) {
-                    return@loader edu.swun.aci.campus.Readout.Missing(
-                        edu.swun.aci.campus.ReadoutReason.NO_DATA,
-                    )
-                }
-                val term = edu.swun.aci.campus.scores.ScoreTerm(
-                    id = effectiveTermId,
-                    name = effectiveTermId,
-                )
-                val readout = edu.swun.aci.campus.scores.ScoresReadout(
-                    source = edu.swun.aci.campus.scores.FallbackScoreSource(
-                        primary = edu.swun.aci.campus.scores.ZhengfangScoreSource(
-                            session = edu.swun.aci.app.web.JwxtCampusSession(),
-                        ),
-                        fallback = edu.swun.aci.app.data.GatewayScoreSource(
-                            session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
-                        ),
-                    ),
-                    cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
-                )
                 withContext(Dispatchers.IO) {
-                    readout.scores(
-                        edu.swun.aci.campus.scores.ScoreQuery(
-                            term = term,
-                            nowEpochMillis = System.currentTimeMillis(),
-                        ),
-                    )
+                    campusReadout.loadScores(termId)
                 }
             }
             loader
@@ -2222,7 +2182,7 @@ class MainActivity : ComponentActivity() {
             roomsLoader = { query, now ->
                 val readout = edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(
                     source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(
-                        session = edu.swun.aci.app.web.JwxtCampusSession(),
+                        session = campusReadout.jwxtSession,
                         scrub = edu.swun.aci.signer.RedactedSummary::scrub,
                         weekProvider = { date ->
                             val snap = snapshotState
@@ -2739,7 +2699,6 @@ class MainActivity : ComponentActivity() {
             } catch (e: CorruptionException) {
                 recordCorruption("读取运行时账本", e)
             }
-            LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
             reconcileDutyForeground()
         }
         // 前台 ticker：只在开关打开且页面至少到 STARTED 时跑，每 3 秒推进一次 now。

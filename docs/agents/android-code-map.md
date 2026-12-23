@@ -10,7 +10,8 @@
 |---|---|
 | 校园会话：四站点认证、瑞数预热、业务 token、签名、Cookie 白名单 | `android/core-signer/.../signer/session/`（`DefaultCampusSession.kt`）；`android/core-signer/src/test/.../CampusSessionTest.kt` |
 | 晚打卡：动态时段、围栏校验、账本、核验、异常处置 | `android/core-clockin/.../clockin/`（`DefaultLateCheckInDuty.kt`）；`android/core-clockin/src/test/.../LateCheckInDutyTest.kt`、`tests/test_clockin_coordinate_boundary.py` |
-| 校园只读：空教室 / 校车 / 成绩 / 校历 / 期末考试四态与新鲜度 | `android/core-campus/.../campus/`（`CampusReadouts.kt`、`exams/`）；`android/core-campus/src/test/.../CampusReadoutsTest.kt`、`exams/` |
+| 校园只读：空教室 / 校车 / 成绩 / 校历 / 期末考试四态与新鲜度 | `android/core-campus/.../campus/`（`CampusReadouts.kt`、`jwxt/JwxtClient.kt`、`exams/`）；`android/core-campus/src/test/.../CampusReadoutsTest.kt`、`jwxt/`、`exams/` |
+| 校园只读门面：复用会话、数据源装配与换号清理 | `android/app/.../data/CampusReadoutFacade.kt` |
 | 期末考试查询：正方解析、排序倒计时与二级页 | `android/core-campus/.../campus/exams/`、`android/app/.../data/JwxtExamSource.kt`、`android/app/.../ui/campus/exams/ExamScheduleScreen.kt` |
 | 首页双值守：两半卡独立、异常只进半卡、无轮播 | `android/core-clockin/.../clockin/home/`（`HomeDutyBoard.kt`）；`android/core-clockin/src/test/.../HomeDutyBoardTest.kt`、`tests/test_android_honest_home.py` |
 

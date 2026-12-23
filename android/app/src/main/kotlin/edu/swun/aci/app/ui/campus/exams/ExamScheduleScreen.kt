@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,7 +62,8 @@ fun ExamScheduleScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Page),
+            .background(AppColors.Page)
+            .statusBarsPadding(),
     ) {
         SecondaryTopBar(
             title = "期末考试",
@@ -274,7 +276,8 @@ private fun ExamCard(boardItem: ExamBoardItem) {
                         )
                     }
                 }
-                if (item.seatNumber.isNotBlank()) {
+                val seatLabel = formatExamSeatLabel(item.seatNumber)
+                if (seatLabel.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
@@ -285,7 +288,7 @@ private fun ExamCard(boardItem: ExamBoardItem) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = item.seatNumber,
+                            text = seatLabel,
                             color = AppColors.Ink,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -334,4 +337,10 @@ private fun ExamMessageState(
             }
         }
     }
+}
+
+internal fun formatExamSeatLabel(rawSeat: String): String {
+    val trimmed = rawSeat.trim()
+    if (trimmed.isEmpty()) return ""
+    return if (trimmed.contains("号") || trimmed.contains("座")) trimmed else "$trimmed 号座"
 }

@@ -149,6 +149,29 @@ def ui_hehe_copy_violations(sources: dict[str, str]) -> list[str]:
     return problems
 
 
+def ui_secondary_topbar_status_bar_violations(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, raw in sorted(sources.items()):
+        if not rel.startswith(UI_DIR_PREFIX) or rel == COMMON_KT_REL:
+            continue
+        code = _strip_comments(raw)
+        if re.search(r"\bSecondaryTopBar\s*\(", code) and "statusBarsPadding()" not in code:
+            problems.append(
+                f"{rel}: 调用 SecondaryTopBar(...) 的页面必须包含 statusBarsPadding()，防止顶栏与系统状态栏重叠"
+            )
+    return problems
+
+
+def _bad_secondary_topbar_status_bar_sample() -> dict[str, str]:
+    exam_rel = "edu/swun/aci/app/ui/campus/exams/ExamScheduleScreen.kt"
+    return _with_replacement(
+        _load_main_sources(),
+        exam_rel,
+        "            .statusBarsPadding(),\n",
+        "",
+    )
+
+
 def ui_private_topbar_violations(sources: dict[str, str]) -> list[str]:
     problems: list[str] = []
     for rel, raw in sorted(sources.items()):
@@ -335,6 +358,12 @@ RULES = [
         check=core_verify_catch_null_violations,
         bad_sample=_bad_verify_catch_null_sample,
         expected="safeVerifyStub",
+    ),
+    GuardRule(
+        name="调用 SecondaryTopBar 的 UI 文件必须包含 statusBarsPadding()",
+        check=ui_secondary_topbar_status_bar_violations,
+        bad_sample=_bad_secondary_topbar_status_bar_sample,
+        expected="ExamScheduleScreen.kt",
     ),
 ]
 

@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- 应用内更新：仅在用户点击下载并校验通过后拉起系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Android 11+ 包可见性：取件码调试页需要判断驿收发 App 是否安装。
          只声明这一个包名，不放开全量包查询。 -->
     <queries>

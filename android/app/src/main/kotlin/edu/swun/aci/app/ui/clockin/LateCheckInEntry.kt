@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.clockin.LateCheckInAlarmPlanner
+import edu.swun.aci.app.clockin.LateCheckInFallbackWorker
 import edu.swun.aci.app.clockin.LateCheckInRuntime
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.hehe.HeheMascot
@@ -114,6 +115,7 @@ fun LateCheckInSheetBody(
             },
             cancelAlarm = {
                 LateCheckInAlarmPlanner.cancel(context)
+                LateCheckInFallbackWorker.cancel(context)
                 runCatching { edu.swun.aci.app.probe.ProbeForegroundService.stopLateClockIn(context) }
             },
         )

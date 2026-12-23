@@ -1888,6 +1888,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: CorruptionException) {
                 recordCorruption("读取运行时账本", e)
             }
+            LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
             reconcileDutyForeground()
         }
         LaunchedEffect(formDutyEnabled, lifecycleStarted) {
@@ -2673,6 +2674,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: CorruptionException) {
                 recordCorruption("读取运行时账本", e)
             }
+            LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
             reconcileDutyForeground()
         }
         // 前台 ticker：只在开关打开且页面至少到 STARTED 时跑，每 3 秒推进一次 now。

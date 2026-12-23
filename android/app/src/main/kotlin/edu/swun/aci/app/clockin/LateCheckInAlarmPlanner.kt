@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Log
 import edu.swun.aci.app.probe.ProbeAlarmReceiver
 import edu.swun.aci.app.probe.ScheduleAlarmPlanner
+import edu.swun.aci.app.web.RecentRunLogStore
 import edu.swun.aci.clockin.LateCheckInSchedule
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -57,14 +58,30 @@ object LateCheckInAlarmPlanner {
             .putExtra(edu.swun.aci.app.probe.ProbeForegroundService.EXTRA_MODE, MODE_LATE_CLOCK_IN)
             .setData(Uri.parse("swun-aci://late-clockin/boot-retry"))
 
-    /** 排下一次 21:30。返回系统是否真的受理（false = 没有精确闹钟权限或被拒）。 */
-    fun scheduleFixedStart(context: Context, at: LocalDateTime, zoneId: ZoneId): Boolean =
-        ScheduleAlarmPlanner.scheduleExact(
+    /**
+     * 排下一次 21:30。返回系统是否真的受理（false = 没有精确闹钟权限或被拒）。
+     *
+     * 顺手写一条运行日志说明实际走的是 `setAlarmClock` 还是降级的
+     * `setAndAllowWhileIdle`：以后看日志一眼能分清是不是系统精确闹钟权限的问题。
+     */
+    fun scheduleFixedStart(context: Context, at: LocalDateTime, zoneId: ZoneId): Boolean {
+        val exactAlarmGranted = ScheduleAlarmPlanner.scheduleExact(
             context = context,
             triggerAtMillis = at.atZone(zoneId).toInstant().toEpochMilli(),
             intent = fixedStartIntent(context),
             requestCode = REQUEST_CODE_FIXED_START,
         )
+        val modeText = if (exactAlarmGranted) {
+            "精确闹钟 setAlarmClock"
+        } else {
+            "退化闹钟 setAndAllowWhileIdle（未授精确闹钟权限）"
+        }
+        RecentRunLogStore.append(
+            context.applicationContext,
+            "晚打卡 21:30 闹钟：$modeText，目标 $at",
+        )
+        return exactAlarmGranted
+    }
 
     /** 开机补打：1 分钟后拉起一次轮询。 */
     fun scheduleBootRetry(

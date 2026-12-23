@@ -2,7 +2,9 @@ package edu.swun.aci.app.ui.app
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -10,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -675,6 +678,24 @@ private fun CampusDock(
             ) {
                 rowItems.forEach { item ->
                     val interaction = remember(item.id) { MutableInteractionSource() }
+                    val isPressed by interaction.collectIsPressedAsState()
+                    val dockScale by animateFloatAsState(
+                        targetValue = if (isPressed && item.enabled) 0.94f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        label = "dock-item-scale",
+                    )
+                    val dockBg by animateColorAsState(
+                        targetValue = if (isPressed && item.enabled) {
+                            AppColors.Primary.copy(alpha = 0.08f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(durationMillis = 120),
+                        label = "dock-item-bg",
+                    )
                     val iconPath = when (item.id) {
                         DockId.BUS -> LineIcons.BUS
                         DockId.ROOMS -> LineIcons.DOOR
@@ -687,16 +708,15 @@ private fun CampusDock(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .then(
-                                if (item.enabled) {
-                                    Modifier.pressScale(interaction, pressedScale = 0.92f)
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            .graphicsLayer {
+                                scaleX = dockScale
+                                scaleY = dockScale
+                            }
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(dockBg)
                             .clickable(
                                 interactionSource = interaction,
-                                indication = ripple(color = AppColors.PressRipple),
+                                indication = null,
                                 onClick = {
                                     if (!item.enabled) {
                                         onDockCardStub()

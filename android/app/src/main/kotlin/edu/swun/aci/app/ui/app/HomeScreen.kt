@@ -273,12 +273,13 @@ fun HomeScreen(
     onRefreshClockInHome: () -> Unit = {},
     /** 晚打卡半卡「去验证」：走一次人工登录。 */
     onOpenClockInVerify: () -> Unit = {},
-    /** 五图标坞入口：进入对应二级页。 */
+    /** 六图标坞入口：进入对应二级页。 */
     onOpenBus: () -> Unit = {},
     onOpenEmptyRooms: () -> Unit = {},
     onOpenScores: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     onOpenEcard: () -> Unit = {},
+    onOpenExams: () -> Unit = {},
     /** 兼容保留：未启用入口占位回调。 */
     onDockCardStub: () -> Unit = {},
     /** 功能引导没收完的步骤；在双栏卡下方留一行小字，不新增清单卡。 */
@@ -444,6 +445,7 @@ fun HomeScreen(
             onOpenScores = onOpenScores,
             onOpenCalendar = onOpenCalendar,
             onOpenEcard = onOpenEcard,
+            onOpenExams = onOpenExams,
             onDockCardStub = onDockCardStub,
         )
         GuideCatalog.residualText(guideResidual)?.let { residualText ->
@@ -635,10 +637,9 @@ private fun DutyHalf(
 }
 
 /**
- * 五等分校园图标坞：单行、不换行、不横向滚动，只保留入口名。
+ * 对称 2×3 校园图标坞：两排三列、不横向滚动，只保留入口名。
  *
- * 前四项只负责进二级页，首页不发请求；一卡通是低饱和「待接入」占位，
- * 点击只出轻提示。启用项用主色浅底 + 主色线标，未启用项保持页面底与浅墨。
+ * 全部入口只负责进二级页，首页不发请求。
  */
 @Composable
 private fun CampusDock(
@@ -648,101 +649,113 @@ private fun CampusDock(
     onOpenScores: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenEcard: () -> Unit,
+    onOpenExams: () -> Unit,
     onDockCardStub: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
     val reducedMotion = rememberReducedMotion()
     val haptics = LocalHapticFeedback.current
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .height(76.dp)
             .cardShadowLayered(14.dp)
             .clip(shape)
             .background(AppColors.Card)
-            .border(1.dp, AppColors.CardLine, shape),
-        verticalAlignment = Alignment.CenterVertically,
+            .border(1.dp, AppColors.CardLine, shape)
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        items.forEach { item ->
-            val interaction = remember(item.id) { MutableInteractionSource() }
-            val iconPath = when (item.id) {
-                DockId.BUS -> LineIcons.BUS
-                DockId.ROOMS -> LineIcons.DOOR
-                DockId.SCORES -> LineIcons.CHART
-                DockId.CALENDAR -> LineIcons.CAL
-                DockId.CARD -> LineIcons.CARD
-            }
-            Column(
+        items.chunked(3).forEach { rowItems ->
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(
-                        if (item.enabled) {
-                            Modifier.pressScale(interaction, pressedScale = 0.92f)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = ripple(color = AppColors.PressRipple),
-                        onClick = {
-                            if (!item.enabled) {
-                                onDockCardStub()
-                            } else {
-                                if (!reducedMotion) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                when (item.id) {
-                                    DockId.BUS -> onOpenBus()
-                                    DockId.ROOMS -> onOpenEmptyRooms()
-                                    DockId.SCORES -> onOpenScores()
-                                    DockId.CALENDAR -> onOpenCalendar()
-                                    DockId.CARD -> onOpenEcard()
-                                }
-                            }
-                        },
-                    )
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    .fillMaxWidth()
+                    .height(72.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (item.enabled) 34.dp else 26.dp)
-                        .clip(RoundedCornerShape(if (item.enabled) 11.dp else 8.dp))
-                        .background(if (item.enabled) AppColors.PrimarySoft else AppColors.Page),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LineSvgIcon(
-                        pathData = iconPath,
-                        color = if (item.enabled) AppColors.PrimaryInk else AppColors.Ink5,
-                        size = if (item.enabled) 18.dp else 16.dp,
-                        strokeWidth = 1.6.dp,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    item.label,
-                    color = if (item.enabled) AppColors.Ink else AppColors.Ink4,
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = if (item.enabled) FontWeight.Medium else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = NoPadTextStyle,
-                )
-                if (!item.enabled) {
-                    Text(
-                        item.subtitle,
-                        color = AppColors.Ink5,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = NoPadTextStyle,
-                    )
+                rowItems.forEach { item ->
+                    val interaction = remember(item.id) { MutableInteractionSource() }
+                    val iconPath = when (item.id) {
+                        DockId.BUS -> LineIcons.BUS
+                        DockId.ROOMS -> LineIcons.DOOR
+                        DockId.SCORES -> LineIcons.CHART
+                        DockId.CALENDAR -> LineIcons.CAL
+                        DockId.CARD -> LineIcons.CARD
+                        DockId.EXAMS -> LineIcons.CLOCK
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(
+                                if (item.enabled) {
+                                    Modifier.pressScale(interaction, pressedScale = 0.92f)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = ripple(color = AppColors.PressRipple),
+                                onClick = {
+                                    if (!item.enabled) {
+                                        onDockCardStub()
+                                    } else {
+                                        if (!reducedMotion) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        when (item.id) {
+                                            DockId.BUS -> onOpenBus()
+                                            DockId.ROOMS -> onOpenEmptyRooms()
+                                            DockId.SCORES -> onOpenScores()
+                                            DockId.CALENDAR -> onOpenCalendar()
+                                            DockId.CARD -> onOpenEcard()
+                                            DockId.EXAMS -> onOpenExams()
+                                        }
+                                    }
+                                },
+                            )
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (item.enabled) 34.dp else 26.dp)
+                                .clip(RoundedCornerShape(if (item.enabled) 11.dp else 8.dp))
+                                .background(if (item.enabled) AppColors.PrimarySoft else AppColors.Page),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LineSvgIcon(
+                                pathData = iconPath,
+                                color = if (item.enabled) AppColors.PrimaryInk else AppColors.Ink5,
+                                size = if (item.enabled) 18.dp else 16.dp,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            item.label,
+                            color = if (item.enabled) AppColors.Ink else AppColors.Ink4,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = if (item.enabled) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = NoPadTextStyle,
+                        )
+                        if (!item.enabled) {
+                            Text(
+                                item.subtitle,
+                                color = AppColors.Ink5,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = NoPadTextStyle,
+                            )
+                        }
+                    }
                 }
             }
         }

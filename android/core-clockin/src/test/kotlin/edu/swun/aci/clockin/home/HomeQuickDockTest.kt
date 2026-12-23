@@ -42,11 +42,18 @@ class HomeQuickDockTest {
     )
 
     @Test
-    @DisplayName("固定五项、顺序固定")
-    fun 五项顺序() {
+    @DisplayName("固定六项、顺序固定（对称 2×3）")
+    fun 六项顺序() {
         val items = HomeQuickDock.project(HomeDockFacts())
         assertEquals(
-            listOf(DockId.BUS, DockId.ROOMS, DockId.SCORES, DockId.CALENDAR, DockId.CARD),
+            listOf(
+                DockId.BUS,
+                DockId.ROOMS,
+                DockId.SCORES,
+                DockId.CALENDAR,
+                DockId.CARD,
+                DockId.EXAMS,
+            ),
             items.map { it.id },
         )
     }
@@ -104,8 +111,8 @@ class HomeQuickDockTest {
     }
 
     @Test
-    @DisplayName("五个入口都可点且不发请求（取数在二级页）")
-    fun 五项可点() {
+    @DisplayName("六个入口都可点且不发请求（取数在二级页）")
+    fun 六项可点() {
         HomeQuickDock.project(HomeDockFacts()).forEach {
             assertTrue(it.enabled, "${it.id} 应该可点")
             assertFalse(it.fetches, "${it.id} 首页点击不该发请求")

@@ -380,6 +380,7 @@ fun AppRoot(
     },
     scoresLoaderAsync: (suspend (String) -> Readout<edu.swun.aci.campus.scores.ScoreBoard>)? = null,
     scoreTermsLoader: (suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm>)? = null,
+    examsLoader: (suspend (String) -> edu.swun.aci.campus.exams.ExamFetch)? = null,
     /** 全部学期学分汇总加载器；默认「没有数据」，由启动层接正方 JWXT 只读来源。 */
     creditSummaryLoader: (suspend () -> Readout<edu.swun.aci.campus.scores.CreditSummary>)? = null,
     /** 用户自设分类目标（本机持久化）。 */
@@ -869,6 +870,7 @@ fun AppRoot(
                                         onOpenScores = { meNav.open(SecondaryPage.Campus.SCORES) },
                                         onOpenCalendar = { meNav.open(SecondaryPage.Campus.CALENDAR) },
                                         onOpenEcard = { meNav.open(SecondaryPage.Campus.ECARD) },
+                                        onOpenExams = { meNav.open(SecondaryPage.Campus.EXAMS) },
                                         onDockCardStub = {
                                             snackbars.show("校园卡还没接入：接入后这里会显示余额与消费")
                                         },
@@ -1099,6 +1101,77 @@ fun AppRoot(
                                                 }
                                             }
                                         },
+                                        onBack = onBack,
+                                    )
+                                }
+                                SecondaryPage.Campus.EXAMS -> {
+                                    var examTerms by remember { mutableStateOf<List<String>>(emptyList()) }
+                                    var selectedExamTermId by remember { mutableStateOf("") }
+                                    var examState by remember {
+                                        mutableStateOf<edu.swun.aci.app.ui.campus.exams.ExamScreenState>(
+                                            edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loading,
+                                        )
+                                    }
+                                    var examReloadTick by remember { mutableStateOf(0) }
+                                    LaunchedEffect(scoreTermsLoader, state.termBrowser.activeTermId) {
+                                        val loaded = if (scoreTermsLoader != null) {
+                                            try {
+                                                scoreTermsLoader().map { it.id }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                emptyList()
+                                            }
+                                        } else {
+                                            emptyList()
+                                        }
+                                        val active = state.termBrowser.activeTermId.trim()
+                                        val merged = buildList {
+                                            if (active.isNotEmpty()) add(active)
+                                            loaded.forEach { if (it.isNotBlank() && it !in this) add(it) }
+                                        }
+                                        val filtered = edu.swun.aci.signer.filterTermsByAdmissionYear(
+                                            terms = merged,
+                                            admissionYear = null,
+                                            fallbackUsername = state.username,
+                                        )
+                                        examTerms = filtered
+                                        if (selectedExamTermId.isBlank() || selectedExamTermId !in filtered) {
+                                            selectedExamTermId = filtered.firstOrNull().orEmpty()
+                                        }
+                                    }
+                                    LaunchedEffect(selectedExamTermId, examReloadTick, examsLoader) {
+                                        val termId = selectedExamTermId
+                                        if (termId.isBlank()) {
+                                            examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loaded(
+                                                edu.swun.aci.campus.exams.ExamFetch.NoData,
+                                            )
+                                            return@LaunchedEffect
+                                        }
+                                        examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loading
+                                        val loader = examsLoader
+                                        examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loaded(
+                                            if (loader != null) {
+                                                try {
+                                                    loader(termId)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (e: Exception) {
+                                                    edu.swun.aci.campus.exams.ExamFetch.TransportFailed(
+                                                        e.message ?: "获取考试安排失败",
+                                                    )
+                                                }
+                                            } else {
+                                                edu.swun.aci.campus.exams.ExamFetch.NoData
+                                            },
+                                        )
+                                    }
+                                    edu.swun.aci.app.ui.campus.exams.ExamScheduleScreen(
+                                        terms = examTerms,
+                                        selectedTermId = selectedExamTermId,
+                                        state = examState,
+                                        onSelectTerm = { selectedExamTermId = it },
+                                        onRetry = { examReloadTick++ },
                                         onBack = onBack,
                                     )
                                 }

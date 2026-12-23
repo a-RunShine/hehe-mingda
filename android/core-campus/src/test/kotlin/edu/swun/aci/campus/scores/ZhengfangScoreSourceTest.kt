@@ -105,6 +105,22 @@ class ZhengfangScoreSourceTest {
     }
 
     @Test
+    fun `单学期查询发送正方标准 xnm 与 xqm`() = runBlocking {
+        val session = FakeSession {
+            SiteResponse.Ok(
+                200,
+                json("""{"items":[{"kch":"A1","kcmc":"高数","kcxzmc":"专业必修课","xf":"4","cj":"88"}]}"""),
+                null,
+            )
+        }
+        val source = ZhengfangScoreSource(session)
+        assertInstanceOf(CreditFetch.Ok::class.java, source.loadTerm(ScoreTerm("2026-2027-1", "2026-2027 第1学期")))
+        val form = session.requests.single().body as RequestBody.Form
+        assertEquals("2026", form.fields["xnm"])
+        assertEquals("3", form.fields["xqm"])
+    }
+
+    @Test
     fun `汇总读区把空成绩映射为无数据_失败映射会话与网络`() {
         val empty = CreditSummaryReadout(object : CreditSource {
             override suspend fun loadAll(gradeYear: String?): CreditFetch = CreditFetch.Ok(emptyList())

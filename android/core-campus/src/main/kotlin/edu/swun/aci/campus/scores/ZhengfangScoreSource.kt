@@ -1,13 +1,10 @@
 package edu.swun.aci.campus.scores
 
+import edu.swun.aci.campus.jwxt.JwxtClient
+import edu.swun.aci.campus.jwxt.JwxtQueryResult
+import edu.swun.aci.campus.jwxt.JwxtTermParams
 import edu.swun.aci.signer.session.CampusSession
 import edu.swun.aci.signer.session.CampusSite
-import edu.swun.aci.signer.session.HumanReason
-import edu.swun.aci.signer.session.Method
-import edu.swun.aci.signer.session.RequestBody
-import edu.swun.aci.signer.session.SiteReadiness
-import edu.swun.aci.signer.session.SiteRequest
-import edu.swun.aci.signer.session.SiteResponse
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -43,9 +40,11 @@ interface CreditSource {
  *   按 `njdm_id` 尝试读取 `zdbyxf` 与可选分类最低要求；读不到就留空（null），不造假数。
  */
 class ZhengfangScoreSource(
-    private val session: CampusSession,
-    private val site: CampusSite = CampusSite.JWXT,
+    session: CampusSession,
+    site: CampusSite = CampusSite.JWXT,
 ) : CreditSource, ScoreSource {
+
+    private val client = JwxtClient(session, site)
 
     /**
      * 单学期成绩视图：正方可用时优先正方；不可用时由 [FallbackScoreSource] 回退网关。
@@ -61,60 +60,32 @@ class ZhengfangScoreSource(
     }
 
     override suspend fun loadAll(gradeYear: String?): CreditFetch {
-        when (val readiness = session.ensure(site)) {
-            SiteReadiness.Ready -> Unit
-            is SiteReadiness.NeedsHuman -> return when (readiness.reason) {
-                HumanReason.PAGE_CONTRACT_BROKEN -> CreditFetch.TransportFailed(
-                    "${readiness.reason}: ${readiness.detail}",
-                )
-                else -> CreditFetch.SessionExpired("${readiness.reason}: ${readiness.detail}")
-            }
-        }
-
-        val scores = when (val response = session.call(site, scoreRequest())) {
-            is SiteResponse.Ok -> parseScores(response.json)
-            is SiteResponse.BusinessError -> CreditFetch.TransportFailed(
-                "业务错误 ${response.code}: ${response.message}",
-            )
-            is SiteResponse.ShieldBlocked -> CreditFetch.SessionExpired(response.detail)
-            is SiteResponse.SessionExpired -> CreditFetch.SessionExpired(response.detail)
-            is SiteResponse.TransportFailed -> CreditFetch.TransportFailed(response.detail)
-            is SiteResponse.SignedRejected -> CreditFetch.TransportFailed(response.detail)
-        }
+        val scores = queryScores(linkedMapOf("xnm" to "", "xqm" to ""))
         if (scores !is CreditFetch.Ok) return scores
 
         // requirement 读取失败不影响成绩本身：要求缺失时返回空要求（不造假数）。
-        val requirement = when (val response = session.call(site, planRequest(gradeYear))) {
-            is SiteResponse.Ok -> parseRequirement(response.json)
+        val planFields = linkedMapOf<String, String>()
+        val year = gradeYear?.trim().orEmpty()
+        if (year.isNotEmpty()) planFields["njdm_id"] = year
+        val requirement = when (val result = client.queryForm(PATH_PLAN, planFields)) {
+            is JwxtQueryResult.Ok -> parseRequirement(result.json)
             else -> GraduationRequirement()
         }
         return CreditFetch.Ok(scores.courses, requirement)
     }
 
-    /** 单学期正方查询（`xnm` / `xqm` 来自 `YYYY-YYYY-N`）。 */
+    /** 单学期正方查询（`xnm` / `xqm` 经 [JwxtTermParams] 从 `YYYY-YYYY-N` 换算）。 */
     suspend fun loadTerm(term: ScoreTerm): CreditFetch {
-        when (val readiness = session.ensure(site)) {
-            SiteReadiness.Ready -> Unit
-            is SiteReadiness.NeedsHuman -> return when (readiness.reason) {
-                HumanReason.PAGE_CONTRACT_BROKEN -> CreditFetch.TransportFailed(readiness.detail)
-                else -> CreditFetch.SessionExpired(readiness.detail)
-            }
-        }
-        val parts = term.id.split('-')
-        if (parts.size < 3) return CreditFetch.NoData
-        val year = parts.dropLast(1).joinToString("-")
-        val xq = parts.last()
-        return when (val response = session.call(site, scoreRequest(year, xq))) {
-            is SiteResponse.Ok -> parseScores(response.json)
-            is SiteResponse.BusinessError -> CreditFetch.TransportFailed(
-                "业务错误 ${response.code}: ${response.message}",
-            )
-            is SiteResponse.ShieldBlocked -> CreditFetch.SessionExpired(response.detail)
-            is SiteResponse.SessionExpired -> CreditFetch.SessionExpired(response.detail)
-            is SiteResponse.TransportFailed -> CreditFetch.TransportFailed(response.detail)
-            is SiteResponse.SignedRejected -> CreditFetch.TransportFailed(response.detail)
-        }
+        val params = JwxtTermParams.fromTermId(term.id) ?: return CreditFetch.NoData
+        return queryScores(params.toFormFields())
     }
+
+    private suspend fun queryScores(fields: Map<String, String>): CreditFetch =
+        when (val result = client.queryForm(PATH_SCORES, fields)) {
+            is JwxtQueryResult.Ok -> parseScores(result.json)
+            is JwxtQueryResult.SessionExpired -> CreditFetch.SessionExpired(result.detail)
+            is JwxtQueryResult.TransportFailed -> CreditFetch.TransportFailed(result.detail)
+        }
 
     private fun parseScores(json: JsonObject?): CreditFetch =
         when (val parsed = ZhengfangScoreParser.parse(json)) {
@@ -126,34 +97,6 @@ class ZhengfangScoreSource(
 
     private fun parseRequirement(json: JsonObject?): GraduationRequirement =
         ZhengfangRequirementParser.parse(json)
-
-    private fun scoreRequest(xnm: String = "", xqm: String = ""): SiteRequest = SiteRequest(
-        path = PATH_SCORES,
-        method = Method.POST,
-        body = RequestBody.Form(
-            linkedMapOf(
-                "xnm" to xnm,
-                "xqm" to xqm,
-                "queryModel.showCount" to "500",
-                "queryModel.currentPage" to "1",
-            ),
-        ),
-        idempotent = true,
-    )
-
-    private fun planRequest(gradeYear: String?): SiteRequest {
-        val fields = linkedMapOf<String, String>()
-        val year = gradeYear?.trim().orEmpty()
-        if (year.isNotEmpty()) fields["njdm_id"] = year
-        fields["queryModel.showCount"] = "500"
-        fields["queryModel.currentPage"] = "1"
-        return SiteRequest(
-            path = PATH_PLAN,
-            method = Method.POST,
-            body = RequestBody.Form(fields),
-            idempotent = true,
-        )
-    }
 
     companion object {
         const val PATH_SCORES: String =

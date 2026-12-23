@@ -67,6 +67,21 @@ APP_IDENTITY = (
     / "app"
     / "AppIdentity.kt"
 )
+HOME_QUICK_DOCK = (
+    REPO
+    / "android"
+    / "core-clockin"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "edu"
+    / "swun"
+    / "aci"
+    / "clockin"
+    / "home"
+    / "HomeQuickDock.kt"
+)
+HOME_FEATURE_FILE = "home-duty-late-checkin.md"
 
 EXPECTED_H2 = [
     "Sub-features",
@@ -88,6 +103,7 @@ def _sample() -> dict:
         "main_activity": _read(MAIN_ACTIVITY),
         "debug_intent": _read(DEBUG_INTENT),
         "app_identity": _read(APP_IDENTITY),
+        "home_quick_dock": _read(HOME_QUICK_DOCK),
         "skill": _read(SKILL_MD),
         "control": _read(CONTROL),
         "features_readme": _read(FEATURES_README),
@@ -273,6 +289,24 @@ def _display_name_problems(sample: dict) -> list[str]:
     return problems
 
 
+def _dock_labels(source: str) -> list[str]:
+    return re.findall(r'\blabel\s*=\s*"([^"]+)"', source)
+
+
+def _dock_sync_problems(sample: dict) -> list[str]:
+    labels = _dock_labels(sample.get("home_quick_dock", ""))
+    if not labels:
+        return ["HomeQuickDock.kt 未解析到任何首页快捷入口 label"]
+    home_doc = sample.get("features", {}).get(HOME_FEATURE_FILE, "")
+    if not home_doc:
+        return ["缺少 feature 文件：%s" % HOME_FEATURE_FILE]
+    return [
+        "%s 缺少 HomeQuickDock.kt 快捷入口标签：%s" % (HOME_FEATURE_FILE, label)
+        for label in labels
+        if label not in home_doc
+    ]
+
+
 RULES = [
     GuardRule(
         name="feature 四段结构与 Preconditions",
@@ -323,6 +357,12 @@ RULES = [
         check=_display_name_problems,
         bad_sample=lambda: _display_bad(),
         expected="显示名",
+    ),
+    GuardRule(
+        name="首页快捷入口标签同步 HomeQuickDock.kt",
+        check=_dock_sync_problems,
+        bad_sample=lambda: _dock_bad(),
+        expected="期末考试",
     ),
 ]
 
@@ -381,6 +421,14 @@ def _display_bad() -> dict:
     return sample
 
 
+def _dock_bad() -> dict:
+    sample = _sample()
+    doc = sample["features"][HOME_FEATURE_FILE]
+    assert "期末考试" in doc, "%s 缺少锚点「期末考试」" % HOME_FEATURE_FILE
+    sample["features"][HOME_FEATURE_FILE] = doc.replace("期末考试", "")
+    return sample
+
+
 # ---------------------------------------------------------------------------
 # 正向契约 + 红证明
 # ---------------------------------------------------------------------------
@@ -391,7 +439,12 @@ def test_features_follow_contract():
 
 
 def test_control_mingda_constants_match_repo_sources():
-    problems = run_rules(RULES[3:], _sample())
+    problems = run_rules(RULES[3:7], _sample())
+    assert problems == [], "\n".join(problems)
+
+
+def test_home_quick_dock_labels_documented():
+    problems = run_rules(RULES[7:], _sample())
     assert problems == [], "\n".join(problems)
 
 

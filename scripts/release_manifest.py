@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -77,14 +78,32 @@ def assemble_release(gradle_text: str, announcement_text: str, tag: str) -> dict
         raise SystemExit("发布公告正文为空")
     if tag != "v" + version_name:
         raise SystemExit("标签 %s 与 versionName %s 不一致" % (tag, version_name))
+    apk_name = "hehe-mingda-v%s.apk" % version_name
     return {
         "versionCode": version_code,
         "versionName": version_name,
         "notes": body,
         "pageUrl": "https://github.com/%s/releases/tag/%s" % (REPO_SLUG, tag),
         "title": title,
-        "apkName": "hehe-mingda-v%s.apk" % version_name,
+        "apkName": apk_name,
+        "apkUrl": "https://github.com/%s/releases/download/%s/%s"
+        % (REPO_SLUG, tag, apk_name),
+        "mirrorApkUrls": [],
     }
+
+
+def compute_file_sha256_and_size(path: Path) -> tuple[str, int]:
+    """流式计算文件 SHA-256（64 位小写十六进制）和字节数。"""
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+            total += len(chunk)
+    return digest.hexdigest().lower(), total
 
 
 def write_release_outputs(
@@ -92,16 +111,23 @@ def write_release_outputs(
     gradle_text: str,
     announcement_text: str,
     tag: str,
+    apk_path: Path | None = None,
 ) -> str:
     """写出更新清单和发布页正文。两者的说明都是公告正文，返回发布页标题。"""
     prepared = assemble_release(gradle_text, announcement_text, tag)
     out_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {
+    manifest: dict = {
         "versionCode": prepared["versionCode"],
         "versionName": prepared["versionName"],
         "notes": prepared["notes"],
         "pageUrl": prepared["pageUrl"],
+        "apkUrl": prepared["apkUrl"],
+        "mirrorApkUrls": prepared["mirrorApkUrls"],
     }
+    if apk_path is not None and apk_path.is_file():
+        sha256_hex, apk_size = compute_file_sha256_and_size(apk_path)
+        manifest["sha256"] = sha256_hex
+        manifest["apkSize"] = apk_size
     (out_dir / "latest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -127,12 +153,13 @@ def main() -> None:
     gradle_text = GRADLE_PATH.read_text(encoding="utf-8")
     announcement_text = read_announcement(ANNOUNCEMENT_PATH)
     tag = os.environ.get("GITHUB_REF_NAME", "")
-    title = write_release_outputs(OUT_DIR, gradle_text, announcement_text, tag)
     prepared_name = "hehe-mingda-v%s.apk" % tag[1:]
+    apk_dst = OUT_DIR / prepared_name
     copy_release_apk(
         Path("android/app/build/outputs/apk/release/app-release.apk"),
-        OUT_DIR / prepared_name,
+        apk_dst,
     )
+    title = write_release_outputs(OUT_DIR, gradle_text, announcement_text, tag, apk_path=apk_dst)
     prepared = {"title": title, "apkName": prepared_name}
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:

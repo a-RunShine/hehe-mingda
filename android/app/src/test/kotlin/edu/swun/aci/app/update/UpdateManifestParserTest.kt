@@ -83,4 +83,56 @@ class UpdateManifestParserTest {
         )
         assertEquals(7, manifest.versionCode)
     }
+
+    @Test
+    fun validApkFieldsAndMirrorPriorityAreParsedAndDeduplicated() {
+        val sha = "A".repeat(64)
+        val raw = """
+            {
+              "versionCode": 10,
+              "versionName": "0.2.1",
+              "notes": "支持应用内更新",
+              "pageUrl": "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.2.1",
+              "apkUrl": "https://github.com/a-RunShine/hehe-mingda/releases/download/v0.2.1/hehe-mingda-v0.2.1.apk",
+              "mirrorApkUrls": [
+                "https://cdn.example.com/hehe-mingda-v0.2.1.apk",
+                "http://insecure.example.com/bad.apk",
+                "https://cdn.example.com/hehe-mingda-v0.2.1.apk",
+                "https://github.com/a-RunShine/hehe-mingda/releases/download/v0.2.1/hehe-mingda-v0.2.1.apk"
+              ],
+              "sha256": "$sha",
+              "apkSize": 12345678
+            }
+        """.trimIndent()
+        val manifest = requireNotNull(UpdateManifestParser.parse(raw))
+        assertEquals(sha.lowercase(), manifest.sha256)
+        assertEquals(12345678L, manifest.apkSize)
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/hehe-mingda-v0.2.1.apk",
+                "https://github.com/a-RunShine/hehe-mingda/releases/download/v0.2.1/hehe-mingda-v0.2.1.apk",
+            ),
+            manifest.downloadCandidates(),
+        )
+    }
+
+    @Test
+    fun invalidApkFieldsAreDroppedSafely() {
+        val raw = """
+            {
+              "versionCode": 10,
+              "versionName": "0.2.1",
+              "apkUrl": "http://insecure.example.com/a.apk",
+              "sha256": "not-a-sha256",
+              "apkSize": -5,
+              "mirrorApkUrls": ["ftp://bad.example.com/a.apk"]
+            }
+        """.trimIndent()
+        val manifest = requireNotNull(UpdateManifestParser.parse(raw))
+        assertNull(manifest.apkUrl)
+        assertNull(manifest.sha256)
+        assertNull(manifest.apkSize)
+        assertEquals(emptyList<String>(), manifest.mirrorApkUrls)
+        assertEquals(emptyList<String>(), manifest.downloadCandidates())
+    }
 }

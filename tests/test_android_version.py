@@ -232,7 +232,36 @@ def test_更新清单的说明就是公告正文():
         "https://github.com/a-RunShine/hehe-mingda/releases/tag/v0.2.0"
     )
     assert prepared["apkName"] == "hehe-mingda-v0.2.0.apk"
+    assert prepared["apkUrl"] == (
+        "https://github.com/a-RunShine/hehe-mingda/releases/download/v0.2.0/hehe-mingda-v0.2.0.apk"
+    )
+    assert prepared["mirrorApkUrls"] == []
     assert "v0.1.7 正式包可以直接覆盖升级" in prepared["notes"]
+
+
+def test_写入清单时包含APK地址哈希大小和镜像列表(tmp_path: Path):
+    import hashlib
+
+    mod = _release_manifest()
+    fake_apk = tmp_path / "hehe-mingda-v0.2.0.apk"
+    payload = b"fake-apk-bytes-for-manifest-test"
+    fake_apk.write_bytes(payload)
+    expected_sha = hashlib.sha256(payload).hexdigest()
+
+    mod.write_release_outputs(
+        tmp_path,
+        _read(APP_GRADLE, "app/build.gradle.kts"),
+        _read(ANNOUNCEMENT, "release/announcement.json"),
+        "v0.2.0",
+        apk_path=fake_apk,
+    )
+    manifest = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    assert manifest["apkUrl"] == (
+        "https://github.com/a-RunShine/hehe-mingda/releases/download/v0.2.0/hehe-mingda-v0.2.0.apk"
+    )
+    assert manifest["sha256"] == expected_sha
+    assert manifest["apkSize"] == len(payload)
+    assert manifest["mirrorApkUrls"] == []
 
 
 def test_发布流程用公告并且是正式版():

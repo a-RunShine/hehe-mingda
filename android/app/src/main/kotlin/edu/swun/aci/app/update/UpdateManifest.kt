@@ -2,10 +2,12 @@ package edu.swun.aci.app.update
 
 import edu.swun.aci.app.BuildConfig
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Release 里的 `latest.json` 清单（#361）。
@@ -18,15 +20,43 @@ data class UpdateManifest(
     val versionName: String,
     val notes: String,
     val pageUrl: String,
-)
+    val apkUrl: String? = null,
+    val mirrorApkUrls: List<String> = emptyList(),
+    val sha256: String? = null,
+    val apkSize: Long? = null,
+) {
+    /**
+     * 按优先级返回所有合法 HTTPS 下载地址：
+     * 优先 [mirrorApkUrls]，再追加 [apkUrl]，自动去重。
+     */
+    fun downloadCandidates(): List<String> {
+        val result = LinkedHashSet<String>()
+        for (url in mirrorApkUrls) {
+            if (url.startsWith("https://")) result.add(url)
+        }
+        val primary = apkUrl
+        if (primary != null && primary.startsWith("https://")) {
+            result.add(primary)
+        }
+        return result.toList()
+    }
+
+    /** 是否具备应用内下载并校验安装的完整字段。 */
+    fun supportsInAppInstall(): Boolean =
+        downloadCandidates().isNotEmpty() && sha256 != null
+}
 
 /**
  * 清单解析：坏清单返回 null，绝不抛异常。
  *
  * 判据只认 `versionCode`（整数、正数）；`versionName` 缺失退成 `v<versionCode>`，
  * `notes` 缺失为空串，`pageUrl` 缺失 / 非 https 退到 [UpdateCheckDefaults.RELEASE_PAGE_URL]。
+ * `apkUrl` / `mirrorApkUrls` 仅接受 `https://`；`sha256` 仅接受 64 位十六进制；
+ * `apkSize` 仅接受正整数。不合法字段丢弃为 null / 跳过，不崩溃。
  */
 object UpdateManifestParser {
+
+    private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -56,11 +86,38 @@ object UpdateManifestParser {
                 ?.trim()
                 ?.takeIf { it.startsWith("https://") }
                 ?: UpdateCheckDefaults.RELEASE_PAGE_URL
+            val apkUrl = obj["apkUrl"]
+                ?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
+                ?.trim()
+                ?.takeIf { it.startsWith("https://") }
+            val mirrorApkUrls = (obj["mirrorApkUrls"] as? JsonArray)
+                ?.mapNotNull { element ->
+                    (element as? JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.contentOrNull
+                        ?.trim()
+                        ?.takeIf { it.startsWith("https://") }
+                }
+                ?.distinct()
+                .orEmpty()
+            val sha256 = obj["sha256"]
+                ?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
+                ?.trim()
+                ?.takeIf { SHA256_REGEX.matches(it) }
+                ?.lowercase()
+            val apkSize = (obj["apkSize"] as? JsonPrimitive)
+                ?.takeIf { !it.isString }
+                ?.longOrNull
+                ?.takeIf { it > 0L }
             UpdateManifest(
                 versionCode = code,
                 versionName = name,
                 notes = notes,
                 pageUrl = pageUrl,
+                apkUrl = apkUrl,
+                mirrorApkUrls = mirrorApkUrls,
+                sha256 = sha256,
+                apkSize = apkSize,
             )
         } catch (e: Exception) {
             null

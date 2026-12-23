@@ -110,7 +110,10 @@ import edu.swun.aci.app.ui.ValidationOutcome
 import edu.swun.aci.app.ui.actionLabel
 import androidx.compose.ui.graphics.toArgb
 import edu.swun.aci.app.ui.applyConfigEdit
+import androidx.lifecycle.lifecycleScope
 import edu.swun.aci.app.update.HttpUpdateManifestPort
+import edu.swun.aci.app.update.InAppApkUpdater
+import edu.swun.aci.app.update.InAppUpdateState
 import edu.swun.aci.app.update.UiPreferencesUpdateCheckStore
 import edu.swun.aci.app.update.UpdateChecker
 import edu.swun.aci.app.update.UpdateManifest
@@ -257,6 +260,13 @@ class MainActivity : ComponentActivity() {
             port = HttpUpdateManifestPort(),
             store = UiPreferencesUpdateCheckStore(uiPrefs),
             currentVersionCode = BuildConfig.VERSION_CODE,
+        )
+    }
+
+    private val inAppApkUpdater by lazy {
+        InAppApkUpdater(
+            context = applicationContext,
+            scope = lifecycleScope,
         )
     }
 
@@ -687,6 +697,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // 外观必须在 setContent 之前解析：首帧的色板、窗口底色与系统栏图标都靠这一份。
         // 手动选择优先于系统；「跟随系统」读当前配置的夜间位。
+        inAppApkUpdater.cleanupCache()
         val appearance = uiPrefs.appearance
         val resolvedAppearance = resolveAppearance(
             appearance,
@@ -2444,6 +2455,8 @@ class MainActivity : ComponentActivity() {
         reloadSignOccurrences()
         // 用户可能刚在桌面上加/删了组件：回到前台重数一次。
         refreshWidgetState()
+        // 用户从「允许安装未知应用」设置页返回后，若已授权则继续拉起安装器。
+        inAppApkUpdater.onResume()
     }
 
     /**
@@ -3237,26 +3250,187 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 发现新版本对话框：展示版号与说明，两个动作都不做强更。 */
-    private fun updateDialog(manifest: UpdateManifest): DialogRequest = DialogRequest(
-        objectId = "app.update.${manifest.versionCode}",
-        title = "发现新版本 ${manifest.versionName}",
-        message = manifest.notes.ifBlank { "本次更新没有附说明，请到 Release 页面查看。" },
-        confirmLabel = "去下载",
-        dismissLabel = "以后再说",
-        body = {
-            UpdateDialogExtra(
-                pageUrl = manifest.pageUrl,
-                debugBuild = BuildConfig.DEBUG,
-                onCopy = { copyUpdateLink(manifest.pageUrl) },
+    /** 发现新版本对话框：正式包且清单含 APK 与 SHA-256 时支持应用内下载校验安装。 */
+    private fun updateDialog(manifest: UpdateManifest): DialogRequest {
+        val inAppSupported = inAppApkUpdater.canUseInAppUpdate(manifest)
+        if (!inAppSupported) {
+            return DialogRequest(
+                objectId = "app.update.${manifest.versionCode}",
+                title = "发现新版本 ${manifest.versionName}",
+                message = manifest.notes.ifBlank { "本次更新没有附说明，请到 Release 页面查看。" },
+                confirmLabel = "去下载",
+                dismissLabel = "以后再说",
+                body = {
+                    UpdateDialogExtra(
+                        pageUrl = manifest.pageUrl,
+                        debugBuild = BuildConfig.DEBUG,
+                        onCopy = { copyUpdateLink(manifest.pageUrl) },
+                    )
+                },
+                onConfirm = {
+                    openExternalPage(manifest.pageUrl)
+                    updateChecker.snooze(manifest)
+                },
+                onCancel = { updateChecker.snooze(manifest) },
             )
-        },
-        onConfirm = {
-            openExternalPage(manifest.pageUrl)
-            updateChecker.snooze(manifest)
-        },
-        onCancel = { updateChecker.snooze(manifest) },
-    )
+        }
+        inAppApkUpdater.reset()
+        return DialogRequest(
+            objectId = "app.update.${manifest.versionCode}",
+            title = "发现新版本 ${manifest.versionName}",
+            message = manifest.notes.ifBlank { "本次更新没有附说明，请到 Release 页面查看。" },
+            confirmLabel = "立即下载更新",
+            dismissLabel = "稍后再说",
+            body = {
+                InAppUpdateDialogExtra(
+                    state = inAppApkUpdater.state,
+                    debugBuild = BuildConfig.DEBUG,
+                    onCancelDownload = { inAppApkUpdater.cancel() },
+                    onOpenPermissionSettings = { inAppApkUpdater.openInstallPermissionSettings() },
+                    onOpenBrowser = {
+                        inAppApkUpdater.reset()
+                        openExternalPage(manifest.pageUrl)
+                        updateChecker.snooze(manifest)
+                    },
+                    onCopy = { copyUpdateLink(manifest.pageUrl) },
+                )
+            },
+            onConfirm = {
+                when (val current = inAppApkUpdater.state) {
+                    is InAppUpdateState.NeedsInstallPermission -> {
+                        inAppApkUpdater.openInstallPermissionSettings()
+                    }
+                    is InAppUpdateState.Failed -> {
+                        openExternalPage(current.fallbackUrl)
+                        updateChecker.snooze(manifest)
+                    }
+                    else -> {
+                        inAppApkUpdater.start(manifest)
+                    }
+                }
+            },
+            onCancel = {
+                inAppApkUpdater.cancel()
+                updateChecker.snooze(manifest)
+            },
+        )
+    }
+
+    /** 应用内更新弹窗的进度、校验与权限引导区。 */
+    @Composable
+    private fun InAppUpdateDialogExtra(
+        state: InAppUpdateState,
+        debugBuild: Boolean,
+        onCancelDownload: () -> Unit,
+        onOpenPermissionSettings: () -> Unit,
+        onOpenBrowser: () -> Unit,
+        onCopy: () -> Unit,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 4.dp)) {
+            when (state) {
+                is InAppUpdateState.Downloading -> {
+                    val hasTotal = state.totalBytes > 0L
+                    val progress = if (hasTotal) {
+                        (state.bytesRead.toFloat() / state.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                    if (progress != null) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = AppColors.NavActive,
+                            trackColor = AppColors.Line,
+                        )
+                    } else {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = AppColors.NavActive,
+                            trackColor = AppColors.Line,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val pctText = if (progress != null) " ${(progress * 100).toInt()}%" else ""
+                    Text(
+                        "正在下载安装包…$pctText",
+                        color = AppColors.Ink2,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        "取消",
+                        color = AppColors.NavActive,
+                        fontSize = 13.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onCancelDownload)
+                            .padding(vertical = 8.dp),
+                    )
+                }
+                is InAppUpdateState.Verifying -> {
+                    Text(
+                        "正在校验安装包…",
+                        color = AppColors.Ink2,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                is InAppUpdateState.NeedsInstallPermission -> {
+                    Text(
+                        "安装包已校验通过，请先允许本应用安装未知应用。",
+                        color = AppColors.Ink2,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Text(
+                        "去开启安装权限",
+                        color = AppColors.NavActive,
+                        fontSize = 13.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onOpenPermissionSettings)
+                            .padding(vertical = 8.dp),
+                    )
+                }
+                is InAppUpdateState.Failed -> {
+                    Text(
+                        state.message,
+                        color = AppColors.BadInk,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Text(
+                        "改用浏览器下载",
+                        color = AppColors.NavActive,
+                        fontSize = 13.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onOpenBrowser)
+                            .padding(vertical = 8.dp),
+                    )
+                }
+                else -> {
+                    if (debugBuild) {
+                        Text(
+                            "正式版包名与调试包不同，签名不一致无法直接覆盖安装。",
+                            color = AppColors.Ink3,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Text(
+                        "复制下载链接",
+                        color = AppColors.NavActive,
+                        fontSize = 13.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onCopy)
+                            .padding(vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * 更新弹窗的备选动作：把 Release 链接复制到剪贴板，手机浏览器打不开 GitHub 时

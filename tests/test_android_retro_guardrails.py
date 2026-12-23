@@ -17,6 +17,8 @@ CORE_CLOCKIN_KT = REPO / "android" / "core-clockin" / "src" / "main" / "kotlin"
 CORE_SIGNER_KT = REPO / "android" / "core-signer" / "src" / "main" / "kotlin"
 UI_PREFS_REL = "edu/swun/aci/app/ui/app/UiPreferences.kt"
 MAIN_ACTIVITY_REL = "edu/swun/aci/app/MainActivity.kt"
+# 只允许降、不允许涨，新增弹窗/面板请放独立文件。
+MAIN_ACTIVITY_MAX_LINES = 5520
 LATE_ENTRY_REL = "edu/swun/aci/app/ui/clockin/LateCheckInEntry.kt"
 DUTY_CORE_REL = (
     "android/core-clockin/src/main/kotlin/edu/swun/aci/clockin/DefaultLateCheckInDuty.kt"
@@ -317,6 +319,24 @@ def _bad_cancelled_sheet_scope_sample() -> dict[str, str]:
     )
 
 
+def main_activity_line_ceiling_violations(sources: dict[str, str]) -> list[str]:
+    line_count = len(sources[MAIN_ACTIVITY_REL].splitlines())
+    if line_count > MAIN_ACTIVITY_MAX_LINES:
+        return [
+            f"{MAIN_ACTIVITY_REL}: 行数 {line_count} 超过天花板 {MAIN_ACTIVITY_MAX_LINES}；"
+            "只允许降、不允许涨，新增弹窗/面板请放独立文件"
+        ]
+    return []
+
+
+def _bad_main_activity_line_ceiling_sample() -> dict[str, str]:
+    sources = _load_main_sources()
+    extra_lines = (MAIN_ACTIVITY_MAX_LINES - len(sources[MAIN_ACTIVITY_REL].splitlines())) + 1
+    updated = dict(sources)
+    updated[MAIN_ACTIVITY_REL] = sources[MAIN_ACTIVITY_REL] + ("\n// over ceiling" * extra_lines)
+    return updated
+
+
 def _bad_verify_catch_null_sample() -> dict[str, str]:
     return _with_replacement(
         _load_all_guard_sources(),
@@ -364,6 +384,12 @@ RULES = [
         check=ui_secondary_topbar_status_bar_violations,
         bad_sample=_bad_secondary_topbar_status_bar_sample,
         expected="ExamScheduleScreen.kt",
+    ),
+    GuardRule(
+        name="MainActivity.kt 行数不得超过天花板（只允许降、不允许涨）",
+        check=main_activity_line_ceiling_violations,
+        bad_sample=_bad_main_activity_line_ceiling_sample,
+        expected=f"超过天花板 {MAIN_ACTIVITY_MAX_LINES}",
     ),
 ]
 

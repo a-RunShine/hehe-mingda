@@ -21,6 +21,18 @@ data class ScoreCourse(
     val credits: Double,
     val score: Double?,
     val grade: String? = null,
+    /** 正方课程代码 `kch`；去重优先按它，没有才退回规范化课程名。 */
+    val courseCode: String = "",
+    /** 绩点 `jd`（没有就是 null，不造 0）。 */
+    val gpa: Double? = null,
+    /** 成绩/考试性质 `ksxz`（正常考试 / 补考 / 重修等）。 */
+    val examNature: String? = null,
+    /** 是否作废（`sfzf` / `cjzf`）：作废记录不参与通过判定与学分汇总。 */
+    val invalidated: Boolean = false,
+    /** 成绩所属学期（正方 `xnmmc` + `xqmmc` 归一化后的 `YYYY-YYYY-N`，未知为空串）。 */
+    val termId: String = "",
+    /** 成绩所属学期的展示名（如 `2024-2025 第1学期`，未知为空串）。 */
+    val termName: String = "",
 ) {
     /** 是否已经出分：有数字成绩或文字等级都算。 */
     val isScored: Boolean get() = score != null || !grade.isNullOrBlank()

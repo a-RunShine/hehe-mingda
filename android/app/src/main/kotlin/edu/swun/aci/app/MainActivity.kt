@@ -525,6 +525,8 @@ class MainActivity : ComponentActivity() {
             },
             onActiveRefresh = { appActions.onRefreshSemester() },
             onStateChange = { termBrowserState = it },
+            admissionYearProvider = { admissionYearState },
+            usernameProvider = { uiPrefs.savedUsername },
         )
     }
     /** 课表配置 / 课表顶栏 · 隐藏非本周课程（默认显示）。 */
@@ -583,6 +585,10 @@ class MainActivity : ComponentActivity() {
         ).also { edu.swun.aci.app.data.DebugScheduleSeed.applyPendingEcard(it) }
     }
     private var studentClassState by mutableStateOf("")
+    /** 入学年份：过滤入学前学期（成绩页 + 课表学期切换）；取不到为 null。 */
+    private var admissionYearState by mutableStateOf<Int?>(null)
+    /** 学分汇总里用户自设的分类目标（本机持久化）。 */
+    private var creditTargetsState by mutableStateOf<Map<String, Double>>(emptyMap())
     /** 正在前台跑同步的离屏探针：Activity 销毁时必须释放（与 Worker 同一套纪律）。 */
     private var foregroundProbe: edu.swun.aci.app.web.OffscreenWebViewProbe? = null
 
@@ -749,6 +755,8 @@ class MainActivity : ComponentActivity() {
         annualFeeState = uiPrefs.annualFee
         studentNameState = uiPrefs.studentName
         studentClassState = uiPrefs.studentClass
+        admissionYearState = uiPrefs.admissionYear
+        creditTargetsState = edu.swun.aci.campus.scores.CreditTargetsCodec.decode(uiPrefs.creditTargets)
         showWeekendState = uiPrefs.showWeekend
         hideNonCurrentWeekState = uiPrefs.hideNonCurrentWeek
         scoreReminderTermIdState = uiPrefs.scoreReminderTermId
@@ -1305,6 +1313,7 @@ class MainActivity : ComponentActivity() {
                             uiPrefs.scoreReminderTermId = ""
                             studentNameState = ""
                             studentClassState = ""
+                            admissionYearState = null
                             creditsByNameState = emptyMap()
                             creditSyncDegradedState = false
                         }
@@ -1425,6 +1434,7 @@ class MainActivity : ComponentActivity() {
             uiPrefs.clearIdentity()
             studentNameState = ""
             studentClassState = ""
+            admissionYearState = null
             scoreReminderTermIdState = ""
             uiPrefs.scoreReminderTermId = ""
             WidgetUpdater.requestImmediate(applicationContext, WidgetRefreshSignals.SESSION_CLEARED)
@@ -1752,9 +1762,11 @@ class MainActivity : ComponentActivity() {
         withContext(Dispatchers.IO) {
             uiPrefs.studentName = identity.name
             uiPrefs.studentClass = identity.className.orEmpty()
+            uiPrefs.admissionYear = identity.admissionYear
         }
         studentNameState = identity.name
         studentClassState = identity.className.orEmpty()
+        admissionYearState = identity.admissionYear
     }
 
     /**
@@ -2040,7 +2052,31 @@ class MainActivity : ComponentActivity() {
                     session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
                 )
                 withContext(Dispatchers.IO) {
-                    source.fetchTerms()
+                    val all = source.fetchTerms()
+                    val visible = edu.swun.aci.signer.filterTermsByAdmissionYear(
+                        all.map { it.id },
+                        admissionYearState,
+                        uiPrefs.savedUsername,
+                    ).toSet()
+                    all.filter { it.id in visible }
+                }
+            }
+            loader
+        }
+        // 全部学期学分汇总：走正方 JWXT 只读会话；加载器引用稳定，不随重组重发。
+        val creditSummaryLoader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> =
+            remember(applicationContext) {
+            val loader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> = {
+                val readout = edu.swun.aci.campus.scores.CreditSummaryReadout(
+                    source = edu.swun.aci.campus.scores.ZhengfangScoreSource(
+                        session = edu.swun.aci.app.web.JwxtCampusSession(),
+                    ),
+                )
+                withContext(Dispatchers.IO) {
+                    readout.load(
+                        gradeYear = admissionYearState?.toString(),
+                        customTargets = creditTargetsState,
+                    )
                 }
             }
             loader
@@ -2061,8 +2097,13 @@ class MainActivity : ComponentActivity() {
                     name = effectiveTermId,
                 )
                 val readout = edu.swun.aci.campus.scores.ScoresReadout(
-                    source = edu.swun.aci.app.data.GatewayScoreSource(
-                        session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                    source = edu.swun.aci.campus.scores.FallbackScoreSource(
+                        primary = edu.swun.aci.campus.scores.ZhengfangScoreSource(
+                            session = edu.swun.aci.app.web.JwxtCampusSession(),
+                        ),
+                        fallback = edu.swun.aci.app.data.GatewayScoreSource(
+                            session = edu.swun.aci.app.web.NativeGatewayCampusSession(applicationContext),
+                        ),
                     ),
                     cache = edu.swun.aci.app.data.FileScoreCache(applicationContext),
                 )
@@ -2195,6 +2236,17 @@ class MainActivity : ComponentActivity() {
             // 重置 asyncReadout，闪回「暂未同步」并重发请求。
             scoreTermsLoader = scoreTermsLoader,
             scoresLoaderAsync = scoresLoaderAsync,
+            creditSummaryLoader = creditSummaryLoader,
+            creditTargets = creditTargetsState,
+            onSetCreditTarget = { category, target ->
+                val next = if (target == null || target <= 0.0) {
+                    creditTargetsState - category
+                } else {
+                    creditTargetsState + (category to target)
+                }
+                creditTargetsState = next
+                uiPrefs.creditTargets = edu.swun.aci.campus.scores.CreditTargetsCodec.encode(next)
+            },
             calendarBuildAsync = calendarBuildAsync,
             scoreReminderTermId = scoreReminderTermIdState,
             loginCommittedCount = loginCommittedCountState,

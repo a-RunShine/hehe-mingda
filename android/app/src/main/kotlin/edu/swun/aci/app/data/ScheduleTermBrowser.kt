@@ -52,6 +52,8 @@ class ScheduleTermBrowser(
     private val onActiveRefresh: () -> Unit = {},
     private val nowEpochMillis: () -> Long = { System.currentTimeMillis() },
     private val onStateChange: (TermBrowserState) -> Unit = {},
+    private val admissionYearProvider: () -> Int? = { null },
+    private val usernameProvider: () -> String? = { null },
 ) {
     var state: TermBrowserState = TermBrowserState()
         private set
@@ -190,6 +192,8 @@ class ScheduleTermBrowser(
             activeTermId = activeId,
             activeTermLabel = activeLabel,
             cachedTermIds = cached,
+            admissionYear = admissionYearProvider(),
+            fallbackUsername = usernameProvider(),
         )
     }
 

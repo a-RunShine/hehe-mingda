@@ -1,5 +1,7 @@
 package edu.swun.aci.app.data
 
+import edu.swun.aci.signer.filterTermsByAdmissionYear
+
 /**
  * 学期切换弹层里的一项：来自校园网关学期目录，或本地已缓存的浏览学期。
  *
@@ -45,6 +47,8 @@ object ScheduleTermCatalog {
         activeTermId: String,
         activeTermLabel: String = "",
         cachedTermIds: List<String> = emptyList(),
+        admissionYear: Int? = null,
+        fallbackUsername: String? = null,
     ): List<ScheduleTermChoice> {
         val active = activeTermId.trim()
         val ids = LinkedHashSet<String>()
@@ -55,7 +59,8 @@ object ScheduleTermCatalog {
         }
         val cached = cachedTermIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         for (id in cached) ids.add(id)
-        return ids
+        val visibleIds = filterTermsByAdmissionYear(ids.toList(), admissionYear, fallbackUsername)
+        return visibleIds
             .sortedWith(compareByDescending<String> { it }.thenBy { it })
             .map { id ->
                 val label = if (id == active && activeTermLabel.isNotBlank()) {

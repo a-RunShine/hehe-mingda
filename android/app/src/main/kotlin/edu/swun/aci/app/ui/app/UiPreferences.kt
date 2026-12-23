@@ -64,6 +64,28 @@ class UiPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_STUDENT_CLASS, value).apply()
 
     /**
+     * 入学年份（教务 `user/info` 的 `xznjdm` / `xznj` 解析结果）。
+     *
+     * 0 / 缺键 = 还没取到；只用于过滤入学前的学期，不参与签到判定。
+     */
+    var admissionYear: Int?
+        get() = prefs.getInt(KEY_ADMISSION_YEAR, 0).takeIf { it > 0 }
+        set(value) {
+            val editor = prefs.edit()
+            if (value != null && value > 0) editor.putInt(KEY_ADMISSION_YEAR, value)
+            else editor.remove(KEY_ADMISSION_YEAR)
+            editor.apply()
+        }
+
+    /**
+     * 学分汇总里用户自设的分类目标（JSON 字符串，键为学校 `kcxzmc` 原文）。
+     * 缺失 / 空串 = 没有自设目标，回落到学校要求或只显示已修。
+     */
+    var creditTargets: String
+        get() = prefs.getString(KEY_CREDIT_TARGETS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CREDIT_TARGETS, value).apply()
+
+    /**
      * 外观设置：浅色 / 深色 / 跟随系统，默认跟随系统（#312）。
      *
      * 键值只认 [Appearance.wire] 的稳定字符串；缺失或非法（含老版本没这个键）
@@ -165,6 +187,7 @@ class UiPreferences(context: Context) {
             .remove(KEY_USERNAME)
             .remove(KEY_STUDENT_NAME)
             .remove(KEY_STUDENT_CLASS)
+            .remove(KEY_ADMISSION_YEAR)
             .apply()
     }
 
@@ -179,6 +202,8 @@ class UiPreferences(context: Context) {
         private const val KEY_ANNUAL_FEE = "annual_fee"
         private const val KEY_STUDENT_NAME = "student_name"
         private const val KEY_STUDENT_CLASS = "student_class"
+        private const val KEY_ADMISSION_YEAR = "admission_year"
+        private const val KEY_CREDIT_TARGETS = "credit_targets"
         private const val KEY_APPEARANCE = "appearance"
         private const val KEY_SHOW_WEEKEND = "show_weekend"
         private const val KEY_HIDE_NON_CURRENT_WEEK = "hide_non_current_week"

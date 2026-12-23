@@ -151,4 +151,75 @@ class StudentProfileParserTest {
         val p = StudentProfileParser.parse(json("""{"xm":"测试同学"}"""))!!
         assertTrue(p.subtitle.isEmpty())
     }
+
+    @Test
+    fun `xznjdm 优先于 xznj 解析出入学年份`() {
+        val p = StudentProfileParser.parse(
+            json("""{"data":{"xm":"测试同学","xznjdm":"2024","xznj":"2023级"}}"""),
+        )!!
+        assertEquals(2024, p.admissionYear)
+    }
+
+    @Test
+    fun `xznjdm 缺失或非法时用 xznj 提取四位年份`() {
+        val fallback = StudentProfileParser.parse(
+            json("""{"data":{"xm":"测试同学","xznjdm":"","xznj":"2024级"}}"""),
+        )!!
+        assertEquals(2024, fallback.admissionYear)
+
+        val weird = StudentProfileParser.parse(
+            json("""{"data":{"xm":"测试同学","xznjdm":"--","xznj":"2025-2026学年"}}"""),
+        )!!
+        assertEquals(2025, weird.admissionYear)
+    }
+
+    @Test
+    fun `非法或越界的入学年份解析为 null`() {
+        val p1 = StudentProfileParser.parse(json("""{"data":{"xm":"测试同学","xznj":"1999级"}}"""))!!
+        assertNull(p1.admissionYear)
+        val p2 = StudentProfileParser.parse(json("""{"data":{"xm":"测试同学","xznjdm":"20245"}}"""))!!
+        assertNull(p2.admissionYear)
+        val p3 = StudentProfileParser.parse(json("""{"data":{"xm":"测试同学"}}"""))!!
+        assertNull(p3.admissionYear)
+    }
+
+    @Test
+    fun `入学年份过滤只保留起始学年不早于入学年份的学期`() {
+        val terms = listOf("2023-2024-1", "2024-2025-1", "2024-2025-2", "2025-2026-1")
+        assertEquals(
+            listOf("2024-2025-1", "2024-2025-2", "2025-2026-1"),
+            filterTermsByAdmissionYear(terms, admissionYear = 2024, fallbackUsername = null),
+        )
+    }
+
+    @Test
+    fun `入学年份为空时降级取八位以上纯数字学号前四位`() {
+        assertEquals(
+            listOf("2024-2025-1"),
+            filterTermsByAdmissionYear(
+                listOf("2023-2024-1", "2024-2025-1"),
+                admissionYear = null,
+                fallbackUsername = "202400000001",
+            ),
+        )
+    }
+
+    @Test
+    fun `学号不是八位以上纯数字时不猜入学年份`() {
+        val terms = listOf("2023-2024-1", "2024-2025-1")
+        assertEquals(terms, filterTermsByAdmissionYear(terms, null, "2024"))
+        assertEquals(terms, filterTermsByAdmissionYear(terms, null, "abc20240001"))
+        // 非法年级降级到学号；学号也非法才回退原列表。
+        assertEquals(listOf("2024-2025-1"), filterTermsByAdmissionYear(terms, 1999, "202400000001"))
+        assertEquals(terms, filterTermsByAdmissionYear(terms, 1999, "abc"))
+    }
+
+    @Test
+    fun `过滤后为空或认不出年份时回退原列表`() {
+        val terms = listOf("2020-2021-1", "2021-2022-1")
+        assertEquals(terms, filterTermsByAdmissionYear(terms, 2024, null))
+        assertEquals(emptyList<String>(), filterTermsByAdmissionYear(emptyList(), 2024, null))
+        val custom = listOf("first-term", "2024-2025-1")
+        assertEquals(custom, filterTermsByAdmissionYear(custom, 2024, null))
+    }
 }

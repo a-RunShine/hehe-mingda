@@ -71,7 +71,7 @@ object LateCheckInRuntime {
         val store = store(appContext)
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!enabled) {
-            runCatching { LateCheckInAlarmPlanner.cancel(appContext) }
+            cancelScheduling(appContext)
             runCatching { ProbeForegroundService.stopLateClockIn(appContext) }
             store.saveConfig(config.copy(enabled = false))
             return SyncReport.Disabled
@@ -83,6 +83,19 @@ object LateCheckInRuntime {
             zoneId = zoneId,
             startNowIfDue = true,
         )
+    }
+
+    /**
+     * 晚打卡排程的**唯一成对取消入口**：闹钟与 WorkManager 兜底一起撤。
+     *
+     * 只碰晚打卡自己的排程，绝不动课堂值守；反过来课堂总开关的
+     * [edu.swun.aci.app.probe.RuntimeNotifications.disableAutoDutyScheduling]
+     * 也不会撤销晚打卡兜底任务。
+     */
+    fun cancelScheduling(context: Context) {
+        val appContext = context.applicationContext
+        runCatching { LateCheckInAlarmPlanner.cancel(appContext) }
+        runCatching { LateCheckInFallbackWorker.cancel(appContext) }
     }
 
     /**
@@ -223,11 +236,12 @@ object LateCheckInRuntime {
         val store = store(appContext)
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!config.enabled) {
-            LateCheckInAlarmPlanner.cancel(appContext)
+            cancelScheduling(appContext)
             return SyncReport.Disabled
         }
         val next = LateCheckInAlarmPlanner.nextFixedStartAt(now)
         val exactAlarmGranted = LateCheckInAlarmPlanner.scheduleFixedStart(appContext, next, zoneId)
+        enqueueFallback(appContext, now, zoneId)
         if (startNowIfDue && ServiceRuntimeLogic.shouldStartLateClockInNow(config.enabled, now)) {
             startService(appContext, manual = false)
             return SyncReport.StartedNow(exactAlarmGranted = exactAlarmGranted)
@@ -249,20 +263,77 @@ object LateCheckInRuntime {
         val store = store(appContext)
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!config.enabled) return
-        if (!ServiceRuntimeLogic.shouldStartLateClockInNow(config.enabled, now)) return
         val doneToday = runCatching {
             store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
         }.getOrDefault(false)
-        if (doneToday) return
-        if (ProbeForegroundService.activeServiceMode == LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN) {
-            return
+        val pollingActive = ProbeForegroundService.activeServiceMode ==
+            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
+        when (
+            LateCheckInFallbackPolicy.decideWake(
+                enabled = true,
+                now = now,
+                doneToday = doneToday,
+                pollingActive = pollingActive,
+            )
+        ) {
+            LateCheckInFallbackPolicy.WakeDecision.StartPolling -> syncSchedule(
+                context = appContext,
+                now = now,
+                zoneId = zoneId,
+                startNowIfDue = true,
+            )
+            LateCheckInFallbackPolicy.WakeDecision.ScheduleNext ->
+                // 窗外 / 已收工 / 正在轮询：只保底兜底任务在队，不额外拉服务。
+                enqueueFallback(appContext, now, zoneId)
+            LateCheckInFallbackPolicy.WakeDecision.Disabled -> Unit
         }
-        syncSchedule(
-            context = appContext,
+    }
+
+    /**
+     * WorkManager 兜底 / 早间同步 Worker 共用的「21:30–23:50 漏响补拉」入口。
+     *
+     * 开关开启且窗内、当日账本未 VERIFIED、当前没有晚打卡轮询时，先对齐下一次
+     * 21:30 闹钟，再立刻拉起晚打卡轮询；其余情况只对齐闹钟不改轮询状态。
+     * 不在这里入队兜底任务：Worker 自己执行时替换同名任务会打断当前任务，
+     * 下一次兜底由调用方（Worker）负责排。
+     *
+     * @return true = 已拉起晚打卡轮询
+     */
+    suspend fun reconcileMissedWindow(
+        context: Context,
+        now: LocalDateTime,
+        zoneId: ZoneId,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val store = store(appContext)
+        val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
+        if (!config.enabled) return false
+        val doneToday = runCatching {
+            store.loadLedger(now.toLocalDate())?.phase == ClockInPhase.VERIFIED
+        }.getOrDefault(false)
+        val pollingActive = ProbeForegroundService.activeServiceMode ==
+            LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
+        val decision = LateCheckInFallbackPolicy.decideWake(
+            enabled = config.enabled,
             now = now,
-            zoneId = zoneId,
-            startNowIfDue = true,
+            doneToday = doneToday,
+            pollingActive = pollingActive,
         )
+        if (decision == LateCheckInFallbackPolicy.WakeDecision.Disabled) return false
+        runCatching {
+            LateCheckInAlarmPlanner.scheduleFixedStart(
+                appContext,
+                LateCheckInAlarmPlanner.nextFixedStartAt(now),
+                zoneId,
+            )
+        }
+        if (decision != LateCheckInFallbackPolicy.WakeDecision.StartPolling) return false
+        RecentRunLogStore.append(
+            appContext,
+            "晚打卡漏响补拉：窗内未收工且未轮询，立刻拉起晚打卡轮询",
+        )
+        startService(appContext, manual = false)
+        return true
     }
 
     /**
@@ -281,7 +352,7 @@ object LateCheckInRuntime {
         val store = store(appContext)
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!config.enabled && !manual) {
-            LateCheckInAlarmPlanner.cancel(appContext)
+            cancelScheduling(appContext)
             return RunReport(null, null, "晚打卡已关闭，忽略定时唤醒")
         }
         val gateway = AndroidClockInGateway(appContext)
@@ -306,6 +377,7 @@ object LateCheckInRuntime {
                     LateCheckInAlarmPlanner.nextFixedStartAt(now),
                     zoneId,
                 )
+                enqueueFallback(appContext, now, zoneId)
             }
             RunReport(plan, outcome, describe(plan, outcome))
         } finally {
@@ -331,7 +403,7 @@ object LateCheckInRuntime {
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         val now = Clock.system().currentLocalDateTime()
         if (!config.enabled && !manual) {
-            LateCheckInAlarmPlanner.cancel(appContext)
+            cancelScheduling(appContext)
             return RunReport(null, null, "晚打卡已关闭，忽略定时唤醒")
         }
         val gateway = AndroidClockInGateway(appContext)
@@ -395,7 +467,7 @@ object LateCheckInRuntime {
         val store = store(appContext)
         val config = runCatching { store.loadConfig() }.getOrDefault(ClockInConfig())
         if (!config.enabled) {
-            LateCheckInAlarmPlanner.cancel(appContext)
+            cancelScheduling(appContext)
             return
         }
         val today = now.toLocalDate()
@@ -405,7 +477,7 @@ object LateCheckInRuntime {
         }.getOrDefault(false)
         when (ServiceRuntimeLogic.decideLateClockInBoot(config.enabled, now, doneToday)) {
             ServiceRuntimeLogic.LateClockInBootAction.Skip -> {
-                LateCheckInAlarmPlanner.cancel(appContext)
+                cancelScheduling(appContext)
             }
             ServiceRuntimeLogic.LateClockInBootAction.BootRetry -> {
                 LateCheckInAlarmPlanner.scheduleBootRetry(appContext, now.plusMinutes(1), zoneId)
@@ -417,6 +489,7 @@ object LateCheckInRuntime {
                     zoneId,
                 )
                 Log.i(TAG, "开机重排晚打卡：窗内未收工，1 分钟后补打")
+                enqueueFallback(appContext, now, zoneId)
             }
             ServiceRuntimeLogic.LateClockInBootAction.ScheduleNext -> {
                 LateCheckInAlarmPlanner.scheduleFixedStart(
@@ -424,6 +497,7 @@ object LateCheckInRuntime {
                     LateCheckInAlarmPlanner.nextFixedStartAt(now),
                     zoneId,
                 )
+                enqueueFallback(appContext, now, zoneId)
                 Log.i(TAG, "开机重排晚打卡：排下一次 21:30")
             }
         }
@@ -453,6 +527,18 @@ object LateCheckInRuntime {
     ) {
         val next = LateCheckInAlarmPolicy.nextFixedStart(enabled, now) ?: return
         runCatching { LateCheckInAlarmPlanner.scheduleFixedStart(context, next, zoneId) }
+        enqueueFallback(context, now, zoneId)
+    }
+
+    /** 入队唯一的 WorkManager 21:30 兜底任务（失败只留痕，不打断主流程）。 */
+    private fun enqueueFallback(context: Context, now: LocalDateTime, zoneId: ZoneId) {
+        runCatching { LateCheckInFallbackWorker.enqueue(context, now, zoneId) }
+            .onFailure { error ->
+                RecentRunLogStore.append(
+                    context,
+                    "晚打卡兜底任务入队失败：${error.javaClass.simpleName}",
+                )
+            }
     }
 
     private fun describe(plan: ClockInPlan?, outcome: ClockInOutcome?): String = when {

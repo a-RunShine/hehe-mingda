@@ -13,9 +13,14 @@ from guard_cases import GuardRule, assert_all_rules_red, run_rules
 
 REPO = Path(__file__).resolve().parent.parent
 MAIN_KT = REPO / "android" / "app" / "src" / "main" / "kotlin"
+CORE_CLOCKIN_KT = REPO / "android" / "core-clockin" / "src" / "main" / "kotlin"
+CORE_SIGNER_KT = REPO / "android" / "core-signer" / "src" / "main" / "kotlin"
 UI_PREFS_REL = "edu/swun/aci/app/ui/app/UiPreferences.kt"
 MAIN_ACTIVITY_REL = "edu/swun/aci/app/MainActivity.kt"
 LATE_ENTRY_REL = "edu/swun/aci/app/ui/clockin/LateCheckInEntry.kt"
+DUTY_CORE_REL = (
+    "android/core-clockin/src/main/kotlin/edu/swun/aci/clockin/DefaultLateCheckInDuty.kt"
+)
 
 UI_DIR_PREFIX = "edu/swun/aci/app/ui/"
 HEHE_WORDMARK_REL = "edu/swun/aci/app/ui/app/hehe/HeheWordmark.kt"
@@ -26,6 +31,12 @@ _VAR_DECL_RE = re.compile(r"^\s*var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILIN
 _LOCAL_SCOPE_RE = re.compile(r"\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*rememberCoroutineScope\s*\(")
 _TOPBAR_OR_HEADER_DECL_RE = re.compile(r"\bfun\s+([A-Za-z_][A-Za-z0-9_]*(?:TopBar|Header))\s*\(")
 COMMON_KT_REL = "edu/swun/aci/app/ui/app/Common.kt"
+# 核验 / 查询函数不得把异常吞成 null：必须用密封结果区分「无记录」与「查询出错」。
+CORE_GUARD_PREFIXES = (
+    "android/core-clockin/src/main/kotlin/",
+    "android/core-signer/src/main/kotlin/",
+)
+VERIFY_QUERY_FN_RE = re.compile(r"(?i)(verify|lookup|status|window)")
 # 仅允许确属卡片 / 浮层 / 列表段头 / 弹层的 *Header 函数，不允许页面级手写顶栏。
 HEADER_ALLOWLIST = frozenset({
     "AboutHeader",
@@ -47,6 +58,15 @@ def _load_main_sources() -> dict[str, str]:
         path.relative_to(MAIN_KT).as_posix(): path.read_text(encoding="utf-8")
         for path in sorted(MAIN_KT.rglob("*.kt"))
     }
+
+
+def _load_all_guard_sources() -> dict[str, str]:
+    """守门全量语料：app 相对路径 + 两个纯 JVM 核心模块的仓库相对路径。"""
+    sources = _load_main_sources()
+    for root in (CORE_CLOCKIN_KT, CORE_SIGNER_KT):
+        for path in sorted(root.rglob("*.kt")):
+            sources[path.relative_to(REPO).as_posix()] = path.read_text(encoding="utf-8")
+    return sources
 
 
 def _with_replacement(sources: dict[str, str], rel: str, old: str, new: str) -> dict[str, str]:
@@ -146,6 +166,88 @@ def ui_private_topbar_violations(sources: dict[str, str]) -> list[str]:
     return problems
 
 
+def _close_paren(code: str, open_index: int) -> int:
+    depth = 0
+    for idx in range(open_index, len(code)):
+        ch = code[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return len(code) - 1
+
+
+def _extract_braced(code: str, open_index: int) -> str:
+    depth = 0
+    for idx in range(open_index, len(code)):
+        ch = code[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return code[open_index : idx + 1]
+    return code[open_index:]
+
+
+def _kotlin_function_names_with_body(code: str) -> list[tuple[str, str]]:
+    """粗粒度提取 Kotlin 函数名与函数体，足以定位函数内部的 catch 块。"""
+    declarations = list(re.finditer(r"\bfun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", code))
+    functions: list[tuple[str, str]] = []
+    for index, match in enumerate(declarations):
+        open_paren = code.find("(", match.start())
+        close_paren = _close_paren(code, open_paren)
+        cursor = close_paren + 1
+        delimiter = None
+        while cursor < len(code):
+            ch = code[cursor]
+            if ch in "{=":
+                delimiter = ch
+                break
+            if ch == "\n":
+                # 没有函数体（接口 / abstract）的声明：到行尾就停。
+                break
+            cursor += 1
+        if delimiter is None:
+            continue
+        if delimiter == "{":
+            body = _extract_braced(code, cursor)
+        else:
+            next_start = declarations[index + 1].start() if index + 1 < len(declarations) else len(code)
+            body = code[cursor:next_start]
+        functions.append((match.group(1), body))
+    return functions
+
+
+def core_verify_catch_null_violations(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, raw in sorted(sources.items()):
+        if not rel.startswith(CORE_GUARD_PREFIXES):
+            continue
+        code = _strip_comments(raw)
+        for name, body in _kotlin_function_names_with_body(code):
+            if not VERIFY_QUERY_FN_RE.search(name):
+                continue
+            for catch in re.finditer(r"\bcatch\s*\(([^)]*)\)\s*\{", body):
+                if "Exception" not in catch.group(1):
+                    continue
+                brace = catch.end() - 1
+                catch_body = _extract_braced(body, brace)
+                content = catch_body[1:-1].strip()
+                returns_null = bool(re.search(r"\breturn\s+null\b", content))
+                bare_null = content == "null" or bool(
+                    re.search(r"(?:^|[;{}\n])\s*null\s*;?$", content)
+                )
+                if returns_null or bare_null:
+                    problems.append(
+                        f"{rel}: 核验/查询函数 {name} 在 catch ({catch.group(1).strip()}) "
+                        "中直接返回 null；请改用密封结果类区分「无记录」与「查询出错」"
+                    )
+    return problems
+
+
 def _bad_private_topbar_sample() -> dict[str, str]:
     sources = _load_main_sources()
     return _with_replacement(
@@ -192,6 +294,17 @@ def _bad_cancelled_sheet_scope_sample() -> dict[str, str]:
     )
 
 
+def _bad_verify_catch_null_sample() -> dict[str, str]:
+    return _with_replacement(
+        _load_all_guard_sources(),
+        DUTY_CORE_REL,
+        "    private suspend fun lookupWindow(today: LocalDate): WindowLookup = try {",
+        "    private suspend fun safeVerifyStub(): ClockInRecord? = "
+        "try { null } catch (e: Exception) { null }\n\n"
+        "    private suspend fun lookupWindow(today: LocalDate): WindowLookup = try {",
+    )
+
+
 RULES = [
     GuardRule(
         name="UiPreferences 不允许存在无读取点的死配置键",
@@ -217,11 +330,17 @@ RULES = [
         bad_sample=_bad_private_topbar_sample,
         expected="FooTopBar",
     ),
+    GuardRule(
+        name="core-clockin/core-signer 核验与查询函数禁止 catch Exception 直接返回 null",
+        check=core_verify_catch_null_violations,
+        bad_sample=_bad_verify_catch_null_sample,
+        expected="safeVerifyStub",
+    ),
 ]
 
 
 def test_real_sources_pass_retro_guardrails():
-    problems = run_rules(RULES, _load_main_sources())
+    problems = run_rules(RULES, _load_all_guard_sources())
     assert not problems, "\n".join(problems)
 
 

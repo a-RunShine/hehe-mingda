@@ -92,6 +92,26 @@ class MorningSyncWorker(
         val zoneId = ZoneId.systemDefault()
         RecentRunLogStore.append(applicationContext, "早间同步兜底任务开始（WorkManager）")
 
+        // 晚打卡独立于课堂总开关：早间同步 Worker 若恰好在 21:30–23:50 醒来
+        // （真机 21:35:06 补跑），顺手复用晚打卡同一入口补拉轮询。
+        try {
+            if (edu.swun.aci.app.clockin.LateCheckInRuntime.reconcileMissedWindow(
+                    applicationContext,
+                    now,
+                    zoneId,
+                )
+            ) {
+                RecentRunLogStore.append(applicationContext, "早间同步兜底：顺手拉起晚打卡轮询")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            RecentRunLogStore.append(
+                applicationContext,
+                "早间同步兜底检查晚打卡失败：" + error.javaClass.simpleName,
+            )
+        }
+
         // 自动值守总开关关闭：不碰 WebView、不拉接口，只把可能残留的闹钟清干净。
         val dutyEnabled = try {
             store.loadConfig().dutyEnabled

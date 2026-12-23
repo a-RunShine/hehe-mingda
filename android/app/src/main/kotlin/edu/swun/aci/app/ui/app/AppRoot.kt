@@ -380,6 +380,12 @@ fun AppRoot(
     },
     scoresLoaderAsync: (suspend (String) -> Readout<edu.swun.aci.campus.scores.ScoreBoard>)? = null,
     scoreTermsLoader: (suspend () -> List<edu.swun.aci.campus.scores.ScoreTerm>)? = null,
+    /** 全部学期学分汇总加载器；默认「没有数据」，由启动层接正方 JWXT 只读来源。 */
+    creditSummaryLoader: (suspend () -> Readout<edu.swun.aci.campus.scores.CreditSummary>)? = null,
+    /** 用户自设分类目标（本机持久化）。 */
+    creditTargets: Map<String, Double> = emptyMap(),
+    /** 保存 / 清空某分类目标；target 为 null 表示恢复默认。 */
+    onSetCreditTarget: (String, Double?) -> Unit = { _, _ -> },
     calendarBuildAsync: (suspend (edu.swun.aci.campus.calendar.CalendarQuery) ->
         Readout<edu.swun.aci.campus.calendar.CalendarBoard>)? = null,
     /** 「出分后提醒我」持久化的关注学期 id；空串 = 未关注。 */
@@ -1072,6 +1078,9 @@ fun AppRoot(
                                         selectedTermId = selectedTermId,
                                         load = scoresLoader,
                                         loadAsync = scoresLoaderAsync,
+                                        loadCreditsAsync = creditSummaryLoader,
+                                        creditTargets = creditTargets,
+                                        onSetCreditTarget = onSetCreditTarget,
                                         reloadSignal = scoresReloadSignal,
                                         onSelectTerm = { term -> selectedTermId = term.id },
                                         onAction = { kind ->

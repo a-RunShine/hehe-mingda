@@ -14,6 +14,8 @@ data class StudentProfile(
     val name: String,
     val studentId: String? = null,
     val className: String? = null,
+    /** 入学年份（`xznjdm` 优先、`xznj` 兜底，4 位如 2024）；解析不出就是 null。 */
+    val admissionYear: Int? = null,
 ) {
     /** 头像里那个字：姓名的第一个字（原型 `.ava` 就是取首字）。 */
     val initial: String get() = name.take(1)
@@ -50,6 +52,8 @@ object StudentProfileParser {
     private val NAME_KEYS = listOf("xm", "realName", "realname", "studentName")
     private val ID_KEYS = listOf("xh", "studentId", "studentNo")
     private val CLASS_KEYS = listOf("bjmc", "bjname", "className", "classname", "bj", "xzbj")
+    private val ADMISSION_YEAR_KEYS = listOf("xznjdm", "xznj")
+    private val ADMISSION_YEAR_RANGE = 2015..2035
 
     private const val MAX_NAME_LENGTH = 12
     private const val MAX_CLASS_LENGTH = 24
@@ -66,7 +70,19 @@ object StudentProfileParser {
             name = name,
             studentId = firstText(identity, ID_KEYS)?.let(::cleanId),
             className = firstText(identity, CLASS_KEYS)?.let(::cleanClass),
+            admissionYear = parseAdmissionYear(identity),
         )
+    }
+
+    /** 优先 `xznjdm`（4 位年份），为空/无效再试 `xznj`（如 `2024级` 提取 4 位年份）。 */
+    private fun parseAdmissionYear(identity: JsonObject): Int? {
+        for (key in ADMISSION_YEAR_KEYS) {
+            val raw = (identity[key] as? JsonPrimitive)?.content?.trim().orEmpty()
+            if (raw.isEmpty() || raw.equals("null", ignoreCase = true)) continue
+            val year = Regex("""(?<!\d)(\d{4})(?!\d)""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+            if (year != null && year in ADMISSION_YEAR_RANGE) return year
+        }
+        return null
     }
 
     /**
@@ -115,4 +131,42 @@ object StudentProfileParser {
         if (kept.equals("null", ignoreCase = true)) return null
         return kept
     }
+}
+
+/**
+ * 入学前学期过滤（全站统一口径）。
+ *
+ * - 年级优先取 [StudentProfile.admissionYear]；为空时降级取 8 位以上纯数字学号前 4 位
+ *   （合理范围 [2015, 2035]）。
+ * - 仅保留起始学年 `>= 入学年份` 的学期（`2024` 级保留 `2024-2025-1` 及之后）。
+ * - 解析不出合法年份，或过滤后为空时回退原列表，绝不误藏真实学期。
+ *
+ * 学期 id 形态为 `YYYY-YYYY-N`；其它形态按「解析不出起始学年」忽略，不参与裁剪。
+ */
+fun filterTermsByAdmissionYear(
+    terms: List<String>,
+    admissionYear: Int?,
+    fallbackUsername: String?,
+): List<String> {
+    val year = resolveAdmissionYear(admissionYear, fallbackUsername) ?: return terms
+    val kept = terms.filter { termId ->
+        // 非标准形态不参与裁剪：认不出起始学年就保留，避免误藏真实学期。
+        val start = termStartYear(termId) ?: return@filter true
+        start >= year
+    }
+    return kept.ifEmpty { terms }
+}
+
+/** 解析出合法入学年份；非法值视为没有。 */
+fun resolveAdmissionYear(admissionYear: Int?, fallbackUsername: String?): Int? {
+    if (admissionYear != null && admissionYear in 2015..2035) return admissionYear
+    val username = fallbackUsername?.trim().orEmpty()
+    if (username.length < 8 || !username.all { it.isDigit() }) return null
+    val candidate = username.take(4).toIntOrNull() ?: return null
+    return candidate.takeIf { it in 2015..2035 }
+}
+
+private fun termStartYear(termId: String): Int? {
+    val match = Regex("""^\s*(\d{4})-\d{4}-\d+\s*$""").matchEntire(termId) ?: return null
+    return match.groupValues[1].toIntOrNull()
 }

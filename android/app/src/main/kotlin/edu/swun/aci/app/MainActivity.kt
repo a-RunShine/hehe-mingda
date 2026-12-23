@@ -2064,6 +2064,18 @@ class MainActivity : ComponentActivity() {
             loader
         }
         // 全部学期学分汇总：走正方 JWXT 只读会话；加载器引用稳定，不随重组重发。
+        val examsLoader: suspend (String) -> edu.swun.aci.campus.exams.ExamFetch =
+            remember(applicationContext) {
+            val loader: suspend (String) -> edu.swun.aci.campus.exams.ExamFetch = { termId ->
+                val source = edu.swun.aci.app.data.JwxtExamSource(
+                    session = edu.swun.aci.app.web.JwxtCampusSession(),
+                )
+                withContext(Dispatchers.IO) {
+                    source.loadTerm(termId)
+                }
+            }
+            loader
+        }
         val creditSummaryLoader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> =
             remember(applicationContext) {
             val loader: suspend () -> edu.swun.aci.campus.Readout<edu.swun.aci.campus.scores.CreditSummary> = {
@@ -2235,6 +2247,7 @@ class MainActivity : ComponentActivity() {
             // 加载器引用必须稳定：宿主每次重组都新建 lambda 会让 ScoresScreen / CalendarScreen
             // 重置 asyncReadout，闪回「暂未同步」并重发请求。
             scoreTermsLoader = scoreTermsLoader,
+            examsLoader = examsLoader,
             scoresLoaderAsync = scoresLoaderAsync,
             creditSummaryLoader = creditSummaryLoader,
             creditTargets = creditTargetsState,

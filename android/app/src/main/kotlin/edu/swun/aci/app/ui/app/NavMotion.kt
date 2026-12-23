@@ -143,6 +143,7 @@ sealed interface SecondaryPage {
         SCORES("成绩查询"),
         CALENDAR("校历"),
         ECARD("一卡通"),
+        EXAMS("期末考试"),
         ;
 
         override val rootBackLabel: String

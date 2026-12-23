@@ -152,13 +152,14 @@ data class HomeDutyProjection(
     val layout: HomeDutyLayout,
 )
 
-/** 五个图标坞的固定顺序与身份。 */
+/** 六个图标坞的固定顺序与身份（对称 2×3）。 */
 enum class DockId {
     BUS,
     ROOMS,
     SCORES,
     CALENDAR,
     CARD,
+    EXAMS,
 }
 
 data class HomeDockFacts(

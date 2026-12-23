@@ -20,6 +20,7 @@ object HomeQuickDock {
         DockId.SCORES,
         DockId.CALENDAR,
         DockId.CARD,
+        DockId.EXAMS,
     )
 
     fun project(facts: HomeDockFacts): List<HomeDockItem> = ORDER.map { id ->
@@ -48,6 +49,13 @@ object HomeQuickDock {
                 id = id,
                 label = "一卡通",
                 subtitle = "查余额",
+                enabled = true,
+                fetches = false,
+            )
+            DockId.EXAMS -> HomeDockItem(
+                id = id,
+                label = "期末考试",
+                subtitle = "看安排",
                 enabled = true,
                 fetches = false,
             )

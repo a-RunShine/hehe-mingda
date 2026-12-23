@@ -105,6 +105,14 @@
 - `android/core-signer/.../signer/LoginTransaction.kt`：登录落地事务顺序与回滚（#186）。
 - `android/core-signer/.../signer/WindowSession.kt`：窗口值守会话（预热心跳 → 轮询 → 续锁 → 收口，`WindowSessionTest`）；`android/app/.../probe/ProbeForegroundService.kt` 的 `runWindow` 只做平台 adapter。
 
+## 应用内更新
+
+| 关心什么 | 先看 |
+|---|---|
+| 更新清单模型与解析、检查编排、下载与安装、APK 校验 | `android/app/.../update/UpdateManifest.kt`、`UpdateChecker.kt`、`InAppApkUpdater.kt`、`ApkUpdateVerifier.kt` |
+| 发布清单生成脚本 | `scripts/release_manifest.py` |
+| 对应单测 | `android/app/src/test/.../update/UpdateManifestParserTest.kt`、`ApkUpdateVerifierTest.kt`、`tests/test_android_version.py` |
+
 ## 守门与对拍
 
 | 关心什么 | 先看 |

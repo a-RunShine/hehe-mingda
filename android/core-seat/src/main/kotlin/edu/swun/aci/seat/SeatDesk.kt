@@ -24,6 +24,39 @@ sealed interface SeatPreviewResult {
     data class QueryFailed(val message: String) : SeatPreviewResult
 }
 
+/** 今天找座查询的显式结果。 */
+sealed interface SeatTodayQueryOutcome {
+    data class Evaluated(val result: TodaySearchResult) : SeatTodayQueryOutcome
+    data class SessionRequired(val state: SeatSessionState, val detail: String?) : SeatTodayQueryOutcome
+    data class CorruptPreferences(val reason: String) : SeatTodayQueryOutcome
+    data class Failed(val message: String) : SeatTodayQueryOutcome
+}
+
+/** 明天预约方案预览的显式结果（只读，不提交）。 */
+sealed interface SeatReservationQueryOutcome {
+    data class Planned(
+        val plan: DayPlan,
+        val chosen: SeatKey,
+        val fullCover: Boolean,
+        val runStartMinute: Int,
+        val runEndMinute: Int,
+        val unknownAreas: List<AreaDayAvailability.Unknown>,
+        val existingReservedCount: Int,
+        val remainingQuota: Int,
+    ) : SeatReservationQueryOutcome
+
+    data class NoUsableSeat(
+        val date: LocalDate,
+        val studyPeriod: StudyPeriod,
+        val reason: NoSeatReason,
+        val unknownAreas: List<AreaDayAvailability.Unknown> = emptyList(),
+    ) : SeatReservationQueryOutcome
+
+    data class Invalid(val errors: List<SeatPreferenceError>) : SeatReservationQueryOutcome
+    data class SessionRequired(val state: SeatSessionState, val detail: String?) : SeatReservationQueryOutcome
+    data class QueryFailed(val message: String) : SeatReservationQueryOutcome
+}
+
 /** 页面读取「最近一次预约执行结果」的结果：严格区分缺失与损坏。 */
 sealed interface SeatTodayResult {
     data object Missing : SeatTodayResult
@@ -71,6 +104,22 @@ interface SeatDesk {
      */
     suspend fun previewPlan(date: LocalDate? = null): SeatPreviewResult
 
+    /** 今天找座：五区整房批量查询 + 从指定起点算连续可坐（只读，不下单）。 */
+    suspend fun queryToday(request: TodayQueryRequest): SeatTodayQueryOutcome
+
+    /** 明天预约方案预览：五区共用全局有序候选，只读，不提交。 */
+    suspend fun planReservation(
+        date: LocalDate,
+        studyPeriod: StudyPeriod,
+        candidates: List<SeatKey>,
+    ): SeatReservationQueryOutcome
+
+    /** 用户确认后的提交入口：与自动预约共用并发锁、账本与逐段提交状态机。 */
+    suspend fun submitConfirmedPlan(
+        plan: DayPlan,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): BookingRunOutcome = BookingRunOutcome.NeedsHuman("当前不支持确认提交")
+
     /** 超星登录页入口地址（直接打开阅览室选座页，未登录时由站点引导到学校统一认证）。 */
     fun loginEntryUrl(): String
 
@@ -102,12 +151,14 @@ interface SeatDesk {
  * @param room 首期阅览室（模型保留通用 id / 名称）
  */
 class DefaultSeatDesk(
-    preferencesPort: SeatPreferencesPort,
+    private val preferencesPort: SeatPreferencesPort,
     private val readPort: SeatReadPort,
     private val session: ChaoxingSessionPort,
-    ledgerPort: SeatLedgerPort,
+    private val ledgerPort: SeatLedgerPort,
     private val clock: () -> LocalDateTime = { LocalDateTime.now() },
     private val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
+    private val writePort: SeatWritePort? = null,
+    private val notifier: SeatNotifier = SeatNotifier { },
 ) : SeatDesk {
 
     private val store = SeatPreferencesStore(preferencesPort)
@@ -209,6 +260,126 @@ class DefaultSeatDesk(
             is SeatReadResult.BusinessError -> SeatPreviewResult.QueryFailed(result.message)
             is SeatReadResult.TransportFailed -> SeatPreviewResult.QueryFailed(result.message)
         }
+    }
+
+    override suspend fun queryToday(request: TodayQueryRequest): SeatTodayQueryOutcome {
+        val preferences = when (val load = store.load()) {
+            is SeatPreferencesLoad.Loaded -> load.preferences
+            SeatPreferencesLoad.Missing -> SeatPreferences.DEFAULT
+            is SeatPreferencesLoad.Corrupt -> return SeatTodayQueryOutcome.CorruptPreferences(load.reason)
+        }
+        if (!session.hasCookie()) {
+            return SeatTodayQueryOutcome.SessionRequired(
+                SeatSessionState.NOT_LOGGED_IN,
+                "还没有登录超星，请先点「登录超星」完成学校统一认证",
+            )
+        }
+        val areas = request.areaIds.distinct().mapNotNull { SeatAreas.byIdOrNull(it) }
+        val availabilities = mutableListOf<AreaDayAvailability>()
+        for (area in areas) {
+            val result = readPort.readAreaDay(SeatAreaDayRequest(area.roomId, request.date))
+            availabilities += when (result) {
+                is RoomDayReadResult.Known -> result.availability
+                is RoomDayReadResult.Unknown -> result.availability
+            }
+        }
+        if (availabilities.isNotEmpty() && availabilities.all { it is AreaDayAvailability.Unknown }) {
+            val firstSession = availabilities.filterIsInstance<AreaDayAvailability.Unknown>()
+                .firstOrNull { it.reason == AreaUnknownReason.SESSION_EXPIRED }
+            if (firstSession != null) {
+                return SeatTodayQueryOutcome.SessionRequired(SeatSessionState.EXPIRED, firstSession.detail)
+            }
+        }
+        val existingReserved = when (val load = ledger.load(request.date)) {
+            is SeatLedgerLoad.Corrupt -> return SeatTodayQueryOutcome.Failed("预约账本损坏：${load.reason}")
+            SeatLedgerLoad.Missing -> 0
+            is SeatLedgerLoad.Loaded -> load.record.segments.count { it.status.countsTowardsQuota }
+        }
+        val favorites = request.favoriteKeys + preferences.resolvedCandidates().toSet()
+        return SeatTodayQueryOutcome.Evaluated(
+            SeatFiveAreaPlanner.planToday(
+                request = request.copy(favoriteKeys = favorites),
+                availabilities = availabilities,
+                existingReservedCount = existingReserved,
+            ),
+        )
+    }
+
+    override suspend fun planReservation(
+        date: LocalDate,
+        studyPeriod: StudyPeriod,
+        candidates: List<SeatKey>,
+    ): SeatReservationQueryOutcome {
+        if (!session.hasCookie()) {
+            return SeatReservationQueryOutcome.SessionRequired(
+                SeatSessionState.NOT_LOGGED_IN,
+                "还没有登录超星，请先点「登录超星」完成学校统一认证",
+            )
+        }
+        val roomIds = candidates.map { it.roomId }.distinct()
+        val availabilities = mutableListOf<AreaDayAvailability>()
+        for (roomId in roomIds) {
+            val result = readPort.readAreaDay(SeatAreaDayRequest(roomId, date))
+            availabilities += when (result) {
+                is RoomDayReadResult.Known -> result.availability
+                is RoomDayReadResult.Unknown -> result.availability
+            }
+        }
+        if (availabilities.isNotEmpty() && availabilities.all { it is AreaDayAvailability.Unknown }) {
+            val firstSession = availabilities.filterIsInstance<AreaDayAvailability.Unknown>()
+                .firstOrNull { it.reason == AreaUnknownReason.SESSION_EXPIRED }
+            if (firstSession != null) {
+                return SeatReservationQueryOutcome.SessionRequired(SeatSessionState.EXPIRED, firstSession.detail)
+            }
+            val message = availabilities.filterIsInstance<AreaDayAvailability.Unknown>()
+                .joinToString("；") { it.detail ?: it.reason.label }
+            return SeatReservationQueryOutcome.QueryFailed(message.ifBlank { "余座查询失败" })
+        }
+        val existingReserved = when (val load = ledger.load(date)) {
+            is SeatLedgerLoad.Corrupt -> return SeatReservationQueryOutcome.QueryFailed("预约账本损坏：${load.reason}")
+            SeatLedgerLoad.Missing -> 0
+            is SeatLedgerLoad.Loaded -> load.record.segments.count { it.status.countsTowardsQuota }
+        }
+        return when (
+            val outcome = SeatFiveAreaPlanner.planReservation(
+                date = date,
+                studyPeriod = studyPeriod,
+                candidates = candidates,
+                availabilities = availabilities,
+                existingReservedCount = existingReserved,
+            )
+        ) {
+            is ReservationPlanOutcome.Planned -> SeatReservationQueryOutcome.Planned(
+                plan = outcome.plan,
+                chosen = outcome.chosen,
+                fullCover = outcome.fullCover,
+                runStartMinute = outcome.runStartMinute,
+                runEndMinute = outcome.runEndMinute,
+                unknownAreas = outcome.unknownAreas,
+                existingReservedCount = outcome.existingReservedCount,
+                remainingQuota = outcome.remainingQuota,
+            )
+            is ReservationPlanOutcome.NoUsableSeat -> SeatReservationQueryOutcome.NoUsableSeat(
+                outcome.date,
+                outcome.studyPeriod,
+                outcome.reason,
+                outcome.unknownAreas,
+            )
+            is ReservationPlanOutcome.Invalid -> SeatReservationQueryOutcome.Invalid(outcome.errors)
+        }
+    }
+
+    override suspend fun submitConfirmedPlan(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
+        val write = writePort ?: return BookingRunOutcome.NeedsHuman("当前没有可用的预约提交通道")
+        val automation = DefaultSeatAutomation(
+            preferencesPort = preferencesPort,
+            readPort = readPort,
+            writePort = write,
+            ledgerPort = ledgerPort,
+            notifier = notifier,
+            clock = { now },
+        )
+        return automation.submitConfirmedPlan(plan, now)
     }
 
     private suspend fun probeSession(): SeatSessionCheck {

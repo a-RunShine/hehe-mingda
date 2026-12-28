@@ -121,6 +121,173 @@ internal object SeatJsonParser {
         return Envelope.Ok
     }
 
+    sealed interface RoomInfoParse {
+        data class Ok(val availability: AreaDayAvailability.Known) : RoomInfoParse
+        data class SessionExpired(val message: String) : RoomInfoParse
+        data class BusinessError(val code: String?, val message: String) : RoomInfoParse
+        data class Unknown(val reason: AreaUnknownReason, val detail: String) : RoomInfoParse
+    }
+
+    /**
+     * 解析整间阅览室当天占用（`POST /data/apps/seat/room/info`，`queryReserve=true`）。
+     *
+     * 成功必须同时具备：`data.seatRoom`（`isOpen` / 容量与注册表一致）、`data.seatConfig`、
+     * `data.groupedReservesMap`（对象；空对象表示当天无预约记录）。响应缺字段、日期不符、
+     * 暂停 / 特殊规则非空或座位条目坏掉，一律返回 [RoomInfoParse.Unknown]，
+     * 绝不补成空占用。
+     */
+    fun parseRoomInfo(
+        body: String,
+        roomId: Int,
+        date: LocalDate,
+        zone: ZoneId = SeatRules.SHANGHAI_ZONE,
+        fetchedAt: java.time.LocalDateTime? = null,
+    ): RoomInfoParse {
+        when (val env = classify(body)) {
+            is Envelope.SessionExpired -> return RoomInfoParse.SessionExpired(env.message)
+            is Envelope.BusinessError -> return RoomInfoParse.BusinessError(env.code, env.message)
+            Envelope.Ok -> Unit
+        }
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应不是有效的 JSON")
+        val data = (root as? JsonObject)?.get("data") as? JsonObject
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 data")
+        val area = SeatAreas.byRoomIdOrNull(roomId)
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "未知阅览室 $roomId")
+        val seatRoom = data["seatRoom"] as? JsonObject
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 seatRoom")
+        val seatConfig = data["seatConfig"] as? JsonObject
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 seatConfig")
+
+        val dayText = firstString(seatRoom, listOf("day", "toDay", "date"))
+            ?: firstString(data, listOf("day", "toDay", "date"))
+        if (dayText != null && dayText.take(10) != date.toString()) {
+            return RoomInfoParse.Unknown(AreaUnknownReason.DATE_MISMATCH, "响应日期 $dayText 与请求 $date 不一致")
+        }
+
+        val isOpenRaw = firstString(seatRoom, listOf("isOpen")) ?: firstString(data, listOf("isOpen"))
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 isOpen")
+        val isOpen = isOpenRaw.toIntOrNull()
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "isOpen 无法解析")
+        val capacity = firstString(seatRoom, listOf("capacity", "seatCount"))?.toIntOrNull()
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 capacity")
+        if (capacity != area.capacity) {
+            return RoomInfoParse.Unknown(
+                AreaUnknownReason.MISSING_FIELD,
+                "响应容量 $capacity 与注册表 ${area.capacity} 不一致",
+            )
+        }
+        for (key in listOf("seatIntervalMap", "seatPauseDate", "seatSpecialTime")) {
+            if (hasNonEmptyValue(data[key]) || hasNonEmptyValue(seatRoom[key])) {
+                return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "暂停/特殊规则尚未支持：$key")
+            }
+        }
+
+        val unusable = mutableSetOf<String>()
+        val attributes = data["seatAttributes"]
+        if (attributes is JsonArray) {
+            for (element in attributes) {
+                val obj = element as? JsonObject ?: continue
+                val seat = firstString(obj, SEAT_KEYS)?.let { SeatNumbers.normalizeOrNull(it) } ?: continue
+                if (!area.isValidSeat(seat)) {
+                    return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "座位属性座位号越界：$seat")
+                }
+                val reserve = firstString(obj, listOf("isReserve", "reserve"))
+                if (reserve == "0" || reserve.equals("false", ignoreCase = true)) unusable += seat
+            }
+        } else if (attributes != null && attributes !is JsonNull) {
+            return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "seatAttributes 形状无法识别")
+        }
+
+        val usedMapElement = data["groupedReservesMap"]
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 groupedReservesMap")
+        if (usedMapElement is JsonNull) {
+            return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "groupedReservesMap 为 null")
+        }
+        val usedMapObj = usedMapElement as? JsonObject
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "groupedReservesMap 不是对象")
+        val seatUsed = linkedMapOf<String, List<MinuteRange>>()
+        for ((rawSeat, value) in usedMapObj) {
+            val seat = SeatNumbers.normalizeOrNull(rawSeat)
+                ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "占用表座位号无法解析：$rawSeat")
+            if (!area.isValidSeat(seat)) {
+                return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "占用表座位号越界：$seat")
+            }
+            if (value is JsonNull) continue
+            val ranges = mutableListOf<MinuteRange>()
+            val items = value as? JsonArray
+                ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "座位 $seat 的占用不是数组")
+            for (entry in items) {
+                val obj = entry as? JsonObject
+                    ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "座位 $seat 的占用项不是对象")
+                val startRaw = firstString(obj, listOf("startTime", "start"))
+                    ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "座位 $seat 的占用缺少 startTime")
+                val endRaw = firstString(obj, listOf("endTime", "end"))
+                    ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "座位 $seat 的占用缺少 endTime")
+                val startMs = startRaw.toLongOrNull()
+                val endMs = endRaw.toLongOrNull()
+                if (startMs != null && endMs != null && startMs >= EPOCH_MS_THRESHOLD && endMs >= EPOCH_MS_THRESHOLD) {
+                    addEpochRange(ranges, startMs, endMs, date, zone)
+                } else {
+                    val pair = resolveRange(startRaw, endRaw)
+                        ?: return RoomInfoParse.Unknown(
+                            AreaUnknownReason.MISSING_FIELD,
+                            "座位 $seat 的占用时间无法解析",
+                        )
+                    addRange(ranges, pair.first, pair.second)
+                }
+            }
+            if (ranges.isNotEmpty()) {
+                seatUsed[seat] = normalizeRanges(ranges)
+            }
+        }
+
+        val openMinute = parseOpenClose(data, seatRoom, seatConfig, listOf("openTime", "startTime", "openMinute"))
+            ?: SeatRules.DEFAULT_OPEN_MINUTE
+        val closeMinute = parseOpenClose(data, seatRoom, seatConfig, listOf("closeTime", "endTime", "closeMinute"))
+            ?: SeatRules.DEFAULT_CLOSE_MINUTE
+        val safeOpen = openMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY)
+        val safeClose = closeMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY)
+        if (safeOpen >= safeClose) {
+            return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "开放时间无效")
+        }
+
+        return RoomInfoParse.Ok(
+            AreaDayAvailability.Known(
+                areaId = area.id,
+                date = date,
+                roomId = roomId,
+                seatUsed = seatUsed,
+                unusableSeats = unusable,
+                closed = isOpen == 1,
+                openMinute = safeOpen,
+                closeMinute = safeClose,
+                fetchedAt = fetchedAt,
+            ),
+        )
+    }
+
+    private fun hasNonEmptyValue(element: JsonElement?): Boolean = when (element) {
+        null, is JsonNull -> false
+        is JsonObject -> element.isNotEmpty()
+        is JsonArray -> element.isNotEmpty()
+        is JsonPrimitive -> {
+            val text = element.contentOrNull?.trim().orEmpty()
+            text.isNotEmpty() && text != "0" && !text.equals("false", ignoreCase = true)
+        }
+    }
+
+    private fun parseOpenClose(
+        data: JsonObject,
+        seatRoom: JsonObject,
+        seatConfig: JsonObject,
+        keys: List<String>,
+    ): Int? {
+        val raw = firstString(data, keys) ?: firstString(seatRoom, keys) ?: firstString(seatConfig, keys)
+            ?: return null
+        return parseTimeToMinute(raw)
+    }
+
     /**
      * 解析单个座位的已占用时间段（`getusedtimes` 响应）。
      *
@@ -209,9 +376,11 @@ internal object SeatJsonParser {
         val status = parseReservationStatus(
             firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus")),
         )
+        val roomId = firstString(obj, listOf("roomId", "room_id", "roomid"))?.toIntOrNull()
         return SeatReservationRecord(
             reserveId = id,
             seat = seat,
+            roomId = roomId,
             startMinute = startMinute,
             endMinute = endMinute,
             date = entryDate,

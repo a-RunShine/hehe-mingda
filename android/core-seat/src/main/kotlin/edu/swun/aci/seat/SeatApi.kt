@@ -45,6 +45,8 @@ data class SeatReservationRecord(
      * 字段缺失或无法识别时保持 null，由签到 / 签退核验保守地判为「无法确认」。
      */
     val status: Int? = null,
+    /** 阅览室 roomId；响应缺字段为 null，匹配时仍按座位号 + 时间保守比对。 */
+    val roomId: Int? = null,
 ) {
     /** 这条记录是否足以与某个预约段比对（座位号与起止时间都必须可解析）。 */
     val isUsableForMatch: Boolean
@@ -75,6 +77,7 @@ data class SeatReservationRecord(
     fun matches(segment: ReservationSegment): Boolean {
         if (!isUsableForMatch) return false
         if (date != null && date != segment.date) return false
+        if (roomId != null && roomId != segment.room.id) return false
         val recordSeat = SeatNumbers.normalizeOrNull(seat.orEmpty()) ?: seat.orEmpty().trim()
         if (recordSeat != segment.seat) return false
         val start = startMinute ?: return false
@@ -115,6 +118,74 @@ sealed interface SeatReservationsResult {
  */
 interface SeatReadPort {
     suspend fun readDay(request: SeatDayRequest): SeatReadResult
+
+    /**
+     * 整间阅览室单日可用性（五区批量路径）。真实适配器走 `room/info` 的
+     * `groupedReservesMap`；默认实现退回逐座 [readDay]，只供旧测试假实现兼容。
+     */
+    suspend fun readAreaDay(request: SeatAreaDayRequest): RoomDayReadResult {
+        val area = SeatAreas.byRoomIdOrNull(request.roomId) ?: return RoomDayReadResult.Unknown(
+            AreaDayAvailability.Unknown(
+                areaId = "room-${request.roomId}",
+                date = request.date,
+                reason = AreaUnknownReason.UNSUPPORTED,
+                detail = "未知阅览室 ${request.roomId}",
+            ),
+        )
+        val seats = area.seatNumbers
+        return when (val result = readDay(SeatDayRequest(request.roomId, request.date, seats))) {
+            is SeatReadResult.SessionExpired -> RoomDayReadResult.Unknown(
+                AreaDayAvailability.Unknown(area.id, request.date, AreaUnknownReason.SESSION_EXPIRED, result.message),
+            )
+            is SeatReadResult.BusinessError -> RoomDayReadResult.Unknown(
+                AreaDayAvailability.Unknown(area.id, request.date, AreaUnknownReason.BUSINESS_ERROR, result.message),
+            )
+            is SeatReadResult.TransportFailed -> RoomDayReadResult.Unknown(
+                AreaDayAvailability.Unknown(area.id, request.date, AreaUnknownReason.TRANSPORT_FAILED, result.message),
+            )
+            is SeatReadResult.Success -> {
+                val bySeat = result.availabilities.associateBy { it.seat }
+                if (seats.any { it !in bySeat }) {
+                    RoomDayReadResult.Unknown(
+                        AreaDayAvailability.Unknown(
+                            area.id,
+                            request.date,
+                            AreaUnknownReason.MISSING_FIELD,
+                            "批量查询结果缺少部分座位",
+                        ),
+                    )
+                } else {
+                    val used = mutableMapOf<String, List<MinuteRange>>()
+                    for (seat in seats) {
+                        val available = bySeat.getValue(seat).availableSlotIndices
+                        val ranges = mutableListOf<MinuteRange>()
+                        var start: Int? = null
+                        for (slot in 0..SeatRules.SLOT_COUNT) {
+                            val blocked = slot < SeatRules.SLOT_COUNT && slot !in available
+                            if (blocked) {
+                                if (start == null) start = slot
+                            } else if (start != null) {
+                                ranges += MinuteRange(
+                                    SeatRules.slotStartMinute(start),
+                                    SeatRules.slotStartMinute(slot),
+                                )
+                                start = null
+                            }
+                        }
+                        if (ranges.isNotEmpty()) used[seat] = ranges
+                    }
+                    RoomDayReadResult.Known(
+                        AreaDayAvailability.Known(
+                            areaId = area.id,
+                            date = request.date,
+                            roomId = request.roomId,
+                            seatUsed = used,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 
     /** 查询某日「我的预约」列表；真实契约见 [ChaoxingSeatEndpoints.reserveListUrl]。 */
     suspend fun myReservations(date: LocalDate): SeatReservationsResult
@@ -157,12 +228,20 @@ interface SeatAutomation {
     /** 执行一轮 18:00 自动预约；可重复调用，由账本保证不重复提交。 */
     suspend fun runBooking(now: java.time.LocalDateTime): BookingRunOutcome
 
+    /** 用户确认的今天方案提交；与自动预约共用并发锁与账本，不再重复提交。 */
+    suspend fun submitConfirmedPlan(
+        plan: DayPlan,
+        now: java.time.LocalDateTime,
+    ): BookingRunOutcome = BookingRunOutcome.NeedsHuman("当前不支持确认提交")
+
     /** 推进签到 / 签退状态到当前时刻：窗口内执行、核验、重试、记错过与通知。 */
     suspend fun advanceAttendance(now: java.time.LocalDateTime): AttendanceRunOutcome
 }
 
 /** 一轮自动预约的结果。 */
 sealed interface BookingRunOutcome {
+    /** 已有一次预约提交正在进行：不排队、不重复提交。 */
+    data object AlreadyRunning : BookingRunOutcome
     data class Planned(val date: java.time.LocalDate, val plan: DayPlan) : BookingRunOutcome
     data class Disabled(val date: java.time.LocalDate) : BookingRunOutcome
     data class NoSeat(val date: java.time.LocalDate, val reason: NoSeatReason) : BookingRunOutcome

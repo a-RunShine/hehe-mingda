@@ -46,6 +46,10 @@ object SeatRules {
 
     const val MINUTES_PER_DAY: Int = 24 * 60
 
+    /** 默认开放区间（原型 / 现有选座页可选的半小时格）：08:00–22:30；响应有开放区间时以响应为准。 */
+    const val DEFAULT_OPEN_MINUTE: Int = 8 * 60
+    const val DEFAULT_CLOSE_MINUTE: Int = 22 * 60 + 30
+
     /** 首期唯一支持的阅览室：南馆 2F-B，区域编号 12611。 */
     const val FIRST_ROOM_ID: Int = 12611
     const val FIRST_ROOM_NAME: String = "南馆 2F-B"

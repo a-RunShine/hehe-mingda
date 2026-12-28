@@ -335,7 +335,7 @@ class MainActivity : ComponentActivity() {
     /** 非 null = 正在全屏登录页；值是这一次要打开的入口地址。 */
     private var fullScreenEntry by mutableStateOf<String?>(null)
 
-    private var seatStatusState by mutableStateOf(edu.swun.aci.app.ui.app.MeSeatFact.UNKNOWN)
+    private var seatStatusState by mutableStateOf(edu.swun.aci.app.ui.app.MeSeatFact.UNKNOWN); private var seatSummaryTick by mutableIntStateOf(0)
 
     /**
      * 日志刷新信号。
@@ -2000,8 +2000,8 @@ class MainActivity : ComponentActivity() {
             afterMinutes = configState.afterMinutes,
             wakeLeadMinutes = configState.wakeLeadMinutes,
             unmatchedLocations = semesterUnmatchedLocations(),
-            signFailures = signFailuresState,
-            signFailuresLoaded = signFailuresLoaded,
+            signFailures = signFailuresState, signFailuresLoaded = signFailuresLoaded,
+            seatSummaries = run { seatSummaryTick; edu.swun.aci.app.seat.SeatRuntime.homeSummaries(applicationContext) },
         )
         val ui = edu.swun.aci.app.ui.app.AppUiState(
                 onboarded = onboardedState,
@@ -3151,7 +3151,7 @@ class MainActivity : ComponentActivity() {
     ) {
         when (sub) {
             MeSub.GUARD -> GuardSubContent(debugBuild = debugBuild)
-            MeSub.SEAT -> edu.swun.aci.app.ui.seat.SeatSubContent(onSessionChanged = { seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.onSessionState(it) })
+            MeSub.SEAT -> edu.swun.aci.app.ui.seat.SeatSubContent(onSessionChanged = { seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.onSessionState(it) }, onBookingsChanged = { seatSummaryTick++ })
             MeSub.ACCOUNT -> AccountStatusSubContent(ui)
             MeSub.PERMS -> PermsSubContent()
             MeSub.SIM -> SimSubContent()

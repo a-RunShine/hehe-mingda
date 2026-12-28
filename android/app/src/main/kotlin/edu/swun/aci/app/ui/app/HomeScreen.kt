@@ -205,6 +205,8 @@ data class HomeState(
      * 只搬事实：过滤、计数、文案与按钮全部交给 [SignFailureProjector]。
      */
     val signFailures: List<SignFailure> = emptyList(),
+    /** 首页「图书馆」快捷入口的已确认预约摘要（只含已订时段）。 */
+    val seatSummaries: List<SeatHomeSummary> = emptyList(),
     /**
      * 失败事实是否至少成功读过一次（#224）。深链到达时用它区分「真的没有失败」和
      * 「还没读完」——否则会把一次尚未加载误报成「已补签成功」。
@@ -276,6 +278,8 @@ fun HomeScreen(
     onRefreshClockInHome: () -> Unit = {},
     /** 晚打卡半卡「去验证」：走一次人工登录。 */
     onOpenClockInVerify: () -> Unit = {},
+    /** 首页快捷入口：打开图书馆座位页（返回首页）。 */
+    onOpenSeat: () -> Unit = {},
     /** 六图标坞入口：进入对应二级页。 */
     onOpenBus: () -> Unit = {},
     onOpenEmptyRooms: () -> Unit = {},
@@ -441,6 +445,11 @@ fun HomeScreen(
         )
 
         Spacer(Modifier.height(14.dp))
+        HomeSeatEntry(
+            summaries = state.seatSummaries,
+            onOpen = onOpenSeat,
+        )
+        Spacer(Modifier.height(10.dp))
         CampusDock(
             items = HomeQuickDock.project(state.dock),
             onOpenBus = onOpenBus,
@@ -636,6 +645,92 @@ private fun DutyHalf(
             style = NoPadTextStyle,
             modifier = Modifier.height(bottomLineHeightDp.dp),
         )
+    }
+}
+
+/** 首页图书馆快捷入口：直达五区选座；有已确认预约时显示日期、区域、座号与已订时段。 */
+@Composable
+private fun HomeSeatEntry(
+    summaries: List<SeatHomeSummary>,
+    onOpen: () -> Unit,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .cardShadowLayered(10.dp)
+            .clip(shape)
+            .background(AppColors.Card)
+            .border(1.dp, AppColors.CardLine, shape)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.PrimarySoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                LineSvgIcon(
+                    pathData = LineIcons.DOOR,
+                    color = AppColors.PrimaryInk,
+                    size = 17.dp,
+                    strokeWidth = 1.6.dp,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "图书馆 · 五区选座",
+                    color = AppColors.Ink,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = NoPadTextStyle,
+                )
+                Text(
+                    if (summaries.isEmpty()) "今天找座 / 明天预约" else "查看地图与预约",
+                    color = AppColors.Ink3,
+                    fontSize = 11.5.sp,
+                    style = NoPadTextStyle,
+                )
+            }
+            LineSvgIcon(
+                pathData = LineIcons.CHEVRON_RIGHT,
+                color = AppColors.Ink4,
+                size = 16.dp,
+                strokeWidth = 1.8.dp,
+            )
+        }
+        summaries.forEach { summary ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.OkBg)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    "已确认预约 · ${summary.dateText}",
+                    color = AppColors.OkInk,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = NoPadTextStyle,
+                )
+                summary.items.forEach { item ->
+                    Text(
+                        "${item.areaName} ${item.seat} 号 · ${item.timeRange}",
+                        color = AppColors.Ink2,
+                        fontSize = 12.sp,
+                        style = NoPadTextStyle,
+                    )
+                }
+            }
+        }
     }
 }
 

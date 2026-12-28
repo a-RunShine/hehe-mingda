@@ -53,6 +53,10 @@
 | 关心什么 | 先看 |
 |---|---|
 | 偏好、选座分段、规则常量与模型 | `SeatPreferencesStore.kt`、`SeatPlanner.kt`、`SeatRules.kt`、`SeatModels.kt` |
+| 五区注册表（1206 实测点位）、`SeatKey(roomId,seatNum)`、分区按日可用性与未知状态 | `SeatAreas.kt`、`SeatModels.kt`（`AreaDayAvailability` / `RoomDayReadResult`） |
+| 今天找座（指定起点连续 / 全程优先 / 稍后空闲另列 / 未知不计空位）与明天预约（跨区全局有序候选 / 单座） | `SeatFiveAreaPlanner.kt`、`SeatDesk.kt`（`queryToday` / `planReservation` / `submitConfirmedPlan`）、`SeatFiveAreasTest.kt` |
+| 整房批量只读 `room/info`（`groupedReservesMap`）与提交前整房复查 | `ChaoxingSeatReadAdapter.kt`、`SeatJsonParser.kt`（`parseRoomInfo`）、`SeatRuntime.kt`（`AndroidSeatHttpPost`） |
+| 原生五区选座地图与全局顺位抽屉 / 首页快捷入口与已确认摘要 | `ui/seat/SeatScreen.kt`、`ui/seat/SeatMapView.kt`、`ui/app/HomeScreen.kt`（`HomeSeatEntry`）、`ui/app/SeatHomeSummary.kt` |
 | 页面唯一接口 `SeatDesk`（偏好 / 预览 / 今日结果 / 签到状态投影） | `SeatDesk.kt`、`SeatScreen.kt`、`SeatRuntime.kt` |
 | 18:00 自动预约编排（幂等、核验、部分成功、换座、通知分类） | `DefaultSeatAutomation.kt`、`SeatNotifications.kt`、`android/core-seat/src/test/kotlin/edu/swun/aci/seat/SeatAutomationTest.kt` |
 | 预约账本（`seat_ledger`、schemaVersion、缺失 vs 损坏） | `SeatLedger.kt`、`SharedPreferencesSeatLedgerPort.kt`、`SeatLedgerTest.kt` |

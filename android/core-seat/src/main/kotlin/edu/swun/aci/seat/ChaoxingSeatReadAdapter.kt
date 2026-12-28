@@ -22,6 +22,14 @@ fun interface SeatHttpGet {
 }
 
 /**
+ * 只读 POST 表单传输端口：生产用 `HttpURLConnection` + `CookieManager`，测试用假实现。
+ * 只用于官方 `room/info` 整房查询；不发任何写请求。
+ */
+fun interface SeatHttpPost {
+    suspend fun post(url: String, formBody: String, cookieHeader: String?): SeatHttpResponse
+}
+
+/**
  * 超星只读座位接口的真实路径（Issue #107 阶段 1）。
  *
  * 真实契约（2026-12-28 复核）：
@@ -35,6 +43,7 @@ internal object ChaoxingSeatEndpoints {
     const val ENTRY: String = "$BASE/front/apps/seat/select"
     const val USED_TIMES: String = "$BASE/data/apps/seat/getusedtimes"
     const val RESERVE_LIST: String = "$BASE/data/apps/seat/reservelist"
+    const val ROOM_INFO: String = "$BASE/data/apps/seat/room/info"
 
     fun entryUrl(roomId: Int, date: LocalDate): String = "$ENTRY?id=$roomId&day=$date"
 
@@ -43,6 +52,10 @@ internal object ChaoxingSeatEndpoints {
 
     /** 真实契约：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`。 */
     fun reserveListUrl(): String = "$RESERVE_LIST?indexId=0&pageSize=100&type=-1"
+
+    /** 整房当天占用：`POST room/info` 表单（`queryReserve=true`）。 */
+    fun roomInfoForm(roomId: Int, date: LocalDate): String =
+        "id=$roomId&toDay=$date&fidEnc=&queryReserve=true"
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 }
@@ -60,7 +73,68 @@ class ChaoxingSeatReadAdapter(
     private val httpGet: SeatHttpGet,
     private val log: (String) -> Unit = {},
     private val zone: ZoneId = SeatRules.SHANGHAI_ZONE,
+    private val httpPost: SeatHttpPost? = null,
+    private val clock: () -> java.time.LocalDateTime = { java.time.LocalDateTime.now() },
 ) : SeatReadPort {
+
+    /**
+     * 五区整房查询：一次 `POST room/info` 拿 `groupedReservesMap`，本地换算占用区间。
+     * 无 POST 端口时退回默认的逐座路径（仅兼容旧装配）；响应缺字段/日期不符/坏条目都返回 Unknown。
+     */
+    override suspend fun readAreaDay(request: SeatAreaDayRequest): RoomDayReadResult {
+        val post = httpPost ?: return super.readAreaDay(request)
+        val area = SeatAreas.byRoomIdOrNull(request.roomId) ?: return RoomDayReadResult.Unknown(
+            AreaDayAvailability.Unknown(
+                areaId = "room-${request.roomId}",
+                date = request.date,
+                reason = AreaUnknownReason.UNSUPPORTED,
+                detail = "未知阅览室 ${request.roomId}",
+            ),
+        )
+        if (cookieHeader().isNullOrBlank()) {
+            return RoomDayReadResult.Unknown(
+                AreaDayAvailability.Unknown(
+                    area.id,
+                    request.date,
+                    AreaUnknownReason.SESSION_EXPIRED,
+                    "还没有登录超星，请先完成学校统一认证",
+                ),
+            )
+        }
+        val response = post.post(
+            ChaoxingSeatEndpoints.ROOM_INFO,
+            ChaoxingSeatEndpoints.roomInfoForm(request.roomId, request.date),
+            cookieHeader(),
+        )
+        log("room/info room=${request.roomId} status=${response.statusCode}")
+        if (response.statusCode == 0) {
+            return unknown(area.id, request.date, AreaUnknownReason.TRANSPORT_FAILED, "网络连接失败，请检查网络后重试")
+        }
+        if (redirectedAwayFromChaoxing(response)) {
+            return unknown(area.id, request.date, AreaUnknownReason.SESSION_EXPIRED, "超星登录已过期，请重新登录")
+        }
+        if (response.statusCode !in 200..299) {
+            return unknown(area.id, request.date, AreaUnknownReason.BUSINESS_ERROR, "服务返回 HTTP ${response.statusCode}")
+        }
+        return when (val parsed = SeatJsonParser.parseRoomInfo(response.body, request.roomId, request.date, zone, clock())) {
+            is SeatJsonParser.RoomInfoParse.Ok -> RoomDayReadResult.Known(parsed.availability)
+            is SeatJsonParser.RoomInfoParse.SessionExpired ->
+                unknown(area.id, request.date, AreaUnknownReason.SESSION_EXPIRED, parsed.message)
+            is SeatJsonParser.RoomInfoParse.BusinessError ->
+                unknown(area.id, request.date, AreaUnknownReason.BUSINESS_ERROR, parsed.message)
+            is SeatJsonParser.RoomInfoParse.Unknown ->
+                unknown(area.id, request.date, parsed.reason, parsed.detail)
+        }
+    }
+
+    private fun unknown(
+        areaId: String,
+        date: LocalDate,
+        reason: AreaUnknownReason,
+        detail: String,
+    ): RoomDayReadResult = RoomDayReadResult.Unknown(
+        AreaDayAvailability.Unknown(areaId, date, reason, detail),
+    )
 
     override suspend fun readDay(request: SeatDayRequest): SeatReadResult {
         if (cookieHeader().isNullOrBlank()) {

@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * 18:00 自动预约的默认编排实现（Issue #107 阶段 2）。
@@ -29,6 +30,15 @@ class DefaultSeatAutomation(
     private val ledger = SeatLedgerStore(ledgerPort)
 
     override suspend fun runBooking(now: LocalDateTime): BookingRunOutcome {
+        if (!bookingGate.tryLock()) return BookingRunOutcome.AlreadyRunning
+        try {
+            return runBookingLocked(now)
+        } finally {
+            bookingGate.unlock()
+        }
+    }
+
+    private suspend fun runBookingLocked(now: LocalDateTime): BookingRunOutcome {
         val runDate = now.toLocalDate()
         val targetDate = SeatRules.targetDateForRun(runDate)
 
@@ -49,6 +59,9 @@ class DefaultSeatAutomation(
             return BookingRunOutcome.NeedsHuman("座位偏好需要调整：$message")
         }
         val period = preferences.studyPeriod ?: StudyPeriod.DEFAULT
+        val globalMode = preferences.usesGlobalCandidates
+        var candidateKeys = preferences.resolvedCandidates()
+        val initialRoom = if (globalMode) candidateKeys.firstOrNull()?.area?.room ?: preferences.room else preferences.room
 
         val existing = when (val load = ledger.load(targetDate)) {
             is SeatLedgerLoad.Corrupt -> {
@@ -62,7 +75,7 @@ class DefaultSeatAutomation(
 
         var record = existing ?: SeatLedgerRecord(
             date = targetDate,
-            room = preferences.room,
+            room = initialRoom,
             seat = null,
             studyPeriod = period,
             segments = emptyList(),
@@ -100,58 +113,119 @@ class DefaultSeatAutomation(
 
         while (true) {
             if (record.segments.isEmpty()) {
-                if (availabilities == null) {
-                    when (val read = readWithRetry(preferences.room.id, targetDate, candidateSeats)) {
-                        is ReadOutcome.SessionExpired -> {
+                if (globalMode) {
+                    when (val read = readAreasWithRetry(candidateKeys.map { it.roomId }.distinct(), targetDate)) {
+                        is AreaReadOutcome.SessionExpired -> {
                             notify(SeatNotificationComposer.sessionExpired(targetDate, emptyList()))
                             return BookingRunOutcome.NeedsHuman("超星登录已过期，请重新登录")
                         }
-                        is ReadOutcome.Failed -> {
+                        is AreaReadOutcome.Failed -> {
                             notify(SeatNotificationComposer.queryFailed(targetDate, read.message))
                             return BookingRunOutcome.QueryFailed(targetDate, read.message)
                         }
-                        is ReadOutcome.Success -> availabilities = read.availabilities
+                        is AreaReadOutcome.Done -> {
+                            when (
+                                val planned = SeatFiveAreaPlanner.planReservation(
+                                    date = targetDate,
+                                    studyPeriod = period,
+                                    candidates = candidateKeys,
+                                    availabilities = read.availabilities,
+                                    existingReservedCount = 0,
+                                )
+                            ) {
+                                is ReservationPlanOutcome.Invalid -> {
+                                    val message = planned.errors.joinToString("；") { it.message }
+                                    notify(SeatNotificationComposer.invalidPreferences(targetDate, message))
+                                    return BookingRunOutcome.NeedsHuman("座位偏好需要调整：$message")
+                                }
+                                is ReservationPlanOutcome.NoUsableSeat -> {
+                                    val unknownText = if (read.unknownAreas.isEmpty()) "" else
+                                        "（未查到：" + read.unknownAreas.joinToString("、") { SeatAreas.byIdOrNull(it.areaId)?.shortName ?: it.areaId } + "）"
+                                    record = record.copy(
+                                        seat = null,
+                                        segments = emptyList(),
+                                        uncovered = listOf(
+                                            UncoveredInterval(period.startMinute, period.endMinute, UncoveredReason.NOT_AVAILABLE),
+                                        ),
+                                        status = SeatLedgerRunStatus.NO_SEAT,
+                                        message = planned.reason.message + unknownText,
+                                        completed = true,
+                                        updatedAt = clock(),
+                                    )
+                                    ledger.save(record)
+                                    notify(SeatNotificationComposer.noSeat(targetDate, planned.reason, period))
+                                    return BookingRunOutcome.NoSeat(targetDate, planned.reason)
+                                }
+                                is ReservationPlanOutcome.Planned -> {
+                                    record = record.copy(
+                                        room = planned.chosen.area.room,
+                                        seat = planned.chosen.seatNum,
+                                        segments = planned.plan.segments,
+                                        uncovered = planned.plan.uncovered,
+                                        status = null,
+                                        message = null,
+                                        completed = false,
+                                        updatedAt = clock(),
+                                    )
+                                    ledger.save(record)
+                                }
+                            }
+                        }
                     }
-                }
-                val planPrefs = preferences.copy(candidateSeats = candidateSeats)
-                when (val planned = SeatPlanner.plan(targetDate, planPrefs, availabilities.orEmpty())) {
-                    is SeatPlanOutcome.Invalid -> {
-                        val message = planned.errors.joinToString("；") { it.message }
-                        notify(SeatNotificationComposer.invalidPreferences(targetDate, message))
-                        return BookingRunOutcome.NeedsHuman("座位偏好需要调整：$message")
+                } else {
+                    if (availabilities == null) {
+                        when (val read = readWithRetry(preferences.room.id, targetDate, candidateSeats)) {
+                            is ReadOutcome.SessionExpired -> {
+                                notify(SeatNotificationComposer.sessionExpired(targetDate, emptyList()))
+                                return BookingRunOutcome.NeedsHuman("超星登录已过期，请重新登录")
+                            }
+                            is ReadOutcome.Failed -> {
+                                notify(SeatNotificationComposer.queryFailed(targetDate, read.message))
+                                return BookingRunOutcome.QueryFailed(targetDate, read.message)
+                            }
+                            is ReadOutcome.Success -> availabilities = read.availabilities
+                        }
                     }
-                    is SeatPlanOutcome.NoUsableSeat -> {
-                        record = record.copy(
-                            seat = null,
-                            segments = emptyList(),
-                            uncovered = listOf(
-                                UncoveredInterval(period.startMinute, period.endMinute, UncoveredReason.NOT_AVAILABLE),
-                            ),
-                            status = SeatLedgerRunStatus.NO_SEAT,
-                            message = planned.reason.message,
-                            completed = true,
-                            updatedAt = clock(),
-                        )
-                        ledger.save(record)
-                        notify(SeatNotificationComposer.noSeat(targetDate, planned.reason, period))
-                        return BookingRunOutcome.NoSeat(targetDate, planned.reason)
-                    }
-                    is SeatPlanOutcome.Planned -> {
-                        record = record.copy(
-                            seat = planned.plan.seat,
-                            segments = planned.plan.segments,
-                            uncovered = planned.plan.uncovered,
-                            status = null,
-                            message = null,
-                            completed = false,
-                            updatedAt = clock(),
-                        )
-                        ledger.save(record)
+                    val planPrefs = preferences.copy(candidateSeats = candidateSeats)
+                    when (val planned = SeatPlanner.plan(targetDate, planPrefs, availabilities.orEmpty())) {
+                        is SeatPlanOutcome.Invalid -> {
+                            val message = planned.errors.joinToString("；") { it.message }
+                            notify(SeatNotificationComposer.invalidPreferences(targetDate, message))
+                            return BookingRunOutcome.NeedsHuman("座位偏好需要调整：$message")
+                        }
+                        is SeatPlanOutcome.NoUsableSeat -> {
+                            record = record.copy(
+                                seat = null,
+                                segments = emptyList(),
+                                uncovered = listOf(
+                                    UncoveredInterval(period.startMinute, period.endMinute, UncoveredReason.NOT_AVAILABLE),
+                                ),
+                                status = SeatLedgerRunStatus.NO_SEAT,
+                                message = planned.reason.message,
+                                completed = true,
+                                updatedAt = clock(),
+                            )
+                            ledger.save(record)
+                            notify(SeatNotificationComposer.noSeat(targetDate, planned.reason, period))
+                            return BookingRunOutcome.NoSeat(targetDate, planned.reason)
+                        }
+                        is SeatPlanOutcome.Planned -> {
+                            record = record.copy(
+                                seat = planned.plan.seat,
+                                segments = planned.plan.segments,
+                                uncovered = planned.plan.uncovered,
+                                status = null,
+                                message = null,
+                                completed = false,
+                                updatedAt = clock(),
+                            )
+                            ledger.save(record)
+                        }
                     }
                 }
             }
 
-            when (val phase = submitPendingSegments(record, targetDate)) {
+            when (val phase = submitPendingSegments(record, targetDate, recheckWithBatch = globalMode)) {
                 is SubmitPhase.Finished -> {
                     record = finalizeRecord(phase.record)
                     ledger.save(record)
@@ -160,14 +234,20 @@ class DefaultSeatAutomation(
                 }
                 is SubmitPhase.SwitchSeat -> {
                     record = phase.record
-                    val remaining = candidateSeats.filter { it != phase.seat }
+                    val remaining = if (globalMode) {
+                        val currentKey = record.room.id to phase.seat
+                        candidateKeys = candidateKeys.filter { (it.roomId to it.seatNum) != currentKey }
+                        candidateKeys
+                    } else {
+                        candidateSeats = candidateSeats.filter { it != phase.seat }
+                        candidateSeats
+                    }
                     if (remaining.isEmpty()) {
                         record = finalizeRecord(markExhausted(record))
                         ledger.save(record)
                         notifyFinal(record)
                         return outcomeFromRecord(record)
                     }
-                    candidateSeats = remaining
                     record = record.copy(
                         seat = null,
                         segments = emptyList(),
@@ -1502,6 +1582,173 @@ class DefaultSeatAutomation(
         return result
     }
 
+    private sealed interface RecheckResult {
+        data object Free : RecheckResult
+        data object Blocked : RecheckResult
+        data class Unknown(val reason: AreaUnknownReason, val detail: String?) : RecheckResult
+    }
+
+    /** 提交前对选中区域、日期和时段做一次整房复查；未知不当空闲。 */
+    private suspend fun recheckSegment(segment: ReservationSegment): RecheckResult {
+        return when (val result = readPort.readAreaDay(SeatAreaDayRequest(segment.room.id, segment.date))) {
+            is RoomDayReadResult.Known -> {
+                val avail = result.availability
+                if (avail.isFree(segment.seat, segment.startMinute, segment.endMinute)) {
+                    RecheckResult.Free
+                } else {
+                    RecheckResult.Blocked
+                }
+            }
+            is RoomDayReadResult.Unknown -> RecheckResult.Unknown(result.availability.reason, result.availability.detail)
+        }
+    }
+
+    private sealed interface AreaReadOutcome {
+        data class Done(
+            val availabilities: List<AreaDayAvailability>,
+            val unknownAreas: List<AreaDayAvailability.Unknown>,
+        ) : AreaReadOutcome
+
+        data class SessionExpired(val message: String) : AreaReadOutcome
+        data class Failed(val message: String) : AreaReadOutcome
+    }
+
+    /** 五区批量读取：按 roomId 各查一次；部分区域失败保留失败区域为未知，不补成空闲。 */
+    private suspend fun readAreasWithRetry(roomIds: List<Int>, date: LocalDate): AreaReadOutcome {
+        var loops = 0
+        while (true) {
+            val results = mutableListOf<AreaDayAvailability>()
+            val unknown = mutableListOf<AreaDayAvailability.Unknown>()
+            var retryableMessage: String? = null
+            for (roomId in roomIds) {
+                when (val result = readPort.readAreaDay(SeatAreaDayRequest(roomId, date))) {
+                    is RoomDayReadResult.Known -> results += result.availability
+                    is RoomDayReadResult.Unknown -> {
+                        val value = result.availability
+                        if (value.reason == AreaUnknownReason.SESSION_EXPIRED) {
+                            return AreaReadOutcome.SessionExpired(value.detail ?: "超星登录已过期，请重新登录")
+                        }
+                        unknown += value
+                        results += value
+                        if (retryableMessage == null &&
+                            (value.reason == AreaUnknownReason.TRANSPORT_FAILED ||
+                                value.reason == AreaUnknownReason.BUSINESS_ERROR)
+                        ) {
+                            retryableMessage = value.detail ?: value.reason.label
+                        }
+                    }
+                }
+            }
+            val knownCount = results.count { it is AreaDayAvailability.Known && !it.closed }
+            if (knownCount > 0 || unknown.isEmpty()) {
+                return AreaReadOutcome.Done(results, unknown)
+            }
+            val message = retryableMessage ?: unknown.first().detail ?: unknown.first().reason.label
+            val current = clock()
+            if (retryableMessage == null || !SeatRules.isWithinBookingRetryWindow(current)) {
+                return AreaReadOutcome.Failed(message)
+            }
+            val deadline = SeatRules.bookingRetryDeadline(current.toLocalDate())
+            val remainingMs = Duration.between(current, deadline).toMillis()
+            if (remainingMs <= 0L) return AreaReadOutcome.Failed(message)
+            sleeper(minOf(SeatRules.QUERY_RETRY_INTERVAL_MILLIS, remainingMs))
+            loops += 1
+            if (loops > MAX_QUERY_RETRY_LOOPS) return AreaReadOutcome.Failed(message)
+        }
+    }
+
+    override suspend fun submitConfirmedPlan(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
+        if (!bookingGate.tryLock()) return BookingRunOutcome.AlreadyRunning
+        try {
+            return submitConfirmedPlanLocked(plan, now)
+        } finally {
+            bookingGate.unlock()
+        }
+    }
+
+    /**
+     * 用户在「今天找座」里确认方案后的唯一提交入口。
+     *
+     * 与 18:00 自动预约共用同一把并发锁、同一账本与同一逐段提交状态机：
+     * 已收口账本直接返回原结果、不重复提交；部分成功保留已订段；提交前整房复查。
+     */
+    private suspend fun submitConfirmedPlanLocked(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
+        val date = plan.date
+        if (plan.segments.isEmpty()) {
+            return BookingRunOutcome.NeedsHuman("没有可提交的预约段，请先重新查询")
+        }
+        val existing = when (val load = ledger.load(date)) {
+            is SeatLedgerLoad.Corrupt -> {
+                notify(SeatNotificationComposer.ledgerCorrupt(date, load.reason))
+                return BookingRunOutcome.NeedsHuman("预约账本损坏：${load.reason}")
+            }
+            SeatLedgerLoad.Missing -> null
+            is SeatLedgerLoad.Loaded -> load.record
+        }
+        if (existing != null && existing.completed) return outcomeFromRecord(existing)
+        var record = existing ?: SeatLedgerRecord(
+            date = date,
+            room = plan.room,
+            seat = plan.seat,
+            studyPeriod = plan.studyPeriod,
+            segments = emptyList(),
+            uncovered = emptyList(),
+            attempts = emptyList(),
+            status = null,
+            message = null,
+            completed = false,
+            updatedAt = now,
+        )
+        val existingReserved = record.segments.count {
+            it.status == SegmentStatus.RESERVED ||
+                it.status == SegmentStatus.RESERVED_UNVERIFIED ||
+                it.status == SegmentStatus.SUBMITTING
+        }
+        if (existingReserved + plan.segments.size > SeatRules.MAX_SIMULTANEOUS_RESERVATIONS) {
+            val gap = existingReserved + plan.segments.size - SeatRules.MAX_SIMULTANEOUS_RESERVATIONS
+            return BookingRunOutcome.NeedsHuman("可预约笔数不足：还缺 $gap 笔额度，请减少时段后重新查询")
+        }
+        val existingKeys = record.segments.map {
+            Triple(it.room.id, it.seat, it.startMinute to it.endMinute)
+        }.toSet()
+        val newSegments = plan.segments.filter {
+            Triple(it.room.id, it.seat, it.startMinute to it.endMinute) !in existingKeys
+        }
+        record = record.copy(
+            room = plan.room,
+            seat = plan.seat,
+            studyPeriod = plan.studyPeriod,
+            segments = record.segments + newSegments,
+            uncovered = plan.uncovered,
+            status = null,
+            message = null,
+            completed = false,
+            updatedAt = now,
+        )
+        ledger.save(record)
+        while (true) {
+            when (val phase = submitPendingSegments(record, date, recheckWithBatch = true)) {
+                is SubmitPhase.Finished -> {
+                    record = finalizeRecord(phase.record)
+                    ledger.save(record)
+                    notifyFinal(record)
+                    return outcomeFromRecord(record)
+                }
+                is SubmitPhase.SwitchSeat -> {
+                    record = finalizeRecord(markExhausted(phase.record))
+                    ledger.save(record)
+                    notifyFinal(record)
+                    return outcomeFromRecord(record)
+                }
+                is SubmitPhase.Stop -> {
+                    ledger.save(phase.record)
+                    notify(phase.notification)
+                    return phase.outcome
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // 逐段提交
     // ------------------------------------------------------------------
@@ -1519,6 +1766,7 @@ class DefaultSeatAutomation(
     private suspend fun submitPendingSegments(
         initial: SeatLedgerRecord,
         targetDate: LocalDate,
+        recheckWithBatch: Boolean = false,
     ): SubmitPhase {
         var current = initial
         var index = 0
@@ -1543,6 +1791,56 @@ class DefaultSeatAutomation(
             }
 
             inner@ while (true) {
+                if (recheckWithBatch) {
+                    when (val check = recheckSegment(segment)) {
+                        RecheckResult.Free -> Unit
+                        RecheckResult.Blocked -> {
+                            current = current.updateSegment(index) {
+                                it.copy(
+                                    status = SegmentStatus.FAILED,
+                                    failureReason = "提交前复查发现该时段已被占用或不可用",
+                                )
+                            }.copy(updatedAt = clock())
+                            ledger.save(current)
+                            if (!current.hasReserved) {
+                                return SubmitPhase.SwitchSeat(current, segment.seat)
+                            }
+                            current = failRemaining(current, afterIndex = index, reason = "提交前复查发现后续时段已被占用或不可用")
+                            ledger.save(current)
+                            break@inner
+                        }
+                        is RecheckResult.Unknown -> {
+                            val reasonText = if (check.reason == AreaUnknownReason.SESSION_EXPIRED) {
+                                "登录已过期，提交前复查失败"
+                            } else {
+                                "提交前复查失败（${check.reason.label}）：结果未知，未提交"
+                            }
+                            current = current.updateSegment(index) {
+                                it.copy(status = SegmentStatus.FAILED, failureReason = reasonText)
+                            }.copy(updatedAt = clock())
+                            current = failRemaining(current, afterIndex = index, reason = "提交前复查未通过，剩余时段未提交")
+                            if (check.reason == AreaUnknownReason.SESSION_EXPIRED) {
+                                current = current.copy(
+                                    status = SeatLedgerRunStatus.NEEDS_HUMAN,
+                                    message = check.detail ?: reasonText,
+                                    completed = true,
+                                    updatedAt = clock(),
+                                )
+                                ledger.save(current)
+                                return SubmitPhase.Stop(
+                                    record = current,
+                                    outcome = BookingRunOutcome.NeedsHuman("超星登录已过期，请重新登录"),
+                                    notification = SeatNotificationComposer.sessionExpired(
+                                        targetDate,
+                                        SeatNotificationComposer.reservedTimes(current),
+                                    ),
+                                )
+                            }
+                            ledger.save(current)
+                            break@inner
+                        }
+                    }
+                }
                 val submittingAt = clock()
                 current = current.updateSegment(index) {
                     it.copy(status = SegmentStatus.SUBMITTING, failureReason = null)
@@ -2079,5 +2377,8 @@ class DefaultSeatAutomation(
 
     private companion object {
         const val MAX_QUERY_RETRY_LOOPS: Int = 400
+
+        /** 进程内唯一预约提交锁：自动预约与用户确认提交防并发重复。 */
+        val bookingGate: Mutex = Mutex()
     }
 }

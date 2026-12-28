@@ -174,7 +174,8 @@ internal object ChaoxingRiskPageCheck {
  *
  * 提交前先 GET 选座页识别提交格式：旧版页面走 GET `submit`，新版页面走 POST `submit`
  * 并计算签名；页面无法识别时直接返回 BusinessError，不乱发请求。响应按传输失败 /
- * 会话过期 / 验证码风控 / 业务拒绝显式分类。签到 / 签退属于阶段 3，当前显式未实现且不发请求。
+ * 会话过期 / 验证码风控 / 业务拒绝显式分类。签到 / 签退只需预约编号与当前 Cookie，
+ * 走公开契约 `GET /data/apps/seat/sign?id=` 与 `GET /data/apps/seat/signback?id=`。
  */
 class ChaoxingSeatWriteAdapter(
     private val cookieHeader: () -> String?,
@@ -222,13 +223,46 @@ class ChaoxingSeatWriteAdapter(
         return classifyWriteResponse(response)
     }
 
-    /** 阶段 3 才实现签到：本阶段显式未实现，绝不发错请求。 */
+    /**
+     * 签到 / 暂离后回座：GET `/data/apps/seat/sign?id=<reserveId>`。
+     *
+     * 只带当前超星 Cookie 与座位操作页 Referer，不发任何页面 token 或签名参数。
+     */
     override suspend fun checkIn(segment: ReservationSegment): SeatWriteResult =
-        SeatWriteResult.BusinessError("NOT_IMPLEMENTED", "签到将在后续阶段接入")
+        submitAttendanceSign(segment, path = SIGN_PATH, label = "签到")
 
-    /** 阶段 3 才实现签退：本阶段显式未实现，绝不发错请求。 */
+    /**
+     * 签退（退座）：GET `/data/apps/seat/signback?id=<reserveId>`。
+     *
+     * 与签到同契约：只需预约编号与当前 Cookie，不发页面 token / 签名。
+     */
     override suspend fun checkOut(segment: ReservationSegment): SeatWriteResult =
-        SeatWriteResult.BusinessError("NOT_IMPLEMENTED", "签退将在后续阶段接入")
+        submitAttendanceSign(segment, path = SIGNBACK_PATH, label = "签退")
+
+    private suspend fun submitAttendanceSign(
+        segment: ReservationSegment,
+        path: String,
+        label: String,
+    ): SeatWriteResult {
+        if (cookieHeader().isNullOrBlank()) {
+            return SeatWriteResult.SessionExpired("还没有登录超星，请先完成学校统一认证")
+        }
+        val id = segment.reserveId?.trim().orEmpty()
+        if (id.isEmpty()) {
+            return SeatWriteResult.BusinessError(null, "预约编号为空，无法$label")
+        }
+        val url = "$BASE$path${encode(id)}"
+        val referer = operationPageUrl(segment.room.id, segment.seat)
+        val response = http.execute(
+            SeatHttpRequest(
+                method = "GET",
+                url = url,
+                headers = commonHeaders(referer = referer),
+            ),
+        )
+        log("seat $label status=${response.statusCode}")
+        return classifyWriteResponse(response, extractId = false)
+    }
 
     private suspend fun submitLegacy(
         segment: ReservationSegment,
@@ -327,7 +361,7 @@ class ChaoxingSeatWriteAdapter(
         return null
     }
 
-    private fun classifyWriteResponse(response: SeatHttpResponse): SeatWriteResult {
+    private fun classifyWriteResponse(response: SeatHttpResponse, extractId: Boolean = true): SeatWriteResult {
         if (response.statusCode == 0) {
             return SeatWriteResult.TransportFailed("网络连接失败，请检查网络后重试")
         }
@@ -351,7 +385,7 @@ class ChaoxingSeatWriteAdapter(
                 }
             }
             SeatJsonParser.Envelope.Ok ->
-                SeatWriteResult.Ok(extractReserveId(response.body))
+                SeatWriteResult.Ok(if (extractId) extractReserveId(response.body) else null)
         }
     }
 
@@ -411,11 +445,16 @@ class ChaoxingSeatWriteAdapter(
 
     companion object {
         private const val BASE = "https://office.chaoxing.com"
+        private const val SIGN_PATH = "/data/apps/seat/sign?id="
+        private const val SIGNBACK_PATH = "/data/apps/seat/signback?id="
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
         fun selectPageUrl(roomId: Int, date: java.time.LocalDate): String =
             "$BASE/front/apps/seat/select?id=$roomId&day=$date&backLevel=2"
+
+        fun operationPageUrl(roomId: Int, seatNum: String): String =
+            "$BASE/front/apps/seat/code?id=$roomId&seatNum=${encode(seatNum)}"
 
         private fun encode(value: String): String =
             URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")

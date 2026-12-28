@@ -20,6 +20,12 @@ enum class SeatNotificationKind {
     LEDGER_CORRUPT,
     PREFERENCES_CORRUPT,
     INVALID_PREFERENCES,
+    ATTENDANCE_SUCCESS,
+    ATTENDANCE_UNVERIFIED,
+    ATTENDANCE_FAILED,
+    ATTENDANCE_MISSED,
+    ATTENDANCE_SESSION_EXPIRED,
+    ATTENDANCE_RISK_BLOCKED,
 }
 
 /**
@@ -256,6 +262,149 @@ internal object SeatNotificationComposer {
 
     fun reservedTimes(record: SeatLedgerRecord): List<String> =
         record.segments.filter { it.status == SegmentStatus.RESERVED }.map { it.timeRangeText }
+
+    // ------------------------------------------------------------------
+    // 签到 / 签退通知：结果安静，失败 / 待核验 / 错过 / 需人工走高优
+    // ------------------------------------------------------------------
+
+    fun attendanceSuccess(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "无需操作"
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_SUCCESS,
+            priority = SeatNotificationPriority.QUIET_RESULT,
+            date = date,
+            seat = seat,
+            title = "图书馆座位已${kindLabel} · $seat 号",
+            body = "${dateText} · ${seat} 号 · ${timeRange} 已自动${kindLabel}并核验通过。$action。",
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
+
+    fun attendanceUnverified(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+        detail: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "请打开「图书馆座位」或超星确认状态，不会重复${kindLabel}"
+        val body = buildString {
+            append(dateText).append(" · ").append(seat).append(" 号 · ").append(timeRange)
+            append(" 已提交自动").append(kindLabel).append("，但暂未在超星确认到对应状态。")
+            if (detail.isNotBlank()) append(detail).append("。")
+            append("窗口内会继续核验，").append(action).append("。")
+        }
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_UNVERIFIED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = seat,
+            title = "座位${kindLabel}结果待核验 · $seat 号",
+            body = body,
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
+
+    fun attendanceFailed(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+        reason: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "请打开超星手动${kindLabel}，未及时处理可能有违规风险"
+        val body = "${dateText} · ${seat} 号 · ${timeRange} 自动${kindLabel}失败：" +
+            reason.ifBlank { "服务拒绝了请求" } + "。$action。"
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_FAILED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = seat,
+            title = "座位自动${kindLabel}失败 · $seat 号",
+            body = body,
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
+
+    fun attendanceMissed(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+        windowText: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "请尽快打开超星手动${kindLabel}，未${kindLabel}可能有违规风险"
+        val body = "${dateText} · ${seat} 号 · ${timeRange} 已错过自动${kindLabel}窗口" +
+            (if (windowText.isNotBlank()) "（$windowText）" else "") + "。$action。"
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_MISSED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = seat,
+            title = "已错过座位自动${kindLabel} · $seat 号",
+            body = body,
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
+
+    fun attendanceSessionExpired(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+        detail: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "请打开「图书馆座位」重新登录超星后手动${kindLabel}"
+        val body = "${dateText} · ${seat} 号 · ${timeRange} 自动${kindLabel}没有完成：超星登录已过期。" +
+            (if (detail.isNotBlank()) "$detail。" else "") + "$action。"
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_SESSION_EXPIRED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = seat,
+            title = "超星登录已过期 · 座位${kindLabel}未完成",
+            body = body,
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
+
+    fun attendanceRiskBlocked(
+        date: LocalDate,
+        seat: String,
+        timeRange: String,
+        kindLabel: String,
+        detail: String,
+    ): SeatNotification {
+        val dateText = dateText(date)
+        val action = "请打开超星手动处理验证后再说"
+        val body = "${dateText} · ${seat} 号 · ${timeRange} 自动${kindLabel}在安全验证处停止。" +
+            (if (detail.isNotBlank()) "$detail。" else "") + "$action。"
+        return SeatNotification(
+            kind = SeatNotificationKind.ATTENDANCE_RISK_BLOCKED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = seat,
+            title = "座位${kindLabel}被安全验证拦截 · 已停止",
+            body = body,
+            reservedTimes = listOf(timeRange),
+            nextAction = action,
+        )
+    }
 
     fun uncoveredTimes(record: SeatLedgerRecord): List<String> =
         record.uncovered.map { it.timeRangeText }

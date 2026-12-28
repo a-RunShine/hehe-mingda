@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
-"""图书馆座位（Issue #107 阶段 1–2）的模块边界、写契约、账本、调度与文档同步守门。
+"""图书馆座位（Issue #107 阶段 1–3）的模块边界、写契约、签到签退编排、账本、调度与文档同步守门。
 
 守什么
     1. `:core-seat` 独立于校园四站枚举与 6 个认证 Cookie 名单，不引用 `CampusSite` /
        `AuthSessionCookies` / `CampusSession`，也不出现 `removeAllCookies`。
     2. 写接口路径只在核心写适配器；App 侧不出现 `/data/apps/seat/submit` 等写路径。
-    3. 写适配器覆盖选座页识别（token / submit_enc）、真实 submit 路径与阶段 3 显式未实现；
-       签到 / 签退本阶段不发请求。
+    3. 写适配器覆盖选座页识别（token / submit_enc）、真实 submit 路径、取消与真实签到 / 签退路径
+       （`sign?id=` / `signback?id=`，不发页面 token / 签名），不再返回 NOT_IMPLEMENTED。
     4. 预约账本独立文件 `seat_ledger`、显式 schemaVersion、不写 Cookie / 口令 / 学号。
-    5. 调度接入：requestCode 2300+ 避开既有段，服务/开机/Worker 接上座位模式与运行时。
+    5. 调度接入：requestCode 2300+ 避开既有段，服务/开机/Worker 接上座位模式与运行时；
+       到点任务按 RetryLater 的 retryAt 重排，前台检查点会拉起既有到点服务。
     6. 通知复用既有安静 / 高优渠道，不新增渠道或目录条目；今日结果由 SeatDesk 提供。
     7. 新模块接入 `settings.gradle.kts`、`scripts/check_all.py` 与 CI。
-    8. 文档同步：ADR-0019 / ADR-0020、GLOSSARY 术语、代码地图与 verify 技能 feature 文件。
+    8. 核心 `advanceAttendance` 真实编排签到 / 签退（组首 / 组尾、核对状态、待核验、RetryLater、
+       MISSED、会话过期 / 风控停止），页面展示签到 / 签退状态与下一次动作。
+    9. 文档同步：ADR-0019 / ADR-0020、GLOSSARY 术语、代码地图与 verify 技能 feature 文件。
 
 每条规则都有坏样本红证明（CODING_STANDARDS 第 1 条）。
 """
@@ -79,6 +82,7 @@ def _read(path: Path) -> str:
 def _sample() -> dict:
     return {
         "core": _sources(CORE_SEAT),
+        "core_tests": _sources(ANDROID / "core-seat" / "src" / "test" / "kotlin"),
         "app_seat": _sources(APP_SEAT),
         "ui_seat": _sources(UI_SEAT),
         "probe": _sources(PROBE),
@@ -161,14 +165,19 @@ def _write_adapter_contract(sample: dict) -> list[str]:
         "md5Hex",
         "/data/apps/seat/cancel?id=",
         "seatReserve",
-        "NOT_IMPLEMENTED",
+        "/data/apps/seat/sign?id=",
+        "/data/apps/seat/signback?id=",
+        "operationPageUrl",
+        "classifyWriteResponse",
     )
     for needle in required:
         if needle not in code:
             problems.append(f"写适配器缺少真实契约要素 {needle}")
-    for forbidden in ("/data/apps/seat/checkin", "/data/apps/seat/checkout", "/data/apps/seat/sign"):
+    if "NOT_IMPLEMENTED" in code:
+        problems.append("写适配器仍保留阶段 2 的 NOT_IMPLEMENTED 占位")
+    for forbidden in ("/data/apps/seat/checkin", "/data/apps/seat/checkout"):
         if forbidden in code:
-            problems.append(f"写适配器出现签到/签退路径 {forbidden}：阶段 2 不得发错请求")
+            problems.append(f"写适配器出现错误签到/签退路径 {forbidden}：真实路径是 sign / signback")
     return problems
 
 
@@ -278,8 +287,21 @@ def _attendance_dispatch_thin(sample: dict) -> list[str]:
         "android/core-seat/src/main/kotlin/edu/swun/aci/seat/DefaultSeatAutomation.kt", ""
     )
     code = strip_comments(automation)
-    if "override suspend fun advanceAttendance" not in code or "AttendanceRunOutcome.Idle" not in code:
-        problems.append("阶段 2 的 advanceAttendance 必须显式返回 Idle")
+    if "override suspend fun advanceAttendance" not in code:
+        problems.append("核心缺少 advanceAttendance 真实实现")
+    for needle in (
+        "writePort.checkIn(",
+        "writePort.checkOut(",
+        "myReservations(",
+        "CHECKED_IN_UNVERIFIED",
+        "CHECKED_OUT_UNVERIFIED",
+        "AttendanceRunOutcome.RetryLater",
+        "CheckInStatus.MISSED",
+        "CheckOutStatus.MISSED",
+        "ATTENDANCE_RETRY_INTERVAL_SECONDS",
+    ):
+        if needle not in code:
+            problems.append(f"核心 advanceAttendance 缺少真实签到签退编排要素 {needle}")
     service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
     if "SeatRuntime.runScheduledAttendance" not in service:
         problems.append("前台服务必须只调 SeatRuntime.runScheduledAttendance")
@@ -289,7 +311,79 @@ def _attendance_dispatch_thin(sample: dict) -> list[str]:
     for name in list(sample.get("app_seat", {}).keys()) + [SERVICE_REL]:
         source = sample["probe"].get(name, "") if name in sample["probe"] else sample["app_seat"].get(name, "")
         if ".checkIn(" in strip_comments(source) or ".checkOut(" in strip_comments(source):
-            problems.append(f"{name} 在阶段 2 直接调用了 checkIn/checkOut：必须走 advanceAttendance 深模块")
+            problems.append(f"{name} 直接调用了 checkIn/checkOut：必须走 advanceAttendance 深模块")
+    return problems
+
+
+def _attendance_stage3_dispatch(sample: dict) -> list[str]:
+    problems = []
+    runtime = strip_comments(sample["app_seat"].get(SEAT_RUNTIME_REL, ""))
+    for needle in (
+        "reconcileAttendanceOnForeground",
+        "SeatAttendancePlanner.needsAttention",
+        "AttendanceRunOutcome.RetryLater",
+        "describeAttendanceOutcome",
+    ):
+        if needle not in runtime:
+            problems.append(f"SeatRuntime 缺少阶段 3 签到签退调度要素 {needle}")
+    if "syncAttendanceSchedule" not in runtime:
+        problems.append("SeatRuntime 缺少到点任务同步入口")
+    if "SeatAttendanceFallbackWorker.enqueue" not in runtime:
+        problems.append("SeatRuntime 缺少到点任务 WorkManager 兜底入队")
+    planner = strip_comments(sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt", ""
+    ))
+    for needle in ("needsAttention", "project", "checkInRetryAt", "checkOutRetryAt"):
+        if needle not in planner:
+            problems.append(f"核心到点任务缺少重试 / 投影要素 {needle}")
+    return problems
+
+
+def _attendance_page_status(sample: dict) -> list[str]:
+    problems = []
+    desk = strip_comments(sample["core"].get(DESK_REL, ""))
+    if "loadAttendanceStatus" not in desk or "SeatAttendancePlanner.project" not in desk:
+        problems.append("SeatDesk 缺少 loadAttendanceStatus 只读状态投影")
+    screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
+    for needle in ("loadAttendanceStatus", "签到 / 签退", "签到：", "签退："):
+        if needle not in screen:
+            problems.append(f"SeatScreen 缺少签到签退状态展示要素 {needle}")
+    planner = strip_comments(sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt", ""
+    ))
+    for needle in ("下次自动签到", "下次自动签退"):
+        if needle not in planner:
+            problems.append(f"核心状态投影缺少下一次动作提示 {needle}")
+    for stale in ("签到与签退会在后续阶段接入", "签到与签退将在阶段 3 自动执行", "本阶段只预览不提交"):
+        if stale in screen:
+            problems.append(f"SeatScreen 仍保留旧阶段说明 {stale}")
+    return problems
+
+
+def _attendance_core_tests(sample: dict) -> list[str]:
+    problems = []
+    rel = "android/core-seat/src/test/kotlin/edu/swun/aci/seat/SeatAttendanceAutomationTest.kt"
+    source = sample.get("core_tests", {}).get(rel, "")
+    if not source:
+        problems.append("缺少核心签到签退编排单测 SeatAttendanceAutomationTest")
+        return problems
+    for needle in (
+        "CHECKED_IN_UNVERIFIED",
+        "CHECKED_OUT_UNVERIFIED",
+        "RetryLater",
+        "AttendanceRunOutcome.Missed",
+        "跨日签退",
+        "SessionExpired",
+        "LEDGER_CORRUPT",
+    ):
+        if needle not in source:
+            problems.append(f"签到签退编排单测缺少覆盖 {needle}")
+    write_test = sample.get("core_tests", {}).get(
+        "android/core-seat/src/test/kotlin/edu/swun/aci/seat/ChaoxingSeatWriteAdapterTest.kt", ""
+    )
+    for needle in ("sign?id=", "signback?id=", "operationPageUrl", "NOT_IMPLEMENTED" ):
+        if needle not in write_test:
+            problems.append(f"写适配器单测缺少签到签退契约覆盖 {needle}")
     return problems
 
 
@@ -415,6 +509,21 @@ def _stage2_docs(sample: dict) -> list[str]:
     return problems
 
 
+def _stage3_docs(sample: dict) -> list[str]:
+    problems = []
+    for needle in ("/data/apps/seat/signback?id=", "RetryLater", "CHECKED_IN_UNVERIFIED", "advanceAttendance"):
+        if needle not in sample["adr2"]:
+            problems.append(f"ADR-0020 缺少阶段 3 文档决策 {needle}")
+    if "(SeatAttendanceAutomation)" not in sample["glossary"]:
+        problems.append("GLOSSARY 缺少阶段 3 术语 SeatAttendanceAutomation")
+    if "library-seat-attendance" not in sample["feature"] or "下次自动签到" not in sample["feature"]:
+        problems.append("verify 技能 library-seat.md 缺少阶段 3 签到签退子功能")
+    for needle in ("SeatAttendanceAutomationTest", "loadAttendanceStatus", "needsAttention"):
+        if needle not in sample["code_map"]:
+            problems.append(f"android-code-map 缺少阶段 3 导航 {needle}")
+    return problems
+
+
 def _endpoint_contract(sample: dict) -> list[str]:
     problems = _nonempty(sample, "core")
     adapter = sample["core"].get(
@@ -477,7 +586,7 @@ RULES = [
         expected="写接口路径",
     ),
     GuardRule(
-        name="写适配器覆盖真实提交契约且阶段3不实现签到签退",
+        name="写适配器覆盖真实提交与签到签退契约且不再未实现",
         check=_write_adapter_contract,
         bad_sample=lambda: _with_group_file_replacement(
             _sample(), "core", WRITE_ADAPTER_REL,
@@ -515,10 +624,28 @@ RULES = [
         expected="2302",
     ),
     GuardRule(
-        name="到点任务规则只在核心_阶段2唤醒只走 advanceAttendance",
+        name="到点任务规则只在核心_advanceAttendance 真实编排签到签退",
         check=_attendance_dispatch_thin,
         bad_sample=lambda: _attendance_dispatch_bad_sample(),
         expected="窗口/合并规则",
+    ),
+    GuardRule(
+        name="阶段 3 到点调度支持 RetryLater 重排与前台检查点",
+        check=_attendance_stage3_dispatch,
+        bad_sample=lambda: _attendance_stage3_dispatch_bad_sample(),
+        expected="needsAttention",
+    ),
+    GuardRule(
+        name="页面展示签到签退状态与下一次自动动作",
+        check=_attendance_page_status,
+        bad_sample=lambda: _attendance_page_bad_sample(),
+        expected="loadAttendanceStatus",
+    ),
+    GuardRule(
+        name="核心单测覆盖签到签退编排与真实写路径",
+        check=_attendance_core_tests,
+        bad_sample=lambda: _attendance_core_tests_bad_sample(),
+        expected="RetryLater",
     ),
     GuardRule(
         name="座位调度不新增接收器或前台服务",
@@ -563,10 +690,16 @@ RULES = [
     GuardRule(
         name="阶段 2 文档与术语同步",
         check=_stage2_docs,
-        bad_sample=lambda: _with_replacement(
-            _sample(), "adr2", "DefaultSeatAutomation", "SeatBookingOrchestrator",
-        ),
+        bad_sample=lambda: _stage2_docs_bad_sample(),
         expected="ADR-0020",
+    ),
+    GuardRule(
+        name="阶段 3 文档与术语同步",
+        check=_stage3_docs,
+        bad_sample=lambda: _with_replacement(
+            _sample(), "glossary", "(SeatAttendanceAutomation)", "(SeatAttendanceWhatever)",
+        ),
+        expected="SeatAttendanceAutomation",
     ),
     GuardRule(
         name="getusedtimes 使用真实路径且不回退 seatgrid",
@@ -636,6 +769,33 @@ def _attendance_dispatch_bad_sample() -> dict:
     return sample
 
 
+def _attendance_stage3_dispatch_bad_sample() -> dict:
+    return _with_group_file_replacement(
+        _sample(), "app_seat", SEAT_RUNTIME_REL,
+        "SeatAttendancePlanner.needsAttention",
+        "SeatAttendancePlanner.otherCheck",
+    )
+
+
+def _attendance_page_bad_sample() -> dict:
+    sample = _sample()
+    source = sample["ui_seat"][SCREEN_REL]
+    drifted = source.replace("loadAttendanceStatus", "loadOldStatus")
+    assert drifted != source
+    sample["ui_seat"][SCREEN_REL] = drifted
+    return sample
+
+
+def _attendance_core_tests_bad_sample() -> dict:
+    sample = _sample()
+    rel = "android/core-seat/src/test/kotlin/edu/swun/aci/seat/SeatAttendanceAutomationTest.kt"
+    source = sample["core_tests"][rel]
+    drifted = source.replace("RetryLater", "RetryAfter")
+    assert drifted != source
+    sample["core_tests"][rel] = drifted
+    return sample
+
+
 def _new_receiver_bad_sample() -> dict:
     sample = _sample()
     source = sample["manifest"]
@@ -660,6 +820,13 @@ def _drop_docs_sync() -> dict:
     sample = _sample()
     sample["adr"] = sample["adr"].replace("SeatDesk", "SeatApi")
     assert "SeatDesk" not in sample["adr"]
+    return sample
+
+
+def _stage2_docs_bad_sample() -> dict:
+    sample = _sample()
+    sample["adr2"] = sample["adr2"].replace("DefaultSeatAutomation", "SeatBookingOrchestrator")
+    assert "DefaultSeatAutomation" not in sample["adr2"]
     return sample
 
 

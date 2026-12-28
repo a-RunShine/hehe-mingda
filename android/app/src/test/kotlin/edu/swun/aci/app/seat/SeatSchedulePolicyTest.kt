@@ -167,9 +167,46 @@ class SeatSchedulePolicyTest {
     }
 
     @Test
-    fun `阶段2到点推进返回Idle的描述文案`() {
-        val text = SeatRuntime.describeAttendanceOutcome(AttendanceRunOutcome.Idle("签到与签退将在阶段 3 自动执行"))
-        assertTrue(text.contains("阶段 3"))
+    fun `到点推进结果的描述文案覆盖成功_重试_待核验_失败与错过`() {
+        val segment = ReservationSegment(
+            date = LocalDate.of(2026, 12, 29),
+            room = SeatRooms.NAN_GUAN_2F_B,
+            seat = "001",
+            startMinute = 8 * 60,
+            endMinute = 12 * 60,
+            reserveId = "R-1",
+            status = SegmentStatus.RESERVED,
+        )
+        val idle = SeatRuntime.describeAttendanceOutcome(
+            AttendanceRunOutcome.Idle("没有到点的签到或签退任务"),
+        )
+        assertTrue(idle.contains("没有到点"))
+
+        val retry = SeatRuntime.describeAttendanceOutcome(
+            AttendanceRunOutcome.RetryLater(LocalDateTime.of(2026, 12, 29, 7, 41), "未到时间"),
+        )
+        assertTrue(retry.contains("稍后重试"))
+        assertTrue(retry.contains("07:41"))
+
+        val checkedIn = SeatRuntime.describeAttendanceOutcome(AttendanceRunOutcome.CheckedIn(segment))
+        assertTrue(checkedIn.contains("已签到"))
+        val checkedOut = SeatRuntime.describeAttendanceOutcome(AttendanceRunOutcome.CheckedOut(segment))
+        assertTrue(checkedOut.contains("已签退"))
+
+        val unverified = SeatRuntime.describeAttendanceOutcome(
+            AttendanceRunOutcome.Unverified(SeatAttendanceActionKind.CHECK_IN, segment, "核验未确认"),
+        )
+        assertTrue(unverified.contains("待核验"))
+        val failed = SeatRuntime.describeAttendanceOutcome(
+            AttendanceRunOutcome.Failed(SeatAttendanceActionKind.CHECK_OUT, segment, "预约已取消"),
+        )
+        assertTrue(failed.contains("签退失败"))
+        val missed = SeatRuntime.describeAttendanceOutcome(
+            AttendanceRunOutcome.Missed(SeatAttendanceActionKind.CHECK_IN, segment, "已错过窗口"),
+        )
+        assertTrue(missed.contains("已错过签到"))
+        val needsHuman = SeatRuntime.describeAttendanceOutcome(AttendanceRunOutcome.NeedsHuman("重新登录"))
+        assertTrue(needsHuman.contains("需要人工处理"))
     }
 
     @Test

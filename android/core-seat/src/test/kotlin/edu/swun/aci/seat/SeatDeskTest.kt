@@ -269,4 +269,41 @@ class SeatDeskTest {
         ledger.raw = "{broken"
         assertInstanceOf(SeatTodayResult.Corrupt::class.java, d.loadTodayResult())
     }
+
+    @Test
+    fun `签到状态投影区分缺失_损坏并展示连续组状态与下一次动作`() = runTest {
+        val ledger = MemoryLedgerPort()
+        val d = desk(ledger = ledger)
+        assertEquals(SeatAttendanceStatus.Missing, d.loadAttendanceStatus())
+
+        val reserved = ReservationSegment(
+            date = date,
+            room = SeatRooms.NAN_GUAN_2F_B,
+            seat = "001",
+            startMinute = 8 * 60,
+            endMinute = 12 * 60,
+            reserveId = "R-1",
+            status = SegmentStatus.RESERVED,
+        )
+        val record = SeatLedgerRecord(
+            date = date,
+            room = SeatRooms.NAN_GUAN_2F_B,
+            seat = "001",
+            studyPeriod = StudyPeriod.DEFAULT,
+            segments = listOf(reserved),
+            status = SeatLedgerRunStatus.SUCCESS,
+            completed = true,
+            updatedAt = LocalDateTime.of(2026, 12, 28, 18, 1),
+        )
+        ledger.raw = SeatLedgerCodec.encode(record)
+        val present = assertInstanceOf(SeatAttendanceStatus.Present::class.java, d.loadAttendanceStatus())
+        val view = present.groups.first()
+        assertEquals("08:00–12:00", view.timeRangeText)
+        assertEquals("待履约", view.statusLabel)
+        assertTrue(view.nextActionText!!.contains("下次自动签到"))
+        assertTrue(view.nextActionText!!.contains("07:40"))
+
+        ledger.raw = "{broken"
+        assertInstanceOf(SeatAttendanceStatus.Corrupt::class.java, d.loadAttendanceStatus())
+    }
 }

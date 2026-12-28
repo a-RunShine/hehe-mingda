@@ -112,6 +112,28 @@ class SeatLedgerTest {
     }
 
     @Test
+    fun `到点任务说明_重试时间与提醒标记可随账本往返`() {
+        val retryAt = LocalDateTime.of(2026, 12, 29, 8, 5)
+        val withAttendance = record().copy(
+            attendance = listOf(
+                SeatAttendanceRecord(
+                    date = date,
+                    seat = "001",
+                    groupStartMinute = 8 * 60,
+                    groupEndMinute = 14 * 60,
+                    checkInStatus = CheckInStatus.CHECKED_IN_UNVERIFIED,
+                    checkOutStatus = CheckOutStatus.NOT_DUE,
+                    checkInDetail = "超星预约列表暂未显示签到状态",
+                    checkInRetryAt = retryAt,
+                    checkInAlerted = true,
+                ),
+            ),
+        )
+        val encoded = SeatLedgerCodec.encode(withAttendance)
+        assertEquals(SeatLedgerLoad.Loaded(withAttendance), SeatLedgerCodec.decode(encoded))
+    }
+
+    @Test
     fun `账本只写结构化字段不含任何凭据或Cookie信息`() {
         val encoded = SeatLedgerCodec.encode(record()).lowercase()
         val forbidden = listOf("cookie", "password", "passwd", "pwd", "studentid", "学号", "口令", "token", "jsessionid")

@@ -31,6 +31,13 @@ sealed interface SeatTodayResult {
     data class Corrupt(val reason: String) : SeatTodayResult
 }
 
+/** 页面读取「签到 / 签退状态」的只读投影：严格区分缺失与损坏。 */
+sealed interface SeatAttendanceStatus {
+    data object Missing : SeatAttendanceStatus
+    data class Present(val groups: List<SeatAttendanceGroupView>) : SeatAttendanceStatus
+    data class Corrupt(val reason: String) : SeatAttendanceStatus
+}
+
 /**
  * 图书馆座位的深模块接口（Issue #107 阶段 1）。
  *
@@ -76,6 +83,13 @@ interface SeatDesk {
      * 页面只渲染返回的账本，不自己拼规则；账本损坏时显式返回 [SeatTodayResult.Corrupt]。
      */
     suspend fun loadTodayResult(): SeatTodayResult
+
+    /**
+     * 今日附近（昨天 / 今天 / 明天账本）所有已预约连续组的签到 / 签退状态与下一次自动动作提示。
+     *
+     * 纯只读投影，规则（合并、窗口、状态文案）全部在 `:core-seat`；页面只渲染。
+     */
+    suspend fun loadAttendanceStatus(): SeatAttendanceStatus
 }
 
 /**
@@ -133,6 +147,24 @@ class DefaultSeatDesk(
         }
         val record = latest ?: return SeatTodayResult.Missing
         return SeatTodayResult.Present(record)
+    }
+
+    override suspend fun loadAttendanceStatus(): SeatAttendanceStatus {
+        val today = clock().toLocalDate()
+        val segments = mutableListOf<ReservationSegment>()
+        val attendance = mutableListOf<SeatAttendanceRecord>()
+        for (date in listOf(today.minusDays(1), today, today.plusDays(1))) {
+            when (val load = ledger.load(date)) {
+                is SeatLedgerLoad.Corrupt -> return SeatAttendanceStatus.Corrupt(load.reason)
+                SeatLedgerLoad.Missing -> Unit
+                is SeatLedgerLoad.Loaded -> {
+                    segments += load.record.segments
+                    attendance += load.record.attendance
+                }
+            }
+        }
+        val groups = SeatAttendancePlanner.project(segments, attendance, clock())
+        return if (groups.isEmpty()) SeatAttendanceStatus.Missing else SeatAttendanceStatus.Present(groups)
     }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {

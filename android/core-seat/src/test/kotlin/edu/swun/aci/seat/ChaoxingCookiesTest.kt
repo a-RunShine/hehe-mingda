@@ -56,6 +56,14 @@ class ChaoxingCookiesTest {
         assertTrue(ChaoxingCookies.isAllowedHost("office.chaoxing.com"))
         assertTrue(ChaoxingCookies.isAllowedHost("PASSPORT2.chaoxing.com"))
     }
+
+    @Test
+    fun `超星Cookie枚举地址使用真实getusedtimes路径`() {
+        val urls = ChaoxingCookies.ENUMERATION_URLS
+        assertTrue(urls.any { it == "https://office.chaoxing.com/data/apps/seat/getusedtimes" })
+        assertTrue(urls.none { it.contains("/data/apps/seat/seat/") })
+        assertTrue(urls.none { it.contains("room/info") || it.contains("seatgrid") })
+    }
 }
 
 class SeatModelsTest {

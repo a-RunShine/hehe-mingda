@@ -170,6 +170,15 @@ def _endpoint_contract(sample: dict) -> list[str]:
         problems.append("只读适配器仍带多余的 /seat/ 路径层")
     if "seatgrid" in code.lower():
         problems.append("只读适配器仍把 seatgrid 当作占用状态来源")
+    cookies = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingCookies.kt",
+        "",
+    )
+    cookies_code = strip_comments(cookies)
+    if "/data/apps/seat/getusedtimes" not in cookies_code:
+        problems.append("Cookie 枚举地址没有使用真实 getusedtimes 路径")
+    if "/data/apps/seat/seat/" in cookies_code:
+        problems.append("Cookie 枚举地址仍带多余的 /seat/ 路径层")
     return problems
 
 

@@ -206,13 +206,33 @@ internal object SeatJsonParser {
         val endRaw = firstString(obj, END_KEYS)
         val startMinute = parseReservationMinute(startRaw, entryDate ?: date, zone, isEnd = false)
         val endMinute = parseReservationMinute(endRaw, entryDate ?: date, zone, isEnd = true)
+        val status = parseReservationStatus(
+            firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus")),
+        )
         return SeatReservationRecord(
             reserveId = id,
             seat = seat,
             startMinute = startMinute,
             endMinute = endMinute,
             date = entryDate,
+            status = status,
         )
+    }
+
+    /** 宽松解析服务端预约状态：数字码与中文标签都接受，未知值返回 null。 */
+    private fun parseReservationStatus(raw: String?): Int? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        text.toIntOrNull()?.let { return it }
+        return when (text) {
+            "待履约" -> SeatReservationRecord.STATUS_PENDING
+            "学习中", "使用中", "已签到" -> SeatReservationRecord.STATUS_IN_USE
+            "已履约", "已结束", "已完成", "已签退" -> SeatReservationRecord.STATUS_FINISHED
+            "暂离" -> SeatReservationRecord.STATUS_TEMP_LEAVE
+            "被监督" -> SeatReservationRecord.STATUS_SUPERVISED
+            "已取消", "已退座" -> SeatReservationRecord.STATUS_CANCELLED
+            else -> null
+        }
     }
 
     private fun parseReservationMinute(

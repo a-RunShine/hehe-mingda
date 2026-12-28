@@ -246,8 +246,8 @@ object SeatRuntime {
             cancelAttendanceScheduling(appContext)
             return SeatAttendanceScheduleSync.Cancelled
         }
-        // 刚执行完仍返回 Idle（阶段 3 未接通）或兜底已拉起服务时，不重复排同一开放窗口的
-        // 即时闹钟，避免阶段 2 空转；下次前台 / 开机 / 18:00 运行时会再次对齐。
+        // 前台检查点已判定要直接拉起服务（或刚执行完无需立即重复排程）时，
+        // 不重复排同一开放窗口的即时闹钟；下次前台 / 开机 / 运行时会再次对齐。
         if (suppressOpenWindow && next.windowOpen) {
             cancelAttendanceScheduling(appContext)
             return SeatAttendanceScheduleSync.Cancelled
@@ -300,16 +300,44 @@ object SeatRuntime {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
         val appContext = context.applicationContext
-        val sync = syncSchedule(appContext, now, zoneId)
-        if (sync !is SeatScheduleSync.Scheduled) return
-        val decision = SeatSchedulePolicy.decideWake(
-            enabled = true,
-            now = now,
-            running = isBookingRunning(),
-            settled = isSettled(appContext, now),
-        )
-        if (decision == SeatSchedulePolicy.WakeDecision.StartNow) {
-            startService(appContext, manual = false)
+        val sync = syncSchedule(appContext, now, zoneId, syncAttendance = false)
+        if (sync is SeatScheduleSync.Scheduled) {
+            val decision = SeatSchedulePolicy.decideWake(
+                enabled = true,
+                now = now,
+                running = isBookingRunning(),
+                settled = isSettled(appContext, now),
+            )
+            if (decision == SeatSchedulePolicy.WakeDecision.StartNow) {
+                startService(appContext, manual = false)
+            }
+        }
+        reconcileAttendanceOnForeground(appContext, now, zoneId)
+    }
+
+    /**
+     * 回到前台 / 页面打开时的到点任务对齐：
+     * - 先按账本排下一次闹钟与兜底；
+     * - 如果此刻有窗口已开放的动作或已过期未收口的签到 / 签退，直接拉起现有座位到点服务补跑，
+     *   让核心 `advanceAttendance` 在检查点补记 MISSED / 高优提醒或执行到期动作。
+     * 这里只做「读账本 → 排 / 取消 / 拉起」，不写规则、不写账本。
+     */
+    suspend fun reconcileAttendanceOnForeground(
+        context: Context,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val appContext = context.applicationContext
+        val snapshot = attendanceSnapshot(appContext, now)
+        if (snapshot.corrupted) {
+            syncAttendanceSchedule(appContext, now, zoneId)
+            return
+        }
+        val needs = SeatAttendancePlanner.needsAttention(snapshot.segments, snapshot.attendance, now)
+        val running = isAttendanceRunning()
+        syncAttendanceSchedule(appContext, now, zoneId, suppressOpenWindow = needs && !running)
+        if (needs && !running) {
+            startAttendanceService(appContext)
         }
     }
 
@@ -431,7 +459,8 @@ object SeatRuntime {
 
     /**
      * 前台服务内执行一轮座位到点任务：只调用深模块 `SeatAutomation.advanceAttendance`，
-     * 阶段 3 该入口返回 Idle 且不提交任何请求；执行完重排下一次到点动作（或取消）。
+     * 规则、窗口、连续组合并、核验与通知全部在 `:core-seat`；执行完按账本里的
+     * 下一次动作（含 RetryLater 写入的 retryAt）重排下一次到点闹钟与兜底。
      */
     suspend fun runScheduledAttendance(
         context: Context,
@@ -465,6 +494,14 @@ object SeatRuntime {
             "已签到：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText}"
         is AttendanceRunOutcome.CheckedOut ->
             "已签退：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText}"
+        is AttendanceRunOutcome.RetryLater ->
+            "到点任务稍后重试（${outcome.retryAt}）：${outcome.reason}"
+        is AttendanceRunOutcome.Unverified ->
+            "已${outcome.kind.label}待核验：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
+        is AttendanceRunOutcome.Failed ->
+            "${outcome.kind.label}失败：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
+        is AttendanceRunOutcome.Missed ->
+            "已错过${outcome.kind.label}：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
         is AttendanceRunOutcome.NeedsHuman -> "到点任务需要人工处理：${outcome.reason}"
     }
 }

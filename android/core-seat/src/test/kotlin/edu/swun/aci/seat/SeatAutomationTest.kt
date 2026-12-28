@@ -693,13 +693,13 @@ class SeatAutomationTest {
     }
 
     @Test
-    fun `阶段2的签到签退推进显式返回空闲不发请求`() = runTest {
+    fun `没有预约账本时签到签退推进返回空闲且不读写任何东西`() = runTest {
         val k = kit()
         val outcome = k.automation.advanceAttendance(runNow)
-        val idle = assertInstanceOf(AttendanceRunOutcome.Idle::class.java, outcome)
-        assertTrue(idle.reason.contains("阶段 3"))
+        assertInstanceOf(AttendanceRunOutcome.Idle::class.java, outcome)
         assertTrue(k.write.reserveCalls.isEmpty())
         assertEquals(0, k.write.otherCalls)
         assertNull(k.ledger.load(targetDate))
+        assertTrue(k.notifier.notifications.isEmpty())
     }
 }

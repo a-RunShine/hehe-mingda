@@ -1,6 +1,6 @@
-# 图书馆座位：18:00 自动预约的编排、账本、写适配器与通知
+# 图书馆座位：18:00 自动预约与自动签到 / 签退的编排、账本、写适配器与通知
 
-> Refs #107（阶段 2，2026-12-28）。本 ADR 记录阶段 2 的自动预约边界与关键决策；阶段 1 模块与超星会话见 [ADR-0019](0019-library-seat-core-module-and-chaoxing-session.md)。
+> Refs #107（阶段 2–3，2026-12-28）。本 ADR 记录阶段 2 的自动预约与阶段 3 的自动签到 / 签退边界与关键决策；阶段 1 模块与超星会话见 [ADR-0019](0019-library-seat-core-module-and-chaoxing-session.md)。
 
 ## 背景
 
@@ -16,7 +16,7 @@
 - 开关关闭只返回 `Disabled`，不查询、不提交、不通知；偏好或账本损坏停止自动写操作并作为 `NeedsHuman` + 高优通知。
 - 写结果显式分类：`Ok`（写 `reserveId` 与已预约，并用预约列表核验补 `reserveId`）、`TransportFailed`（先查列表核验：已存在→已预约；确认不存在且提交次数 < 2 → 本轮补提一次；否则标记失败；无法确认→ `RESERVED_UNVERIFIED` 待核验并高优通知）、`BusinessError`（座位被占仅在尚未有任何成功段时按候选顺序换座重算；已有成功段不换座、保持部分成功并记录失败原因；规则/上限拒绝停止继续提交）、`SessionExpired`（高优提示重新登录，保留已成功段，本轮剩余段留待重入）、`NeedsHuman`（验证码/风控/异常页立即停止本轮，保留已成功段并高优告警）。
 - 幂等：已成功段不再提交；待核验段先核验；所有段终态后账本 `completed=true`，同一目标日再调用直接返回账本结果，不重复查询/提交/通知。
-- `advanceAttendance(now)` 阶段 2 只返回 `Idle`，不发签到/签退请求，给阶段 3 留接缝。
+- `advanceAttendance(now)` 的阶段 3 行为见第 3.6 节；阶段 2 先以 `Idle` 占位留给阶段 3，现已接通真实编排。
 
 ### 2. 独立预约账本
 
@@ -35,17 +35,29 @@
 - 成功响应真实形状为 `{"success":true,"data":{"seatReserve":{"id":...}}}`，`reserveId` 优先取 `data.seatReserve.id`（保留旧兼容路径）；`success:true` 但没有 id 时仍返回 `Ok(null)`，交给预约列表核验补全，不误判失败。
 - 响应按传输失败 / 会话过期 / 验证码风控 / 业务拒绝显式分类；样本单测使用脱敏 fixture。
 - 预约列表查询在只读适配器：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`，解析 `data.reserveList`（宽松解析，缺字段条目归为无法确认）。
-- 取消先实现（GET `/data/apps/seat/cancel?id=<reserveId>`，不在 UI 暴露）；`checkIn` / `checkOut` 阶段 2 显式返回 `NOT_IMPLEMENTED`，绝不发错请求。
+- 取消先实现（GET `/data/apps/seat/cancel?id=<reserveId>`，不在 UI 暴露）。
+- 签到 / 签退（阶段 3）：签到（含暂离后回座）走 `GET https://office.chaoxing.com/data/apps/seat/sign?id=<reserveId>`；签退走 `GET https://office.chaoxing.com/data/apps/seat/signback?id=<reserveId>`。两者只带当前超星 Cookie 与座位操作页 Referer `https://office.chaoxing.com/front/apps/seat/code?id=<roomId>&seatNum=<seatNum>`，不发任何页面 token / 签名；缺少 Cookie 返回 `SessionExpired`，缺少预约编号返回 `BusinessError` 且不发请求；响应分类复用 `classifyWriteResponse`（不回填预约编号），业务拒绝保留原始 msg 供「未到时间 / 已签到 / 已签退 / 预约不存在」判断，解析失败不编造成功。
 
-### 3.5 到点任务（签到 / 签退）提前接通调度
+### 3.5 到点任务调度（阶段 2 骨架，阶段 3 接通执行）
 
-阶段 2 先把「到点任务」的调度骨架接上，阶段 3 只补签到 / 签退业务接口与页面状态：
+阶段 2 先把「到点任务」的调度骨架接上，阶段 3 在其上接入真实编排、写接口、账本状态、通知与页面投影：
 
 - 核心纯逻辑 `SeatAttendancePlanner`（`:core-seat`）：由已预约段（`status == RESERVED`）推导连续组——同日期、同阅览室、同座位且首尾相接的段合并为一个签到组，只在组首排一次签到、组尾排一次签退；签到窗口为组首开始前后 20 分钟，签退窗口为组尾结束前后 20 分钟（支持跨日 0 点 / 24 点）；已签到 / 已签退 / 失败 / 错过等终态不重复排；所有时间由传入的 `now` 计算。
 - 账本 `SeatLedgerRecord.attendance`（可选列表，旧账本缺省为空）持久化每个连续组的签到 / 签退状态；调度只读账本，不写账本、不提交预约。
 - App 调度复用现有精确闹钟与 `ProbeAlarmReceiver` → `ProbeForegroundService` 串行壳层：新增座位到点模式 `seat_attendance` 与 requestCode 2302（下一次到点动作）/ 2303（开机补跑），避开 2300/2301 及既有段；不新增接收器 / 服务 / 权限。无精确闹钟权限沿用现有降级与页面提示。
 - `SeatRuntime.syncAttendanceSchedule` 读取今天 ±1 天账本，调用核心 `SeatAttendancePlanner.nextAction` 排下一次精确闹钟与 WorkManager 兜底（`SeatAttendanceFallbackWorker`），没有待执行动作或账本损坏时取消 2302/2303 与到点兜底（不碰 18:00 预约闹钟）；预约成功（含部分成功）、App 回前台 / 页面进出、开机后都会对齐；开机窗口已开放时只排 2303 补跑闹钟，不直接拉起服务。
-- 到点闹钟拉起前台服务的新座位签到模式，服务只调用 `SeatAutomation.advanceAttendance(now)`；阶段 2 该入口返回 `Idle` 且 `SeatWritePort.checkIn/checkOut` 仍为 `NOT_IMPLEMENTED`，不发签到 / 签退请求，阶段 3 接通后自动生效。
+- 到点闹钟拉起前台服务的新座位签到模式，服务只调用 `SeatAutomation.advanceAttendance(now)`；阶段 3 该入口执行真实签到 / 签退编排并把下一次闹钟/兜底按账本里的下一次动作（含 `RetryLater` 写入的 `retryAt`）重排。
+
+### 3.6 签到 / 签退编排 `advanceAttendance(now)`
+
+- 规则与状态全部在 `:core-seat` 的 `DefaultSeatAutomation.advanceAttendance`：读取昨天 / 今天 / 明天账本（覆盖跨日签到与跨日签退窗口），用 `SeatAttendancePlanner` 推导连续组与到点状态；账本损坏时停止并走高优 `ledgerCorrupt` 通知，不发起任何写请求。
+- 每次运行最多处理一个到点动作（串行），只对连续组锚点调用 `SeatWritePort.checkIn/checkOut`：签到取组首段、签退取组尾段；中间段不重复签到 / 签退；部分段失败不影响成功段合并。
+- 窗口与重试：弹性窗口保持前后 20 分钟（跨日安全）；服务端明确「还没到时间」时保持窗口开放，按 `SeatRules.ATTENDANCE_RETRY_INTERVAL_SECONDS`（60 秒）间隔写入 `retryAt` 并返回 `AttendanceRunOutcome.RetryLater(retryAt, reason)`，调度把下一次 2302 闹钟与兜底排到 `retryAt`，不热循环；到窗口结束仍失败转 `MISSED` 并高优提醒。
+- 结果处理显式分类：写成功用 `myReservations` 对照服务端预约状态核验（0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消，字段解析宽松）——核验通过记 `CHECKED_IN` / `CHECKED_OUT`（安静通知）；回包成功但核验不到记 `CHECKED_IN_UNVERIFIED` / `CHECKED_OUT_UNVERIFIED`，窗口内只继续核验、不重复提交，并高优提醒；业务拒绝且提示「已签到 / 已签退」视为成功并核验记账；其它业务拒绝记 `CHECK_IN_FAILED` / `CHECK_OUT_FAILED` 并高优通知、停止该动作；传输失败先查预约列表核验，已成功记成功、确认未完成且窗口内安排稍后重试、无法确认记待核验并高优通知；会话过期 / 验证码风控 / 安全页停止自动动作并高优通知（当前动作记失败终态，已成功状态保留）；预约列表暂不可用但写入明确成功时保留成功状态并记录核验失败。
+- 窗口过期检查点：`advanceAttendance` 在前台同步 / 服务拉起时把已过期未终态的签到或签退补记 `MISSED`（高优通知未签到 / 未签退的违规风险，每种只提醒一次，终态不重复通知 / 不重复排程）；`SeatAttendancePlanner.needsAttention` 供 App 前台决定是否拉起现有座位到点服务。
+- 账本每条 `SeatAttendanceRecord` 持久化签到 / 签退状态、失败或核验说明、`retryAt` 与提醒标记；状态变化更新账本 `updatedAt` 并落盘，与调度一致。
+- 通知继续走核心 `SeatNotifier` 端口与既有渠道：签到 / 签退成功安静（`QUIET_RESULT` → 现有 `SIGN_RESULT`），待核验 / 失败 / 错过 / 会话过期 / 风控高优（`HIGH_ALERT` → 现有 `GUARD_ACTION`）；文案含日期、保留前导零的座位号、时间段、状态与下一步，不含 Cookie 或学号。
+- 页面只读投影：`SeatDesk.loadAttendanceStatus()` 返回 `SeatAttendancePlanner.project` 算好的每个连续组状态（待履约 / 已签到 / 待核验 / 已签退 / 失败 / 已错过）与下一次自动动作提示；`SeatScreen` 在「最近一次预约结果」卡片内只渲染，不写规则、不新增交互。
 
 ### 4. 通知与今日结果
 
@@ -69,6 +81,6 @@
 
 ## 边界与后果
 
-- 阶段 3 的自动签到 / 签退继续走 `SeatAutomation.advanceAttendance` 与 `SeatWritePort.checkIn/checkOut`，不需要改调度壳层；签到/签退接口路径与窗口方向仍待真机实测回填。
+- 自动签到 / 签退继续走 `SeatAutomation.advanceAttendance` 与 `SeatWritePort.checkIn/checkOut`，不新增接收器 / 服务 / 渠道；签到/签退接口与 20 分钟窗口方向仍待真机实测回填，回填点集中在 `SeatRules.FLEX_WINDOW_MINUTES` 与 `ChaoxingSeatWriteAdapter`。
 - 真实超星提交页字段（旧/新版本差异、`seatId`/`pageToken`、签名参与字段）以脱敏样本锁住当前契约，真机提交由 Engineering Lead / 主人验收时校正。
 - 取消接口契约先按公开路径实现且不在 UI 暴露，真机再复核。

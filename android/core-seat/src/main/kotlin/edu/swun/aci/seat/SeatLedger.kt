@@ -179,6 +179,12 @@ internal object SeatLedgerCodec {
         val groupEndMinute: Int,
         val checkInStatus: String,
         val checkOutStatus: String,
+        val checkInDetail: String? = null,
+        val checkOutDetail: String? = null,
+        val checkInRetryAt: String? = null,
+        val checkOutRetryAt: String? = null,
+        val checkInAlerted: Boolean = false,
+        val checkOutAlerted: Boolean = false,
     )
 
     fun encode(record: SeatLedgerRecord): String = json.encodeToString(
@@ -229,6 +235,12 @@ internal object SeatLedgerCodec {
                     groupEndMinute = it.groupEndMinute,
                     checkInStatus = it.checkInStatus.name,
                     checkOutStatus = it.checkOutStatus.name,
+                    checkInDetail = it.checkInDetail,
+                    checkOutDetail = it.checkOutDetail,
+                    checkInRetryAt = it.checkInRetryAt?.toString(),
+                    checkOutRetryAt = it.checkOutRetryAt?.toString(),
+                    checkInAlerted = it.checkInAlerted,
+                    checkOutAlerted = it.checkOutAlerted,
                 )
             },
         ),
@@ -345,6 +357,12 @@ internal object SeatLedgerCodec {
                 ?: return SeatLedgerLoad.Corrupt("账本签到状态无效")
             val checkOut = enumOrNull<CheckOutStatus>(item.checkOutStatus)
                 ?: return SeatLedgerLoad.Corrupt("账本签退状态无效")
+            val checkInRetryAt = item.checkInRetryAt?.let { text ->
+                parseDateTime(text) ?: return SeatLedgerLoad.Corrupt("账本签到重试时间无效")
+            }
+            val checkOutRetryAt = item.checkOutRetryAt?.let { text ->
+                parseDateTime(text) ?: return SeatLedgerLoad.Corrupt("账本签退重试时间无效")
+            }
             attendance += SeatAttendanceRecord(
                 date = itemDate,
                 seat = item.seat,
@@ -352,6 +370,12 @@ internal object SeatLedgerCodec {
                 groupEndMinute = item.groupEndMinute,
                 checkInStatus = checkIn,
                 checkOutStatus = checkOut,
+                checkInDetail = item.checkInDetail,
+                checkOutDetail = item.checkOutDetail,
+                checkInRetryAt = checkInRetryAt,
+                checkOutRetryAt = checkOutRetryAt,
+                checkInAlerted = item.checkInAlerted,
+                checkOutAlerted = item.checkOutAlerted,
             )
         }
         return SeatLedgerLoad.Loaded(

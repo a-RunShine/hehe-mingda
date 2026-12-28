@@ -39,10 +39,38 @@ data class SeatReservationRecord(
     val startMinute: Int?,
     val endMinute: Int?,
     val date: LocalDate? = null,
+    /**
+     * 服务端预约状态码：0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消。
+     *
+     * 字段缺失或无法识别时保持 null，由签到 / 签退核验保守地判为「无法确认」。
+     */
+    val status: Int? = null,
 ) {
     /** 这条记录是否足以与某个预约段比对（座位号与起止时间都必须可解析）。 */
     val isUsableForMatch: Boolean
         get() = seat != null && startMinute != null && endMinute != null && startMinute < endMinute
+
+    /** 是否已处于「已签到」服务端状态：学习中、暂离（仍算已签到）或被监督。 */
+    val isCheckedInStatus: Boolean
+        get() = status == STATUS_IN_USE || status == STATUS_TEMP_LEAVE || status == STATUS_SUPERVISED
+
+    /** 是否已处于「已签退 / 已结束」服务端状态。 */
+    val isFinishedStatus: Boolean get() = status == STATUS_FINISHED
+
+    /** 是否已取消。 */
+    val isCancelledStatus: Boolean get() = status == STATUS_CANCELLED
+
+    /** 服务端状态的中文说明（用于核验失败的提示，不编造未知状态）。 */
+    val statusLabel: String
+        get() = when (status) {
+            STATUS_PENDING -> "待履约"
+            STATUS_IN_USE -> "学习中"
+            STATUS_FINISHED -> "已履约/已结束"
+            STATUS_TEMP_LEAVE -> "暂离"
+            STATUS_SUPERVISED -> "被监督"
+            STATUS_CANCELLED -> "已取消"
+            else -> "未知"
+        }
 
     fun matches(segment: ReservationSegment): Boolean {
         if (!isUsableForMatch) return false
@@ -53,6 +81,15 @@ data class SeatReservationRecord(
         val end = endMinute ?: return false
         // 时间有重叠即视为同一预约（服务端可能把连续段合并成一条展示）。
         return start < segment.endMinute && end > segment.startMinute
+    }
+
+    companion object {
+        const val STATUS_PENDING: Int = 0
+        const val STATUS_IN_USE: Int = 1
+        const val STATUS_FINISHED: Int = 2
+        const val STATUS_TEMP_LEAVE: Int = 3
+        const val STATUS_SUPERVISED: Int = 5
+        const val STATUS_CANCELLED: Int = 7
     }
 }
 
@@ -101,8 +138,8 @@ sealed interface SeatWriteResult {
 /**
  * 写操作端口（提交预约 / 取消 / 签到 / 签退）。
  *
- * 阶段 2 由核心模块的 [ChaoxingSeatWriteAdapter] 实现预约提交与取消，并复用同一套
- * [SeatReadPort] 做核验；签到 / 签退保留到阶段 3，当前显式返回未实现且不发请求。
+ * 核心模块的 [ChaoxingSeatWriteAdapter] 实现预约提交、取消与签到 / 签退，并复用
+ * 同一套 [SeatReadPort] 做核验。
  */
 interface SeatWritePort {
     suspend fun reserve(segment: ReservationSegment): SeatWriteResult
@@ -120,7 +157,7 @@ interface SeatAutomation {
     /** 执行一轮 18:00 自动预约；可重复调用，由账本保证不重复提交。 */
     suspend fun runBooking(now: java.time.LocalDateTime): BookingRunOutcome
 
-    /** 推进签到 / 签退状态到当前时刻；阶段 3 实现。 */
+    /** 推进签到 / 签退状态到当前时刻：窗口内执行、核验、重试、记错过与通知。 */
     suspend fun advanceAttendance(now: java.time.LocalDateTime): AttendanceRunOutcome
 }
 
@@ -134,11 +171,36 @@ sealed interface BookingRunOutcome {
     data class QueryFailed(val date: java.time.LocalDate, val message: String) : BookingRunOutcome
 }
 
-/** 一轮签到 / 签退推进的结果（阶段 3 填充；阶段 1 仅定义形状）。 */
+/** 一轮签到 / 签退推进的结果（显式分类，不吞原因）。 */
 sealed interface AttendanceRunOutcome {
     data class Idle(val reason: String) : AttendanceRunOutcome
     data class CheckedIn(val segment: ReservationSegment) : AttendanceRunOutcome
     data class CheckedOut(val segment: ReservationSegment) : AttendanceRunOutcome
+
+    /** 服务端明确「还没到时间」或传输失败已确认未完成：调度把下一次动作排到 [retryAt]。 */
+    data class RetryLater(val retryAt: java.time.LocalDateTime, val reason: String) : AttendanceRunOutcome
+
+    /** 已提交但暂时无法在服务端确认到已签到 / 已签退状态，不会重复提交。 */
+    data class Unverified(
+        val kind: SeatAttendanceActionKind,
+        val segment: ReservationSegment,
+        val reason: String,
+    ) : AttendanceRunOutcome
+
+    /** 业务拒绝、会话过期或风控导致该动作失败（已记终态，不无限重试）。 */
+    data class Failed(
+        val kind: SeatAttendanceActionKind,
+        val segment: ReservationSegment,
+        val reason: String,
+    ) : AttendanceRunOutcome
+
+    /** 窗口已过期仍未完成，已标记错过并高优提醒（每种只提醒一次）。 */
+    data class Missed(
+        val kind: SeatAttendanceActionKind,
+        val segment: ReservationSegment,
+        val reason: String,
+    ) : AttendanceRunOutcome
+
     data class NeedsHuman(val reason: String) : AttendanceRunOutcome
 }
 

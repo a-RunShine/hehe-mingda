@@ -25,6 +25,10 @@ data class SeatAttendanceGroup(
     val segments: List<ReservationSegment>,
     val checkInStatus: CheckInStatus = CheckInStatus.NOT_YET_WINDOW,
     val checkOutStatus: CheckOutStatus = CheckOutStatus.NOT_DUE,
+    val checkInRetryAt: LocalDateTime? = null,
+    val checkOutRetryAt: LocalDateTime? = null,
+    val checkInAlerted: Boolean = false,
+    val checkOutAlerted: Boolean = false,
 )
 
 /** 一次需要执行（或正在窗口内）的到点任务。 */
@@ -54,6 +58,12 @@ data class SeatAttendanceRecord(
     val groupEndMinute: Int,
     val checkInStatus: CheckInStatus = CheckInStatus.NOT_YET_WINDOW,
     val checkOutStatus: CheckOutStatus = CheckOutStatus.NOT_DUE,
+    val checkInDetail: String? = null,
+    val checkOutDetail: String? = null,
+    val checkInRetryAt: LocalDateTime? = null,
+    val checkOutRetryAt: LocalDateTime? = null,
+    val checkInAlerted: Boolean = false,
+    val checkOutAlerted: Boolean = false,
 ) {
     fun matches(group: SeatAttendanceGroup): Boolean =
         date == group.date &&
@@ -77,6 +87,28 @@ data class SeatAttendanceRecord(
     }
 }
 
+/**
+ * 页面只读投影：每个连续组的当前签到 / 签退状态与下一次自动动作提示。
+ *
+ * 由核心纯逻辑算好文案，页面只渲染，不自己算窗口或合并规则。
+ */
+data class SeatAttendanceGroupView(
+    val date: LocalDate,
+    val seat: String,
+    val startMinute: Int,
+    val endMinute: Int,
+    val timeRangeText: String,
+    val segmentCount: Int,
+    val checkInStatus: CheckInStatus,
+    val checkOutStatus: CheckOutStatus,
+    val checkInLabel: String,
+    val checkOutLabel: String,
+    val statusLabel: String,
+    val detail: String?,
+    val nextActionText: String?,
+    val needsAttention: Boolean,
+)
+
 /** 签到 / 签退终态判定：已签、待核验、失败、错过都算终态，不重复排到点任务。 */
 val CheckInStatus.isAttendanceTerminal: Boolean
     get() = this == CheckInStatus.CHECKED_IN ||
@@ -99,7 +131,7 @@ val CheckOutStatus.isAttendanceTerminal: Boolean
  * - 签到窗口 = 组首开始前 20 分钟到开始后 20 分钟；签退窗口 = 组尾结束前 20 分钟到
  *   结束后 20 分钟；窗口可以跨日（0 点前后或 24 点之后）。
  * - 已签到 / 已签退 / 失败 / 错过终态不重复排；窗口已经过期但未记终态的任务也不再排
- *   （避免无限重试过期任务，状态由阶段 3 回填）。
+ *   （避免无限重试过期任务，由 `advanceAttendance` 的检查点补记 MISSED）。
  * - 所有时间计算都基于注入的 `now`，不读系统时钟。
  */
 object SeatAttendancePlanner {
@@ -151,6 +183,10 @@ object SeatAttendancePlanner {
                 group.copy(
                     checkInStatus = record.checkInStatus,
                     checkOutStatus = record.checkOutStatus,
+                    checkInRetryAt = record.checkInRetryAt,
+                    checkOutRetryAt = record.checkOutRetryAt,
+                    checkInAlerted = record.checkInAlerted,
+                    checkOutAlerted = record.checkOutAlerted,
                 )
             }
         }
@@ -167,7 +203,9 @@ object SeatAttendancePlanner {
         val candidates = mutableListOf<SeatAttendanceAction>()
         for (group in groups) {
             val dayStart = group.date.atStartOfDay()
-            if (!group.checkInStatus.isAttendanceTerminal) {
+            val checkInEligible = !group.checkInStatus.isAttendanceTerminal ||
+                (group.checkInStatus == CheckInStatus.CHECKED_IN_UNVERIFIED && group.checkInRetryAt != null)
+            if (checkInEligible) {
                 val action = actionFor(
                     kind = SeatAttendanceActionKind.CHECK_IN,
                     group = group,
@@ -175,10 +213,13 @@ object SeatAttendancePlanner {
                     windowStart = dayStart.plusMinutes(group.startMinute - CHECK_IN_MARGIN_MINUTES),
                     windowEnd = dayStart.plusMinutes(group.startMinute + CHECK_IN_MARGIN_MINUTES),
                     now = now,
+                    retryAt = group.checkInRetryAt,
                 )
                 if (action != null) candidates += action
             }
-            if (!group.checkOutStatus.isAttendanceTerminal) {
+            val checkOutEligible = !group.checkOutStatus.isAttendanceTerminal ||
+                (group.checkOutStatus == CheckOutStatus.CHECKED_OUT_UNVERIFIED && group.checkOutRetryAt != null)
+            if (checkOutEligible) {
                 val action = actionFor(
                     kind = SeatAttendanceActionKind.CHECK_OUT,
                     group = group,
@@ -186,6 +227,7 @@ object SeatAttendancePlanner {
                     windowStart = dayStart.plusMinutes(group.endMinute - CHECK_IN_MARGIN_MINUTES),
                     windowEnd = dayStart.plusMinutes(group.endMinute + CHECK_IN_MARGIN_MINUTES),
                     now = now,
+                    retryAt = group.checkOutRetryAt,
                 )
                 if (action != null) candidates += action
             }
@@ -206,19 +248,202 @@ object SeatAttendancePlanner {
         windowStart: LocalDateTime,
         windowEnd: LocalDateTime,
         now: LocalDateTime,
+        retryAt: LocalDateTime?,
     ): SeatAttendanceAction? {
         if (now.isAfter(windowEnd)) return null
-        val open = !now.isBefore(windowStart)
+        if (retryAt != null && retryAt.isAfter(windowEnd)) return null
+        val effectiveStart = if (retryAt != null && retryAt.isAfter(windowStart)) retryAt else windowStart
+        val open = !now.isBefore(effectiveStart)
         return SeatAttendanceAction(
             kind = kind,
             group = group,
             anchorSegment = anchorSegment,
             windowStart = windowStart,
             windowEnd = windowEnd,
-            triggerAt = if (open) now else windowStart,
+            triggerAt = if (open) now else effectiveStart,
             windowOpen = open,
         )
     }
+
+    /**
+     * 前台 / 服务检查点是否需要拉起一次到点推进（只读纯判断）：
+     * - 有窗口已开放（或重试已到点）的待执行动作；
+     * - 有窗口已经过期但还没记终态（含待核验待收口）的签到 / 签退，需要补记 MISSED 或提醒。
+     */
+    fun needsAttention(
+        segments: List<ReservationSegment>,
+        attendance: List<SeatAttendanceRecord> = emptyList(),
+        now: LocalDateTime,
+    ): Boolean {
+        val next = nextAction(segments, attendance, now)
+        if (next != null && next.windowOpen) return true
+        for (group in groups(segments, attendance)) {
+            val dayStart = group.date.atStartOfDay()
+            val checkInEnd = dayStart.plusMinutes(group.startMinute + CHECK_IN_MARGIN_MINUTES)
+            val checkOutEnd = dayStart.plusMinutes(group.endMinute + CHECK_IN_MARGIN_MINUTES)
+            if (!group.checkInStatus.isAttendanceTerminal && now.isAfter(checkInEnd)) return true
+            if (!group.checkOutStatus.isAttendanceTerminal && now.isAfter(checkOutEnd)) return true
+            if (group.checkInStatus == CheckInStatus.CHECKED_IN_UNVERIFIED &&
+                now.isAfter(checkInEnd) &&
+                (group.checkInRetryAt != null || !group.checkInAlerted)
+            ) {
+                return true
+            }
+            if (group.checkOutStatus == CheckOutStatus.CHECKED_OUT_UNVERIFIED &&
+                now.isAfter(checkOutEnd) &&
+                (group.checkOutRetryAt != null || !group.checkOutAlerted)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** 页面只读投影：每个连续组的状态与下一次自动动作提示（页面不重算窗口 / 合并规则）。 */
+    fun project(
+        segments: List<ReservationSegment>,
+        attendance: List<SeatAttendanceRecord> = emptyList(),
+        now: LocalDateTime,
+    ): List<SeatAttendanceGroupView> {
+        val groups = groups(segments, attendance)
+        return groups.map { group ->
+            val record = attendance.lastOrNull { it.matches(group) }
+            val dayStart = group.date.atStartOfDay()
+            val checkInStart = dayStart.plusMinutes(group.startMinute - CHECK_IN_MARGIN_MINUTES)
+            val checkInEnd = dayStart.plusMinutes(group.startMinute + CHECK_IN_MARGIN_MINUTES)
+            val checkOutStart = dayStart.plusMinutes(group.endMinute - CHECK_IN_MARGIN_MINUTES)
+            val checkOutEnd = dayStart.plusMinutes(group.endMinute + CHECK_IN_MARGIN_MINUTES)
+            val effectiveIn = effectiveCheckIn(group.checkInStatus, now, checkInStart, checkInEnd)
+            val effectiveOut = effectiveCheckOut(group.checkOutStatus, now, checkOutStart, checkOutEnd)
+            val statusLabel = overallLabel(effectiveIn, effectiveOut)
+            val detail = listOfNotNull(
+                record?.checkInDetail?.takeIf { it.isNotBlank() },
+                record?.checkOutDetail?.takeIf { it.isNotBlank() },
+            ).joinToString("；").ifBlank { null }
+            val nextText = nextActionText(group, record, effectiveIn, effectiveOut, now)
+            val attention = effectiveIn == CheckInStatus.CHECK_IN_FAILED ||
+                effectiveOut == CheckOutStatus.CHECK_OUT_FAILED ||
+                effectiveIn == CheckInStatus.MISSED ||
+                effectiveOut == CheckOutStatus.MISSED ||
+                effectiveIn == CheckInStatus.CHECKED_IN_UNVERIFIED ||
+                effectiveOut == CheckOutStatus.CHECKED_OUT_UNVERIFIED ||
+                effectiveIn == CheckInStatus.WINDOW_OPEN ||
+                effectiveOut == CheckOutStatus.WINDOW_OPEN
+            SeatAttendanceGroupView(
+                date = group.date,
+                seat = group.seat,
+                startMinute = group.startMinute,
+                endMinute = group.endMinute,
+                timeRangeText = "${SeatRules.formatMinute(group.startMinute)}–${SeatRules.formatMinute(group.endMinute)}",
+                segmentCount = group.segments.size,
+                checkInStatus = effectiveIn,
+                checkOutStatus = effectiveOut,
+                checkInLabel = effectiveIn.label,
+                checkOutLabel = effectiveOut.label,
+                statusLabel = statusLabel,
+                detail = detail,
+                nextActionText = nextText,
+                needsAttention = attention,
+            )
+        }
+    }
+
+    private fun effectiveCheckIn(
+        stored: CheckInStatus,
+        now: LocalDateTime,
+        windowStart: LocalDateTime,
+        windowEnd: LocalDateTime,
+    ): CheckInStatus = when {
+        stored.isAttendanceTerminal -> stored
+        now.isAfter(windowEnd) -> CheckInStatus.MISSED
+        !now.isBefore(windowStart) -> CheckInStatus.WINDOW_OPEN
+        else -> CheckInStatus.NOT_YET_WINDOW
+    }
+
+    private fun effectiveCheckOut(
+        stored: CheckOutStatus,
+        now: LocalDateTime,
+        windowStart: LocalDateTime,
+        windowEnd: LocalDateTime,
+    ): CheckOutStatus = when {
+        stored.isAttendanceTerminal -> stored
+        now.isAfter(windowEnd) -> CheckOutStatus.MISSED
+        !now.isBefore(windowStart) -> CheckOutStatus.WINDOW_OPEN
+        else -> CheckOutStatus.NOT_DUE
+    }
+
+    private fun overallLabel(checkIn: CheckInStatus, checkOut: CheckOutStatus): String = when {
+        checkIn == CheckInStatus.CHECK_IN_FAILED -> "签到失败"
+        checkIn == CheckInStatus.MISSED -> "已错过签到"
+        checkIn == CheckInStatus.CHECKED_IN_UNVERIFIED -> "已签到待核验"
+        checkOut == CheckOutStatus.CHECK_OUT_FAILED -> "签退失败"
+        checkOut == CheckOutStatus.MISSED -> "已错过签退"
+        checkOut == CheckOutStatus.CHECKED_OUT_UNVERIFIED -> "已签退待核验"
+        checkOut == CheckOutStatus.CHECKED_OUT -> "已签退"
+        checkIn == CheckInStatus.CHECKED_IN -> "已签到"
+        checkIn == CheckInStatus.WINDOW_OPEN -> "签到窗口开放"
+        checkOut == CheckOutStatus.WINDOW_OPEN -> "签退窗口开放"
+        else -> "待履约"
+    }
+
+    private fun nextActionText(
+        group: SeatAttendanceGroup,
+        record: SeatAttendanceRecord?,
+        checkIn: CheckInStatus,
+        checkOut: CheckOutStatus,
+        now: LocalDateTime,
+    ): String? {
+        val dayStart = group.date.atStartOfDay()
+        val inStart = dayStart.plusMinutes(group.startMinute - CHECK_IN_MARGIN_MINUTES)
+        val inEnd = dayStart.plusMinutes(group.startMinute + CHECK_IN_MARGIN_MINUTES)
+        val outStart = dayStart.plusMinutes(group.endMinute - CHECK_IN_MARGIN_MINUTES)
+        val outEnd = dayStart.plusMinutes(group.endMinute + CHECK_IN_MARGIN_MINUTES)
+        val inTerminal = checkIn.isAttendanceTerminal || checkIn == CheckInStatus.MISSED
+        if (!inTerminal || (checkIn == CheckInStatus.CHECKED_IN_UNVERIFIED && record?.checkInRetryAt != null)) {
+            val retryAt = record?.checkInRetryAt
+            if (checkIn == CheckInStatus.CHECKED_IN_UNVERIFIED) {
+                val at = retryAt ?: return null
+                return if (!now.isBefore(at)) {
+                    "待继续核验签到：现在（窗口 ${windowText(inStart, inEnd)}）"
+                } else {
+                    "下次继续核验签到：${dateTimeText(at)}（窗口 ${windowText(inStart, inEnd)}）"
+                }
+            }
+            if (now.isAfter(inEnd)) return null
+            val effectiveStart = if (retryAt != null && retryAt.isAfter(inStart)) retryAt else inStart
+            val at = if (!now.isBefore(effectiveStart)) now else effectiveStart
+            val prefix = if (!now.isBefore(effectiveStart)) "待自动签到：现在" else "下次自动签到：${dateTimeText(at)}"
+            return "$prefix（窗口 ${windowText(inStart, inEnd)}）"
+        }
+        val outTerminal = checkOut.isAttendanceTerminal || checkOut == CheckOutStatus.MISSED
+        if (!outTerminal || (checkOut == CheckOutStatus.CHECKED_OUT_UNVERIFIED && record?.checkOutRetryAt != null)) {
+            val retryAt = record?.checkOutRetryAt
+            if (checkOut == CheckOutStatus.CHECKED_OUT_UNVERIFIED) {
+                val at = retryAt ?: return null
+                return if (!now.isBefore(at)) {
+                    "待继续核验签退：现在（窗口 ${windowText(outStart, outEnd)}）"
+                } else {
+                    "下次继续核验签退：${dateTimeText(at)}（窗口 ${windowText(outStart, outEnd)}）"
+                }
+            }
+            if (now.isAfter(outEnd)) return null
+            val effectiveStart = if (retryAt != null && retryAt.isAfter(outStart)) retryAt else outStart
+            val at = if (!now.isBefore(effectiveStart)) now else effectiveStart
+            val prefix = if (!now.isBefore(effectiveStart)) "待自动签退：现在" else "下次自动签退：${dateTimeText(at)}"
+            return "$prefix（窗口 ${windowText(outStart, outEnd)}）"
+        }
+        return null
+    }
+
+    private fun windowText(start: LocalDateTime, end: LocalDateTime): String =
+        "${SeatRules.formatMinute(start.hour * 60 + start.minute)}–" +
+            SeatRules.formatMinute(end.hour * 60 + end.minute)
+
+    private fun dateTimeText(value: LocalDateTime): String =
+        "${value.monthValue} 月 ${value.dayOfMonth} 日 " +
+            "${two(value.hour)}:${two(value.minute)}"
+
+    private fun two(value: Int): String = if (value < 10) "0$value" else value.toString()
 
     /** 纯时间工具：把某天日期与分钟数（可越界 0..1440）换算成墙钟时刻（跨日安全）。 */
     fun minuteOfDay(date: LocalDate, minute: Int): LocalDateTime =

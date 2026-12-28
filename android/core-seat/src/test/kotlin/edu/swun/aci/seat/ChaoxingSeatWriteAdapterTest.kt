@@ -226,7 +226,7 @@ class ChaoxingSeatWriteAdapterTest {
     }
 
     @Test
-    fun `取消走真实路径_签到签退阶段2显式未实现且不发请求`() = runTest {
+    fun `取消走真实路径_签到签退已实现不再返回未实现`() = runTest {
         val transport = Recorder { SeatHttpResponse(200, """{"success":true}""") }
         val write = adapter(transport)
         assertEquals(SeatWriteResult.Ok(null), write.cancel("R-001"))
@@ -237,10 +237,111 @@ class ChaoxingSeatWriteAdapterTest {
         )
 
         val before = transport.requests.size
-        val checkIn = write.checkIn(segment) as SeatWriteResult.BusinessError
-        assertEquals("NOT_IMPLEMENTED", checkIn.code)
-        val checkOut = write.checkOut(segment) as SeatWriteResult.BusinessError
-        assertEquals("NOT_IMPLEMENTED", checkOut.code)
-        assertEquals(before, transport.requests.size)
+        val checkIn = write.checkIn(segment.copy(reserveId = "R-001"))
+        val checkOut = write.checkOut(segment.copy(reserveId = "R-001"))
+        assertEquals(SeatWriteResult.Ok(null), checkIn)
+        assertEquals(SeatWriteResult.Ok(null), checkOut)
+        assertEquals(before + 2, transport.requests.size)
+        assertTrue(transport.requests.none { it.url.contains("NOT_IMPLEMENTED") })
+    }
+
+    private val reservedSegment = segment.copy(reserveId = "R-001")
+    private val operationUrl = "https://office.chaoxing.com/front/apps/seat/code?id=12611&seatNum=001"
+
+    @Test
+    fun `签到走真实路径_sign带Cookie与Referer且不发页面token或签名`() = runTest {
+        assertEquals(operationUrl, ChaoxingSeatWriteAdapter.operationPageUrl(12611, "001"))
+        val transport = Recorder { SeatHttpResponse(200, """{"success":true,"msg":"签到成功"}""") }
+        val result = adapter(transport).checkIn(reservedSegment)
+        assertEquals(SeatWriteResult.Ok(null), result)
+        val request = transport.requests.single()
+        assertEquals("GET", request.method)
+        assertEquals("https://office.chaoxing.com/data/apps/seat/sign?id=R-001", request.url)
+        assertEquals(operationUrl, request.headers["Referer"])
+        assertEquals("UID=secret", request.headers["Cookie"])
+        assertEquals(null, request.body)
+        assertFalse(request.url.contains("token"))
+        assertFalse(request.url.contains("captcha"))
+        assertFalse(request.url.contains("enc="))
+    }
+
+    @Test
+    fun `签退走真实路径_signback带Cookie与Referer且不重复发参数`() = runTest {
+        val transport = Recorder { SeatHttpResponse(200, """{"success":true,"msg":"签退成功"}""") }
+        val result = adapter(transport).checkOut(reservedSegment)
+        assertEquals(SeatWriteResult.Ok(null), result)
+        val request = transport.requests.single()
+        assertEquals("GET", request.method)
+        assertEquals("https://office.chaoxing.com/data/apps/seat/signback?id=R-001", request.url)
+        assertEquals(operationUrl, request.headers["Referer"])
+        assertEquals("UID=secret", request.headers["Cookie"])
+        assertFalse(request.url.contains("sign?"))
+    }
+
+    @Test
+    fun `签到签退响应按信封分类_成功与业务消息保留原文`() = runTest {
+        val successShapes = listOf(
+            """{"success":true,"msg":"签到成功"}""",
+            """{"success":true,"data":null}""",
+            """{"result":1,"msg":"ok"}""",
+        )
+        for (body in successShapes) {
+            val transport = Recorder { SeatHttpResponse(200, body) }
+            assertEquals(SeatWriteResult.Ok(null), adapter(transport).checkIn(reservedSegment))
+        }
+
+        val notYet = Recorder { SeatHttpResponse(200, """{"success":false,"msg":"还未到签到时间"}""") }
+        val notYetResult = adapter(notYet).checkIn(reservedSegment) as SeatWriteResult.BusinessError
+        assertTrue(notYetResult.message.contains("还未到签到时间"))
+
+        val already = Recorder { SeatHttpResponse(200, """{"success":false,"msg":"您已经签到过了"}""") }
+        val alreadyResult = adapter(already).checkIn(reservedSegment) as SeatWriteResult.BusinessError
+        assertTrue(alreadyResult.message.contains("已经签到"))
+
+        val alreadyOut = Recorder { SeatHttpResponse(200, """{"success":false,"msg":"已经签退"}""") }
+        val alreadyOutResult = adapter(alreadyOut).checkOut(reservedSegment) as SeatWriteResult.BusinessError
+        assertTrue(alreadyOutResult.message.contains("已经签退"))
+
+        val noReserve = Recorder { SeatHttpResponse(200, """{"success":false,"msg":"预约不存在"}""") }
+        val noReserveResult = adapter(noReserve).checkIn(reservedSegment) as SeatWriteResult.BusinessError
+        assertTrue(noReserveResult.message.contains("预约不存在"))
+
+        val broken = Recorder { SeatHttpResponse(200, """{"success":true,"data":""") }
+        assertTrue(adapter(broken).checkIn(reservedSegment) is SeatWriteResult.BusinessError)
+    }
+
+    @Test
+    fun `签到风控_会话过期_传输失败与解析失败显式分类`() = runTest {
+        val risk = Recorder { SeatHttpResponse(200, """{"success":false,"msg":"需要完成安全验证"}""") }
+        val riskResult = adapter(risk).checkIn(reservedSegment) as SeatWriteResult.NeedsHuman
+        assertTrue(riskResult.message.contains("安全验证"))
+
+        val captchaPage = Recorder { SeatHttpResponse(200, "<html><body>请完成验证后继续</body></html>") }
+        assertTrue(adapter(captchaPage).checkIn(reservedSegment) is SeatWriteResult.NeedsHuman)
+
+        val loginRedirect = Recorder {
+            SeatHttpResponse(302, "", location = "https://passport2.chaoxing.com/login")
+        }
+        assertTrue(adapter(loginRedirect).checkIn(reservedSegment) is SeatWriteResult.SessionExpired)
+
+        val loginHtml = Recorder {
+            SeatHttpResponse(200, "<html><body><form>请输入密码详情</form>统一身份认证</body></html>")
+        }
+        assertTrue(adapter(loginHtml).checkOut(reservedSegment) is SeatWriteResult.SessionExpired)
+
+        val online = Recorder { SeatHttpResponse(0) }
+        assertTrue(adapter(online).checkIn(reservedSegment) is SeatWriteResult.TransportFailed)
+    }
+
+    @Test
+    fun `签到缺少Cookie或预约编号时不发请求`() = runTest {
+        val noCookie = Recorder { SeatHttpResponse(200, """{"success":true}""") }
+        assertTrue(adapter(noCookie, cookie = null).checkIn(reservedSegment) is SeatWriteResult.SessionExpired)
+        assertTrue(noCookie.requests.isEmpty())
+
+        val noId = Recorder { SeatHttpResponse(200, """{"success":true}""") }
+        val result = adapter(noId).checkIn(segment)
+        assertTrue(result is SeatWriteResult.BusinessError)
+        assertTrue(noId.requests.isEmpty())
     }
 }

@@ -76,7 +76,7 @@ _Avoid_: 晚打卡考勤、晚打卡签到活动、签到结果
 ### 图书馆座位
 
 **图书馆座位 (LibrarySeat)**：
-App 内面向学校图书馆选座的功能：App 内登录超星、只读余座、设置座位偏好，并在每天 18:00 自动查询次日余座、按规则选座拆段、逐段提交与核验，把结果写进按日账本并通知。首期只支持南馆 2F-B（区域编号 12611，座位 001–540）；阶段 1 做登录会话、只读余座、偏好与预览，阶段 2 做 18:00 自动预约、账本、通知与今日结果，阶段 3 再接自动签到 / 签退。核心规则在纯 JVM 模块 `:core-seat`，页面只调 `SeatDesk`，调度只调 `SeatAutomation`。见 [ADR-0019](docs/adr/0019-library-seat-core-module-and-chaoxing-session.md)、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+App 内面向学校图书馆选座的功能：App 内登录超星、只读余座、设置座位偏好，并在每天 18:00 自动查询次日余座、按规则选座拆段、逐段提交与核验，把结果写进按日账本并通知；预约成功后按连续组自动签到与签退。首期只支持南馆 2F-B（区域编号 12611，座位 001–540）；阶段 1 做登录会话、只读余座、偏好与预览，阶段 2 做 18:00 自动预约、账本、通知与今日结果，阶段 3 接通真实自动签到 / 签退、页面状态与提醒。核心规则在纯 JVM 模块 `:core-seat`，页面只调 `SeatDesk`，调度只调 `SeatAutomation`。见 [ADR-0019](docs/adr/0019-library-seat-core-module-and-chaoxing-session.md)、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 学习通自动抢座、图书馆脚本
 
 **座位偏好 (SeatPreferences)**：
@@ -100,7 +100,7 @@ _Avoid_: 预约记录、抢座条目
 _Avoid_: 超星账号、学习通登录
 
 **座位签到状态 (SeatAttendanceStatus)**：
-已定义模型与纯逻辑、执行留待阶段 3 的签到 / 签退状态：未到窗口、窗口开放、已签到待核验、已签到、签到失败、未到时间、已签退待核验、已签退、签退失败、错过；围绕预约段起止各 20 分钟弹性窗口计算。见 `SeatModels.kt`。
+签到 / 签退状态：未到窗口、窗口开放、已签到待核验、已签到、签到失败、未到时间、已签退待核验、已签退、签退失败、错过；围绕预约段起止各 20 分钟弹性窗口计算，阶段 3 由 `advanceAttendance` 真实写入账本并投影到页面。见 `SeatModels.kt`、`SeatAttendanceScheduler.kt`。
 _Avoid_: 座位考勤、图书馆签到
 
 **预约账本 (SeatLedger)**：
@@ -112,12 +112,16 @@ _Avoid_: 预约缓存、抢座记录
 _Avoid_: 抢座机器人、自动预约脚本
 
 **座位到点任务 (SeatAttendanceAction)**：
-由已预约段推导的下一次签到 / 签退动作：连续相邻同座段合并成一个签到组，只在组首排一次签到、组尾排一次签退，弹性窗口为前后 20 分钟（支持跨日），已签到 / 已签退 / 失败 / 错过终态不重复排；纯逻辑在 `SeatAttendancePlanner`，调度只排 2302/2303 闹钟并拉起前台服务到点模式，阶段 3 前 `advanceAttendance` 返回空闲且不发请求。见 `SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+由已预约段推导的下一次签到 / 签退动作：连续相邻同座段合并成一个签到组，只在组首排一次签到、组尾排一次签退，弹性窗口为前后 20 分钟（支持跨日），已签到 / 已签退 / 失败 / 错过终态不重复排；纯逻辑在 `SeatAttendancePlanner`，调度只排 2302/2303 闹钟并拉起前台服务到点模式，由 `advanceAttendance` 真实执行。见 `SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 签到定时器、自动打卡任务
 
 **座位预约通知 (SeatBookingNotification)**：
-核心编排输出的通知分类与文案：全部成功走安静结果（`QUIET_RESULT`），部分成功 / 未覆盖 / 没抢到 / 待核验 / 登录过期 / 风控 / 查询失败 / 账本或偏好损坏走高优告警（`HIGH_ALERT`）；文案包含日期、保留前导零的座位号、成功段、未覆盖段与下一步动作。Android 适配层只映射到既有渠道，不新建渠道。见 `SeatNotifications.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+核心编排输出的通知分类与文案：全部成功与签到 / 签退成功走安静结果（`QUIET_RESULT`），部分成功 / 未覆盖 / 没抢到 / 待核验 / 登录过期 / 风控 / 查询失败 / 账本或偏好损坏 / 签到签退失败或错过走高优告警（`HIGH_ALERT`）；文案包含日期、保留前导零的座位号、时间段、状态与下一步动作。Android 适配层只映射到既有渠道，不新建渠道。见 `SeatNotifications.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 抢座提醒、座位推送
+
+**签到与签退编排 (SeatAttendanceAutomation)**：
+`SeatAutomation.advanceAttendance(now)` 的真实实现：读取昨天 / 今天 / 明天账本，按 `SeatAttendancePlanner` 推导连续组与到点状态；只对组首段签到、组尾段签退，一次运行最多处理一个动作；写成功用 `myReservations` 的服务端预约状态（0 / 1 / 2 / 3 / 5 / 7）核验，核验不到记 `CHECKED_IN_UNVERIFIED` / `CHECKED_OUT_UNVERIFIED` 且不重复提交；服务端「还没到时间」按 60 秒间隔返回 `RetryLater` 并在窗口结束转 `MISSED`；会话过期 / 风控停止并高优通知，已成功状态保留；窗口过期检查点补记 `MISSED` 且每种只提醒一次。见 `DefaultSeatAutomation.kt`、`SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+_Avoid_: 座位考勤机器人、自动打卡
 
 ### 位置
 

@@ -259,4 +259,54 @@ class SeatAttendancePlannerTest {
             ),
         )
     }
+
+    @Test
+    fun `窗口内重试时间未到点时排到重试时刻_待核验有重试时间才继续排`() {
+        val segments = listOf(segment(startMinute = 8 * 60, endMinute = 12 * 60))
+        val group = SeatAttendancePlanner.groups(segments).single()
+        val retryAt = at(8, 5)
+        val attendance = listOf(
+            SeatAttendanceRecord(
+                date = date,
+                seat = "001",
+                groupStartMinute = 8 * 60,
+                groupEndMinute = 12 * 60,
+                checkInStatus = CheckInStatus.WINDOW_OPEN,
+                checkOutStatus = CheckOutStatus.NOT_DUE,
+                checkInRetryAt = retryAt,
+            ),
+        )
+        val waiting = SeatAttendancePlanner.nextAction(segments, attendance, now = at(8, 0))!!
+        assertEquals(SeatAttendanceActionKind.CHECK_IN, waiting.kind)
+        assertEquals(retryAt, waiting.triggerAt)
+        assertFalse(waiting.windowOpen)
+
+        val due = SeatAttendancePlanner.nextAction(segments, attendance, now = retryAt)!!
+        assertEquals(SeatAttendanceActionKind.CHECK_IN, due.kind)
+        assertTrue(due.windowOpen)
+        assertEquals(retryAt, due.triggerAt)
+
+        val unverifiedWithRetry = attendance.map {
+            it.copy(
+                checkInStatus = CheckInStatus.CHECKED_IN_UNVERIFIED,
+                checkOutStatus = CheckOutStatus.CHECKED_OUT,
+            )
+        }
+        val verifyAction = SeatAttendancePlanner.nextAction(segments, unverifiedWithRetry, now = retryAt)!!
+        assertEquals(SeatAttendanceActionKind.CHECK_IN, verifyAction.kind)
+        assertTrue(verifyAction.windowOpen)
+
+        // 没有重试时间的待核验保持终态，不再排
+        val unverifiedNoRetry = attendance.map {
+            it.copy(checkInStatus = CheckInStatus.CHECKED_IN_UNVERIFIED, checkInRetryAt = null)
+        }
+        val afterWindow = SeatAttendancePlanner.nextAction(segments, unverifiedNoRetry, now = at(7, 30))!!
+        assertEquals(SeatAttendanceActionKind.CHECK_OUT, afterWindow.kind)
+        assertEquals(at(11, 40), afterWindow.triggerAt)
+
+        // 待核验有重试时间但窗口已过期：不再排
+        val expired = SeatAttendancePlanner.nextAction(segments, unverifiedWithRetry, now = at(8, 20, 1))
+        assertNull(expired)
+        assertEquals(group.seat, "001")
+    }
 }

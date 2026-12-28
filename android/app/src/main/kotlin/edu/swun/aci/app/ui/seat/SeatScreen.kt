@@ -51,6 +51,7 @@ import edu.swun.aci.seat.SeatRooms
 import edu.swun.aci.seat.SeatRules
 import edu.swun.aci.seat.SeatSessionState
 import edu.swun.aci.seat.SeatTodayResult
+import edu.swun.aci.seat.SeatAttendanceStatus
 import edu.swun.aci.seat.SegmentStatus
 import edu.swun.aci.seat.StudyPeriod
 import kotlinx.coroutines.launch
@@ -93,6 +94,7 @@ fun SeatSubContent(
     var sessionTick by remember { mutableIntStateOf(0) }
     var preview by remember { mutableStateOf<SeatPreviewState>(SeatPreviewState.Idle) }
     var todayResult by remember { mutableStateOf<SeatTodayResult?>(null) }
+    var attendanceStatus by remember { mutableStateOf<SeatAttendanceStatus?>(null) }
     var exactAlarmGranted by remember { mutableStateOf(SeatRuntime.exactAlarmGranted(context)) }
 
     LaunchedEffect(Unit) {
@@ -110,8 +112,9 @@ fun SeatSubContent(
             is SeatPreferencesLoad.Corrupt -> corrupt = result.reason
         }
         todayResult = desk.loadTodayResult()
+        attendanceStatus = desk.loadAttendanceStatus()
         exactAlarmGranted = SeatRuntime.exactAlarmGranted(context)
-        SeatRuntime.syncAttendanceSchedule(context.applicationContext)
+        SeatRuntime.reconcileAttendanceOnForeground(context.applicationContext)
         loaded = true
     }
 
@@ -216,6 +219,7 @@ fun SeatSubContent(
                 syncSchedule = true,
             )
             todayResult = desk.loadTodayResult()
+            attendanceStatus = desk.loadAttendanceStatus()
         }
     }
 
@@ -449,13 +453,13 @@ fun SeatSubContent(
         SeatPreviewCard(preview = preview)
 
         SubSection("最近一次预约结果")
-        SeatTodayResultCard(result = todayResult)
+        SeatTodayResultCard(result = todayResult, attendanceStatus = attendanceStatus)
     }
 
     if (notice != null) {
         SubNote(notice ?: "")
     }
-    SubNote("提醒：自动预约只提交座位预约，签到与签退会在后续阶段接入；本页不提供手动提交按钮。")
+    SubNote("提醒：预约成功后会按连续组自动签到与签退；本页只展示状态，不提供手动提交按钮。")
     SubGap()
 }
 
@@ -636,7 +640,10 @@ private fun PlanRows(plan: DayPlan) {
 }
 
 @Composable
-private fun SeatTodayResultCard(result: SeatTodayResult?) {
+private fun SeatTodayResultCard(
+    result: SeatTodayResult?,
+    attendanceStatus: SeatAttendanceStatus?,
+) {
     when (result) {
         null -> SubCard {
             SubRow(title = "正在读取预约结果…", subtitle = "读取本机预约账本，不发起网络请求。")
@@ -700,6 +707,36 @@ private fun SeatTodayResultCard(result: SeatTodayResult?) {
                     },
                     divider = true,
                 )
+            }
+            when (attendanceStatus) {
+                is SeatAttendanceStatus.Present -> attendanceStatus.groups.forEach { view ->
+                    val detail = buildString {
+                        append("签到：").append(view.checkInLabel)
+                        append(" · 签退：").append(view.checkOutLabel)
+                        view.detail?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                        view.nextActionText?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                    }
+                    SubRow(
+                        title = "签到 / 签退 · ${view.timeRangeText} · ${view.seat} 号" +
+                            if (view.segmentCount > 1) "（${view.segmentCount} 段合并）" else "",
+                        subtitle = detail,
+                        subtitleColor = when {
+                            view.statusLabel.contains("失败") || view.statusLabel.contains("错过") ->
+                                AppColors.BadInk
+                            view.needsAttention -> AppColors.WarnInk
+                            view.statusLabel == "已签到" || view.statusLabel == "已签退" -> AppColors.OkInk
+                            else -> AppColors.Ink3
+                        },
+                        divider = true,
+                    )
+                }
+                is SeatAttendanceStatus.Corrupt -> SubRow(
+                    title = "签到 / 签退状态",
+                    subtitle = "预约账本损坏：${attendanceStatus.reason}",
+                    subtitleColor = AppColors.BadInk,
+                    divider = true,
+                )
+                else -> Unit
             }
             record.uncovered.forEach { uncovered ->
                 SubRow(

@@ -35,6 +35,9 @@ object SeatRules {
     /** 签到 / 签退弹性窗口（分钟）：按学校规则 20 分钟，方向以实测为准。 */
     const val FLEX_WINDOW_MINUTES: Int = 20
 
+    /** 窗口内「还没到时间」或核验未通过时，下一次重试的最小间隔（秒）；窗口结束为上限。 */
+    const val ATTENDANCE_RETRY_INTERVAL_SECONDS: Long = 60L
+
     /** 18:00 后余座数据尚未就绪时，秒级重试查询的窗口长度（秒）：默认到 18:03。 */
     const val BOOKING_RETRY_WINDOW_SECONDS: Int = 180
 

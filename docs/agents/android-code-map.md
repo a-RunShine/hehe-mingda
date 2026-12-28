@@ -46,20 +46,21 @@
 
 对应 JVM 单测：`android/app/src/test/kotlin/edu/swun/aci/app/ui/app/MeRowProjectorTest.kt`、`AccountStatusProjectorTest.kt`、`AutoGuardConfigTest.kt`、`SecondaryNavigationTest.kt`、`SecondaryBackContractTest.kt`、`NavMotionPolicyTest.kt`、`ScheduleWeekMotionTest.kt`。
 
-## 图书馆座位（Issue #107 阶段 1–2）
+## 图书馆座位（Issue #107 阶段 1–3）
 
 纯 JVM 核心在 `android/core-seat/.../seat/`（禁 Android 依赖、不依赖 `:core-signer`，见 ADR-0019 / ADR-0020）。
 
 | 关心什么 | 先看 |
 |---|---|
 | 偏好、选座分段、规则常量与模型 | `SeatPreferencesStore.kt`、`SeatPlanner.kt`、`SeatRules.kt`、`SeatModels.kt` |
-| 页面唯一接口 `SeatDesk`（偏好 / 预览 / 今日结果） | `SeatDesk.kt`、`SeatScreen.kt`、`SeatRuntime.kt` |
+| 页面唯一接口 `SeatDesk`（偏好 / 预览 / 今日结果 / 签到状态投影） | `SeatDesk.kt`、`SeatScreen.kt`、`SeatRuntime.kt` |
 | 18:00 自动预约编排（幂等、核验、部分成功、换座、通知分类） | `DefaultSeatAutomation.kt`、`SeatNotifications.kt`、`android/core-seat/src/test/kotlin/edu/swun/aci/seat/SeatAutomationTest.kt` |
 | 预约账本（`seat_ledger`、schemaVersion、缺失 vs 损坏） | `SeatLedger.kt`、`SharedPreferencesSeatLedgerPort.kt`、`SeatLedgerTest.kt` |
 | 只读适配器与预约列表核验（`getusedtimes` / `reservelist`） | `ChaoxingSeatReadAdapter.kt`、`SeatJsonParser.kt`、`ChaoxingSeatReadAdapterTest.kt` |
-| 预约提交写适配器（选座页 token / 新版签名 POST / 取消 / 阶段 3 未实现） | `ChaoxingSeatWriteAdapter.kt`、`AndroidSeatHttpTransport.kt`、`ChaoxingSeatWriteAdapterTest.kt` |
-| 到点任务（签到 / 签退）纯逻辑与账本状态 | `SeatAttendanceScheduler.kt`、`SeatLedger.kt`、`SeatAttendancePlannerTest.kt` |
-| 座位到点调度（2302/2303、WorkManager 兜底、座位签到模式、阶段 3 前仅 Idle） | `SeatAlarmPlanner.kt`、`SeatAttendanceFallbackWorker.kt`、`SeatRuntime.kt`、`SeatSchedulePolicyTest.kt` |
+| 预约提交与签到 / 签退写适配器（选座页 token / 新版签名 POST / 取消 / `sign?id=` / `signback?id=`） | `ChaoxingSeatWriteAdapter.kt`、`AndroidSeatHttpTransport.kt`、`ChaoxingSeatWriteAdapterTest.kt` |
+| 签到 / 签退编排（只对组首签到、组尾签退、状态核验、RetryLater、MISSED 检查点、通知） | `DefaultSeatAutomation.kt`（`advanceAttendance`）、`SeatNotifications.kt`、`SeatAttendanceAutomationTest.kt` |
+| 到点任务（签到 / 签退）纯逻辑、账本状态与页面投影 | `SeatAttendanceScheduler.kt`、`SeatLedger.kt`、`SeatAttendancePlannerTest.kt` |
+| 座位到点调度（2302/2303、WorkManager 兜底、座位签到模式、RetryLater 重排、前台检查点） | `SeatAlarmPlanner.kt`、`SeatAttendanceFallbackWorker.kt`、`SeatRuntime.kt`（`reconcileAttendanceOnForeground` / `needsAttention`）、`SeatSchedulePolicyTest.kt` |
 | 调度：18:00 精确闹钟、开机补跑、WorkManager 兜底、座位模式接入 | `SeatAlarmPlanner.kt`、`SeatBookingFallbackWorker.kt`、`ProbeForegroundService.kt`（`runSeatBooking`）、`ServiceRuntimeLogic.kt`、`SeatSchedulePolicyTest.kt` |
 | 通知映射（复用安静 / 高优渠道与既有深链，不新增渠道） | `AndroidSeatNotifier.kt`、`NotificationHelper.kt`、`SeatSchedulePolicyTest.kt` |
 | 对应守门 | `tests/test_android_seat_core.py`、`android/core-seat/src/test/kotlin/edu/swun/aci/seat/`、`android/app/src/test/kotlin/edu/swun/aci/app/seat/` |
@@ -94,7 +95,7 @@
 | 受控 WebView 桥、聚合页、大码页、平台小件 | `android/app/.../ui/app/pickup/platform/TaobaoIdentityWebBridge.kt`、`PickupHubScreen.kt`、`PickupBarcodeZoom.kt` |
 | 分享入口富文本读取（`getCharSequenceExtra`） | `android/app/.../MainActivity.kt` 的 `applySharedText` |
 
-## 图书馆座位（Issue #107 阶段 1）
+## 图书馆座位（Issue #107 阶段 1–3）
 
 纯 JVM 核心在 `android/core-seat/`（禁 `android.*`，不依赖 `:core-signer`，见 `tests/test_android_module_boundaries.py`），App 侧只做适配与页面；架构见 `docs/adr/0019-library-seat-core-module-and-chaoxing-session.md`。
 
@@ -109,8 +110,9 @@
 | App 侧真实适配器与唯一装配点（SharedPreferences / CookieManager / HttpURLConnection / 时钟） | `android/app/.../seat/SeatRuntime.kt`、`SharedPreferencesSeatPort.kt`、`AndroidChaoxingCookieJar.kt` |
 | 「我的 → 图书馆座位」页面与全屏超星登录页 | `android/app/.../ui/seat/SeatScreen.kt`、`SeatLoginWebPage.kt` |
 | 入口投影与退出 / 换号清理 | `MeRowProjector.kt`（`SEAT`）、`MeSubPage.kt`（`MeSub.SEAT`）、`MainActivity.kt` 的 `applySessionHygiene` / `clearScoreAndNativeSessionForAccountChange` |
-| 阶段 2 / 3 接缝（只定义接口，不实现写操作） | `SeatApi.kt` 的 `SeatWritePort` / `SeatAutomation` |
-| 对应单测 | `android/core-seat/src/test/.../SeatPlannerTest.kt`、`SeatDeskTest.kt`、`SeatJsonParserTest.kt`、`ChaoxingCookieCleanerTest.kt`、`SeatPreferencesStoreTest.kt`、`ChaoxingSeatReadAdapterTest.kt`；`android/app/src/test/.../MeRowProjectorTest.kt` |
+| 写端口与编排接缝（预约 / 取消 / 签到 / 签退 / `advanceAttendance`） | `SeatApi.kt` 的 `SeatWritePort` / `SeatAutomation`、`DefaultSeatAutomation.kt`、`ChaoxingSeatWriteAdapter.kt` |
+| 页面签到 / 签退状态行与下一次动作提示 | `SeatDesk.kt`（`loadAttendanceStatus`）、`SeatAttendanceScheduler.kt`（`project`）、`SeatScreen.kt` |
+| 对应单测 | `android/core-seat/src/test/.../SeatPlannerTest.kt`、`SeatDeskTest.kt`、`SeatJsonParserTest.kt`、`ChaoxingCookieCleanerTest.kt`、`SeatPreferencesStoreTest.kt`、`ChaoxingSeatReadAdapterTest.kt`、`SeatAttendancePlannerTest.kt`、`SeatAttendanceAutomationTest.kt`、`ChaoxingSeatWriteAdapterTest.kt`；`android/app/src/test/.../MeRowProjectorTest.kt`、`SeatSchedulePolicyTest.kt` |
 
 ## 功能引导、主题与外观
 

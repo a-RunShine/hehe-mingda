@@ -244,6 +244,52 @@ class SeatAutomationTest {
     }
 
     @Test
+    fun `真实写适配器成功响应无seatReserve_id时仍成功并由预约列表补全`() = runTest {
+        val prefsPort = MemoryPreferencesPort(prefs(candidates = listOf("001"), endMinute = 12 * 60))
+        val ledgerPort = MemoryLedgerPort()
+        val read = FakeReadPort().apply {
+            readResults += SeatReadResult.Success(12611, targetDate, listOf(fullDay("001")))
+            reservationResults += SeatReservationsResult.Success(
+                targetDate,
+                listOf(reservation("R-LIST-END2END", "001", 8 * 60, 12 * 60)),
+            )
+        }
+        val legacyPage = "<html><script>var c = { token: 'legacy-token-001' };</script></html>"
+        val transport = SeatHttpTransport { request ->
+            when {
+                request.url.contains("/front/apps/seat/select") -> SeatHttpResponse(200, legacyPage)
+                request.url.contains("/data/apps/seat/submit") ->
+                    SeatHttpResponse(200, """{"success":true,"data":{}}""")
+                else -> SeatHttpResponse(404, "")
+            }
+        }
+        val notifier = RecordingNotifier()
+        val clock = MutableClock(runNow)
+        val automation = DefaultSeatAutomation(
+            preferencesPort = prefsPort,
+            readPort = read,
+            writePort = ChaoxingSeatWriteAdapter(
+                cookieHeader = { "UID=secret" },
+                http = transport,
+            ),
+            ledgerPort = ledgerPort,
+            notifier = notifier,
+            clock = { clock.now },
+            sleeper = { millis -> clock.advanceMillis(millis) },
+        )
+        val outcome = automation.runBooking(runNow)
+        val planned = assertInstanceOf(BookingRunOutcome.Planned::class.java, outcome)
+        assertEquals(SegmentStatus.RESERVED, planned.plan.segments.single().status)
+        assertEquals("R-LIST-END2END", planned.plan.segments.single().reserveId)
+        val record = ledgerPort.load(targetDate)!!
+        assertTrue(record.completed)
+        assertEquals(SeatLedgerRunStatus.SUCCESS, record.status)
+        assertEquals("R-LIST-END2END", record.segments.single().reserveId)
+        assertEquals(SeatNotificationKind.SUCCESS, notifier.notifications.single().kind)
+        assertEquals(SeatNotificationPriority.QUIET_RESULT, notifier.notifications.single().priority)
+    }
+
+    @Test
     fun `提交超时先查预约列表核验已存在_不重复提交`() = runTest {
         val k = kit(prefsRaw = prefs(candidates = listOf("001"), endMinute = 12 * 60))
         k.read.readResults += SeatReadResult.Success(12611, targetDate, listOf(fullDay("001")))

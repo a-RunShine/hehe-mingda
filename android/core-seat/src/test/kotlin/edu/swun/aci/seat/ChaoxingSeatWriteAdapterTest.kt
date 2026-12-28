@@ -95,9 +95,8 @@ class ChaoxingSeatWriteAdapterTest {
         assertEquals("application/x-www-form-urlencoded; charset=UTF-8", submit.contentType)
         assertEquals(selectUrl, submit.headers["Referer"])
         val body = submit.body.orEmpty()
-        // 脱敏样本签名值锁定：md5("captcha=&day=2026-12-29&deptIdEnc=enc-dept-001&endTime=14:00" +
-        // "&roomId=12611&seatNum=001&startTime=08:00&wyToken=wy-token-001" + "salt-001")
-        assertTrue(body.contains("enc=ebc7d42b00c97e1f4a9b98ff0b43d866"))
+        // 脱敏样本签名值锁定：方括号 [key=value] 直接拼接 + [salt]，整体 md5 小写 hex。
+        assertTrue(body.contains("enc=56e3059949d7d62cdc2ab8c764eea5e8"))
         assertTrue(body.contains("deptIdEnc=enc-dept-001"))
         assertTrue(body.contains("wyToken=wy-token-001"))
         assertTrue(body.contains("seatNum=001"))
@@ -105,6 +104,59 @@ class ChaoxingSeatWriteAdapterTest {
         assertTrue(body.contains("startTime=08%3A00"))
         assertTrue(body.contains("endTime=14%3A00"))
         assertTrue(body.contains("pageToken=page-token-9"))
+    }
+
+    @Test
+    fun `新版签名原文字段按字母序方括号拼接并以方括号盐结尾`() {
+        val fields = mapOf(
+            "wyToken" to "wy-token-001",
+            "startTime" to "08:00",
+            "seatNum" to "001",
+            "roomId" to "12611",
+            "endTime" to "14:00",
+            "deptIdEnc" to "enc-dept-001",
+            "day" to "2026-12-29",
+            "captcha" to "",
+        )
+        val plaintext = ChaoxingSeatSignature.plaintext(fields, "salt-001")
+        assertEquals(
+            "[captcha=][day=2026-12-29][deptIdEnc=enc-dept-001][endTime=14:00]" +
+                "[roomId=12611][seatNum=001][startTime=08:00][wyToken=wy-token-001][salt-001]",
+            plaintext,
+        )
+        assertEquals(
+            ChaoxingSeatSignature.md5Hex(plaintext),
+            ChaoxingSeatSignature.enc(fields, "salt-001"),
+        )
+        assertEquals("56e3059949d7d62cdc2ab8c764eea5e8", ChaoxingSeatSignature.enc(fields, "salt-001"))
+    }
+
+    @Test
+    fun `成功响应优先取data_seatReserve_id_无id时仍返回Ok空`() = runTest {
+        val withSeatReserve = Recorder { request ->
+            when {
+                request.url.contains("/front/apps/seat/select") -> SeatHttpResponse(200, legacyPage)
+                request.url.contains("/data/apps/seat/submit") -> SeatHttpResponse(
+                    200,
+                    """{"success":true,"data":{"seatReserve":{"id":"R-SEAT-1","seatNum":"001"}}}""",
+                )
+                else -> SeatHttpResponse(404, "")
+            }
+        }
+        assertEquals(SeatWriteResult.Ok("R-SEAT-1"), adapter(withSeatReserve).reserve(segment))
+
+        val noSeatReserveId = Recorder { request ->
+            when {
+                request.url.contains("/front/apps/seat/select") -> SeatHttpResponse(200, legacyPage)
+                request.url.contains("/data/apps/seat/submit") -> SeatHttpResponse(
+                    200,
+                    """{"success":true,"data":{"seatReserve":{}}}""",
+                )
+                else -> SeatHttpResponse(404, "")
+            }
+        }
+        // 成功但没有预约编号：仍是成功 Ok(null)，交给编排用预约列表核验补全，不误判失败。
+        assertEquals(SeatWriteResult.Ok(null), adapter(noSeatReserveId).reserve(segment))
     }
 
     @Test
@@ -180,7 +232,7 @@ class ChaoxingSeatWriteAdapterTest {
         assertEquals(SeatWriteResult.Ok(null), write.cancel("R-001"))
         assertEquals(1, transport.requests.size)
         assertEquals(
-            "https://office.chaoxing.com/data/apps/seat/cancel?reserveId=R-001",
+            "https://office.chaoxing.com/data/apps/seat/cancel?id=R-001",
             transport.requests[0].url,
         )
 

@@ -109,17 +109,24 @@ internal object ChaoxingSeatPageParser {
         inputs[name].orEmpty().ifBlank { jsValue(html, name).orEmpty() }.trim().takeIf { it.isNotEmpty() }
 }
 
-/** 新版签名：`md5(按键名排序的 k=v 以 & 拼接 + 盐)` 小写十六进制。 */
+/**
+ * 新版签名：字段按键名字母序，每个写成 `[key=value]` 直接拼接，最后拼 `[salt]`，
+ * 整体取 MD5 小写十六进制。例如：
+ * `md5("[captcha=][day=2026-12-29]...[wyToken=...][<salt>]")`。
+ */
 internal object ChaoxingSeatSignature {
 
     val SIGNED_FIELDS: List<String> = listOf(
         "captcha", "day", "deptIdEnc", "endTime", "roomId", "seatNum", "startTime", "wyToken",
     )
 
-    fun enc(fields: Map<String, String>, salt: String): String {
-        val joined = SIGNED_FIELDS.sorted().joinToString("&") { key -> "$key=${fields[key].orEmpty()}" }
-        return md5Hex(joined + salt)
+    fun plaintext(fields: Map<String, String>, salt: String): String {
+        val joined = SIGNED_FIELDS.sorted().joinToString("") { key -> "[$key=${fields[key].orEmpty()}]" }
+        return joined + "[$salt]"
     }
+
+    fun enc(fields: Map<String, String>, salt: String): String =
+        md5Hex(plaintext(fields, salt))
 
     fun md5Hex(text: String): String =
         MessageDigest.getInstance("MD5")
@@ -207,7 +214,7 @@ class ChaoxingSeatWriteAdapter(
         }
         val id = reserveId.trim()
         if (id.isEmpty()) return SeatWriteResult.BusinessError(null, "预约编号为空")
-        val url = "$BASE/data/apps/seat/cancel?reserveId=${encode(id)}"
+        val url = "$BASE/data/apps/seat/cancel?id=${encode(id)}"
         val response = http.execute(
             SeatHttpRequest(method = "GET", url = url, headers = commonHeaders(referer = null)),
         )
@@ -354,9 +361,14 @@ class ChaoxingSeatWriteAdapter(
         fun find(obj: JsonObject): String? = keys.firstNotNullOfOrNull { key ->
             (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         }
-        find(root)?.let { return it }
         val data = root["data"]
-        if (data is JsonObject) find(data)?.let { return it }
+        if (data is JsonObject) {
+            // 真实成功响应：{"success":true,"data":{"seatReserve":{"id":...}}}
+            val seatReserve = (data["seatReserve"] ?: data["seat_reserve"]) as? JsonObject
+            if (seatReserve != null) find(seatReserve)?.let { return it }
+            find(data)?.let { return it }
+        }
+        find(root)?.let { return it }
         if (data is JsonPrimitive) {
             val text = data.contentOrNull?.trim().orEmpty()
             if (text.isNotEmpty() && text.length <= 64 && !text.startsWith("{")) return text

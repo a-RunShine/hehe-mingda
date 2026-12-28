@@ -31,10 +31,11 @@
 
 - 提交前 GET 选座页 `https://office.chaoxing.com/front/apps/seat/select?id=<roomId>&day=<YYYY-MM-DD>&backLevel=2`，按页面内容判定提交格式；无法识别直接返回 `BusinessError`，不乱发请求，不盲试两种流程。
 - 旧版（页面含 `token`）：GET `/data/apps/seat/submit?roomId=...&startTime=HH%3Amm&endTime=HH%3Amm&day=...&seatNum=...&token=...`，如有 `seatId`/`pageToken` 一并带上。
-- 新版（页面含 `submit_enc` / `wyToken` / `deptIdEnc`）：POST `/data/apps/seat/submit` 表单；`enc = md5(按键名排序的 [k=v] 用 & 拼接 + submit_enc 盐)` 小写 hex，参与字段 `captcha,day,deptIdEnc,endTime,roomId,seatNum,startTime,wyToken`。Referer 为对应选座页。
+- 新版（页面含 `submit_enc` / `wyToken` / `deptIdEnc`）：POST `/data/apps/seat/submit` 表单；字段按键名字母序，每个写成 `[key=value]` 直接拼接，最后拼 `[salt]`（盐取页面隐藏域 `submit_enc`），整体取 MD5 小写 hex；例如 `enc = md5("[captcha=][day=2026-12-29]...[wyToken=…][<salt>]")`，参与字段 `captcha,day,deptIdEnc,endTime,roomId,seatNum,startTime,wyToken`。Referer 为对应选座页。
+- 成功响应真实形状为 `{"success":true,"data":{"seatReserve":{"id":...}}}`，`reserveId` 优先取 `data.seatReserve.id`（保留旧兼容路径）；`success:true` 但没有 id 时仍返回 `Ok(null)`，交给预约列表核验补全，不误判失败。
 - 响应按传输失败 / 会话过期 / 验证码风控 / 业务拒绝显式分类；样本单测使用脱敏 fixture。
 - 预约列表查询在只读适配器：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`，解析 `data.reserveList`（宽松解析，缺字段条目归为无法确认）。
-- 取消先实现（GET `/data/apps/seat/cancel?reserveId=...`，不在 UI 暴露）；`checkIn` / `checkOut` 阶段 2 显式返回 `NOT_IMPLEMENTED`，绝不发错请求。
+- 取消先实现（GET `/data/apps/seat/cancel?id=<reserveId>`，不在 UI 暴露）；`checkIn` / `checkOut` 阶段 2 显式返回 `NOT_IMPLEMENTED`，绝不发错请求。
 
 ### 4. 通知与今日结果
 

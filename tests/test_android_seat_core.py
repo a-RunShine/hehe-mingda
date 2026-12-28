@@ -156,6 +156,8 @@ def _write_adapter_contract(sample: dict) -> list[str]:
         "wyToken",
         "deptIdEnc",
         "md5Hex",
+        "/data/apps/seat/cancel?id=",
+        "seatReserve",
         "NOT_IMPLEMENTED",
     )
     for needle in required:

@@ -35,6 +35,12 @@ object SeatRules {
     /** 签到 / 签退弹性窗口（分钟）：按学校规则 20 分钟，方向以实测为准。 */
     const val FLEX_WINDOW_MINUTES: Int = 20
 
+    /** 18:00 后余座数据尚未就绪时，秒级重试查询的窗口长度（秒）：默认到 18:03。 */
+    const val BOOKING_RETRY_WINDOW_SECONDS: Int = 180
+
+    /** 重试查询的间隔（毫秒），只在 18:00–18:03 窗口内使用。 */
+    const val QUERY_RETRY_INTERVAL_MILLIS: Long = 1_000L
+
     const val MINUTES_PER_DAY: Int = 24 * 60
 
     /** 首期唯一支持的阅览室：南馆 2F-B，区域编号 12611。 */
@@ -95,6 +101,19 @@ object SeatRules {
 
     /** 某次 18:00 开放对应的目标日：开放日的次日。 */
     fun bookingDateForOpening(openingDate: LocalDate): LocalDate = openingDate.plusDays(1)
+
+    /** 某天 18:00 开放的墙钟时刻。 */
+    fun openingAt(runDate: LocalDate): LocalDateTime = LocalDateTime.of(runDate, OPEN_TIME)
+
+    /** 18:00 后查询重试窗口的截止时刻（默认 18:03:00）。 */
+    fun bookingRetryDeadline(runDate: LocalDate): LocalDateTime =
+        openingAt(runDate).plusSeconds(BOOKING_RETRY_WINDOW_SECONDS.toLong())
+
+    /** 当前是否落在 18:00–18:03 的查询重试窗口内（含 18:00，不含截止时刻）。 */
+    fun isWithinBookingRetryWindow(now: LocalDateTime): Boolean {
+        val opening = openingAt(now.toLocalDate())
+        return !now.isBefore(opening) && now.isBefore(bookingRetryDeadline(now.toLocalDate()))
+    }
 
     /** 下一次开放所对应的预约目标日。 */
     fun nextOpeningTargetDate(now: LocalDateTime): LocalDate =

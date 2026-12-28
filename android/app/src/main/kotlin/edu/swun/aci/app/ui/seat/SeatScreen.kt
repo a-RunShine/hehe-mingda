@@ -49,6 +49,8 @@ import edu.swun.aci.seat.SeatPreviewResult
 import edu.swun.aci.seat.SeatRooms
 import edu.swun.aci.seat.SeatRules
 import edu.swun.aci.seat.SeatSessionState
+import edu.swun.aci.seat.SeatTodayResult
+import edu.swun.aci.seat.SegmentStatus
 import edu.swun.aci.seat.StudyPeriod
 import kotlinx.coroutines.launch
 
@@ -89,6 +91,8 @@ fun SeatSubContent(
     var session by remember { mutableStateOf<SeatSessionCheck?>(null) }
     var sessionTick by remember { mutableIntStateOf(0) }
     var preview by remember { mutableStateOf<SeatPreviewState>(SeatPreviewState.Idle) }
+    var todayResult by remember { mutableStateOf<SeatTodayResult?>(null) }
+    var exactAlarmGranted by remember { mutableStateOf(SeatRuntime.exactAlarmGranted(context)) }
 
     LaunchedEffect(Unit) {
         when (val result = desk.loadPreferences()) {
@@ -104,6 +108,8 @@ fun SeatSubContent(
             }
             is SeatPreferencesLoad.Corrupt -> corrupt = result.reason
         }
+        todayResult = desk.loadTodayResult()
+        exactAlarmGranted = SeatRuntime.exactAlarmGranted(context)
         loaded = true
     }
 
@@ -117,6 +123,7 @@ fun SeatSubContent(
         nextEnabled: Boolean = enabled,
         nextCandidates: List<String> = candidates,
         nextPeriod: StudyPeriod = period,
+        syncSchedule: Boolean = false,
     ) {
         if (corrupt != null) return
         val prefs = SeatPreferences(
@@ -127,7 +134,13 @@ fun SeatSubContent(
         )
         scope.launch {
             when (val result = desk.savePreferences(prefs)) {
-                SeatPreferencesSaveResult.Saved -> notice = "偏好已保存。"
+                SeatPreferencesSaveResult.Saved -> {
+                    notice = "偏好已保存。"
+                    if (syncSchedule) {
+                        SeatRuntime.syncSchedule(context.applicationContext)
+                        exactAlarmGranted = SeatRuntime.exactAlarmGranted(context)
+                    }
+                }
                 is SeatPreferencesSaveResult.Rejected ->
                     notice = "没有保存：" + result.errors.joinToString("；") { it.message }
             }
@@ -190,7 +203,13 @@ fun SeatSubContent(
             candidates = emptyList()
             period = StudyPeriod.DEFAULT
             notice = "已重置座位偏好。"
-            persist(nextEnabled = false, nextCandidates = emptyList(), nextPeriod = StudyPeriod.DEFAULT)
+            persist(
+                nextEnabled = false,
+                nextCandidates = emptyList(),
+                nextPeriod = StudyPeriod.DEFAULT,
+                syncSchedule = true,
+            )
+            todayResult = desk.loadTodayResult()
         }
     }
 
@@ -229,15 +248,22 @@ fun SeatSubContent(
         SubCard {
             SubSwitchRow(
                 title = "自动预约",
-                subtitle = "默认关闭。开关会保存；阶段 2 接入 18:00 自动预约后才会自动提交，本阶段只预览不提交。",
+                subtitle = "默认关闭。开启后每天 18:00 自动查询余座并提交次日预约；执行时以最新设置为准。",
                 checked = enabled,
                 onChange = { value ->
                     enabled = value
-                    persist(nextEnabled = value)
+                    persist(nextEnabled = value, syncSchedule = true)
                 },
             )
+            if (enabled && !exactAlarmGranted) {
+                SubRow(
+                    title = "精确闹钟权限未开启",
+                    subtitle = "18:00 闹钟可能被系统推迟；已用后台兜底补跑，建议到「我的 → 权限检查」开启「闹钟和提醒」。",
+                    subtitleColor = AppColors.WarnInk,
+                ) { FailureIcon() }
+            }
         }
-        SubNote(desk.nextOpeningHint() + "。")
+        SubNote(desk.nextOpeningHint() + (if (enabled) "；已按当前设置排程。" else "。"))
 
         SubSection("学习时段")
         SubCard {
@@ -406,7 +432,7 @@ fun SeatSubContent(
             SubRow(
                 title = "只读查询",
                 subtitle = "实时查询所选阅览室在学习时段的余座，并按规则算出选中的座位与预约分段。" +
-                    "本阶段只查询与预览，不会提交任何预约。",
+                    "只查询与预览，不会提交任何预约。",
             )
         }
         SubButton(
@@ -415,12 +441,15 @@ fun SeatSubContent(
             onClick = { if (preview !is SeatPreviewState.Loading) runPreview() },
         )
         SeatPreviewCard(preview = preview)
+
+        SubSection("最近一次预约结果")
+        SeatTodayResultCard(result = todayResult)
     }
 
     if (notice != null) {
         SubNote(notice ?: "")
     }
-    SubNote("提醒：本阶段没有提交预约、取消、签到或签退按钮；18:00 自动预约会在后续阶段接入。")
+    SubNote("提醒：自动预约只提交座位预约，签到与签退会在后续阶段接入；本页不提供手动提交按钮。")
     SubGap()
 }
 
@@ -596,6 +625,93 @@ private fun PlanRows(plan: DayPlan) {
                 subtitleColor = AppColors.WarnInk,
                 divider = true,
             )
+        }
+    }
+}
+
+@Composable
+private fun SeatTodayResultCard(result: SeatTodayResult?) {
+    when (result) {
+        null -> SubCard {
+            SubRow(title = "正在读取预约结果…", subtitle = "读取本机预约账本，不发起网络请求。")
+        }
+        SeatTodayResult.Missing -> SubCard {
+            SubRow(
+                title = "还没有执行记录",
+                subtitle = "开启自动预约后，每天 18:00 会为次日自动查询余座并提交预约。",
+            )
+        }
+        is SeatTodayResult.Corrupt -> SubCard {
+            SubRow(
+                title = "预约账本损坏",
+                subtitle = result.reason + "。损坏期间不会自动提交预约，请到超星确认预约状态。",
+                subtitleColor = AppColors.BadInk,
+            ) { FailureIcon() }
+        }
+        is SeatTodayResult.Present -> SubCard {
+            val record = result.record
+            SubRow(
+                title = "计划日期",
+                subtitle = "${record.date.monthValue} 月 ${record.date.dayOfMonth} 日 · ${record.room.name}",
+            )
+            SubRow(
+                title = "选中座位",
+                subtitle = record.seat?.let { "$it 号（保留前导零）" } ?: "没有选中座位",
+                divider = true,
+            )
+            SubRow(
+                title = "学习时段",
+                subtitle = "${record.studyPeriod.startText}–${record.studyPeriod.endText}",
+                divider = true,
+            )
+            SubRow(
+                title = "执行结果",
+                subtitle = (record.status?.label ?: "尚未完成") +
+                    (record.message?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                subtitleColor = when (record.status) {
+                    edu.swun.aci.seat.SeatLedgerRunStatus.SUCCESS -> AppColors.OkInk
+                    edu.swun.aci.seat.SeatLedgerRunStatus.PARTIAL -> AppColors.WarnInk
+                    edu.swun.aci.seat.SeatLedgerRunStatus.FAILED,
+                    edu.swun.aci.seat.SeatLedgerRunStatus.NEEDS_HUMAN,
+                    -> AppColors.BadInk
+                    else -> AppColors.WarnInk
+                },
+                divider = true,
+            )
+            record.segments.forEachIndexed { index, segment ->
+                SubRow(
+                    title = "第 ${index + 1} 段 · ${segment.timeRangeText} · ${segment.seat} 号",
+                    subtitle = segment.status.label +
+                        (segment.failureReason?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
+                        (segment.reserveId?.takeIf { it.isNotBlank() }?.let { " · 编号 $it" } ?: ""),
+                    subtitleColor = when (segment.status) {
+                        SegmentStatus.RESERVED -> AppColors.OkInk
+                        SegmentStatus.RESERVED_UNVERIFIED,
+                        SegmentStatus.SUBMITTING,
+                        -> AppColors.WarnInk
+                        SegmentStatus.FAILED -> AppColors.BadInk
+                        else -> AppColors.Ink3
+                    },
+                    divider = true,
+                )
+            }
+            record.uncovered.forEach { uncovered ->
+                SubRow(
+                    title = "未覆盖时段",
+                    subtitle = "${uncovered.timeRangeText} · ${uncovered.reason.label}",
+                    subtitleColor = AppColors.WarnInk,
+                    divider = true,
+                )
+            }
+            val hasPending = record.segments.any { it.status == SegmentStatus.RESERVED_UNVERIFIED }
+            if (hasPending) {
+                SubRow(
+                    title = "有待核验时段",
+                    subtitle = "请打开超星确认是否预约成功；确认前不会重复提交该时段。",
+                    subtitleColor = AppColors.WarnInk,
+                    divider = true,
+                )
+            }
         }
     }
 }

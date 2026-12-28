@@ -9,7 +9,7 @@ Maintained source for verifying the user-facing behavior of 民大,Hehe (debug A
 - [Home duty board and late check-in](./home-duty-late-checkin.md) covers the home hero, duty cards, late check-in sheet, dock, warning slot and timetable.
 - [Campus read-only pages](./campus-readonly.md) covers empty classrooms, campus bus, scores, calendar and their offline/empty states.
 - [Me and settings](./me-settings.md) covers the Me tab, account status, automatic duty, primary rows, folded advanced entries, test simulation, locations, timetable config, insight, logs, widgets, pickup, appearance and about.
-- [Library seat](./library-seat.md) covers the `我的 → 图书馆座位` entry, Chaoxing session state and login page, seat preferences and the read-only availability/plan preview.
+- [Library seat](./library-seat.md) covers the `我的 → 图书馆座位` entry, Chaoxing session state and login page, seat preferences, read-only preview, the 18:00 auto-booking switch/schedule and the recent booking result card.
 - [Navigation and motion](./navigation-motion.md) covers tab fade-through and pill spring, secondary page shared-axis enter/back, schedule week depth motion and crash-free rapid navigation stress.
 - [Logged-in schedule (demo fixture)](./logged-in-schedule.md) covers the debug-only `seed-demo` synthetic timetable, logged-in Home `今日课表`, Schedule week grid/navigation, course archive drawer and the demo-verifies-UI-only boundary.
 

@@ -46,6 +46,22 @@
 
 对应 JVM 单测：`android/app/src/test/kotlin/edu/swun/aci/app/ui/app/MeRowProjectorTest.kt`、`AccountStatusProjectorTest.kt`、`AutoGuardConfigTest.kt`、`SecondaryNavigationTest.kt`、`SecondaryBackContractTest.kt`、`NavMotionPolicyTest.kt`、`ScheduleWeekMotionTest.kt`。
 
+## 图书馆座位（Issue #107 阶段 1–2）
+
+纯 JVM 核心在 `android/core-seat/.../seat/`（禁 Android 依赖、不依赖 `:core-signer`，见 ADR-0019 / ADR-0020）。
+
+| 关心什么 | 先看 |
+|---|---|
+| 偏好、选座分段、规则常量与模型 | `SeatPreferencesStore.kt`、`SeatPlanner.kt`、`SeatRules.kt`、`SeatModels.kt` |
+| 页面唯一接口 `SeatDesk`（偏好 / 预览 / 今日结果） | `SeatDesk.kt`、`SeatScreen.kt`、`SeatRuntime.kt` |
+| 18:00 自动预约编排（幂等、核验、部分成功、换座、通知分类） | `DefaultSeatAutomation.kt`、`SeatNotifications.kt`、`android/core-seat/src/test/kotlin/edu/swun/aci/seat/SeatAutomationTest.kt` |
+| 预约账本（`seat_ledger`、schemaVersion、缺失 vs 损坏） | `SeatLedger.kt`、`SharedPreferencesSeatLedgerPort.kt`、`SeatLedgerTest.kt` |
+| 只读适配器与预约列表核验（`getusedtimes` / `reservelist`） | `ChaoxingSeatReadAdapter.kt`、`SeatJsonParser.kt`、`ChaoxingSeatReadAdapterTest.kt` |
+| 预约提交写适配器（选座页 token / 新版签名 POST / 取消 / 阶段 3 未实现） | `ChaoxingSeatWriteAdapter.kt`、`AndroidSeatHttpTransport.kt`、`ChaoxingSeatWriteAdapterTest.kt` |
+| 调度：18:00 精确闹钟、开机补跑、WorkManager 兜底、座位模式接入 | `SeatAlarmPlanner.kt`、`SeatBookingFallbackWorker.kt`、`ProbeForegroundService.kt`（`runSeatBooking`）、`ServiceRuntimeLogic.kt`、`SeatSchedulePolicyTest.kt` |
+| 通知映射（复用安静 / 高优渠道与既有深链，不新增渠道） | `AndroidSeatNotifier.kt`、`NotificationHelper.kt`、`SeatSchedulePolicyTest.kt` |
+| 对应守门 | `tests/test_android_seat_core.py`、`android/core-seat/src/test/kotlin/edu/swun/aci/seat/`、`android/app/src/test/kotlin/edu/swun/aci/app/seat/` |
+
 ## 校园一卡通（只读、付款码与自定义卡面）
 
 | 关心什么 | 先看 |

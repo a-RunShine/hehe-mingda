@@ -136,6 +136,7 @@ class ProbeAlarmReceiver : BroadcastReceiver() {
             ServiceRuntimeLogic.ServiceMode.COURSE_WINDOW,
             -> "课表后台任务没能启动"
             ServiceRuntimeLogic.ServiceMode.LATE_CLOCK_IN -> "晚打卡后台任务没能启动"
+            ServiceRuntimeLogic.ServiceMode.SEAT_BOOKING -> "座位预约后台任务没能启动"
             // 探活 / 手动自动重登，以及未知 mode（拼错的值最可能来自一条手工命令）。
             else -> "锁屏探活没能启动"
         }

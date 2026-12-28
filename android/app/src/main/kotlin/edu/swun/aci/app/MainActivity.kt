@@ -679,7 +679,7 @@ class MainActivity : ComponentActivity() {
                 refreshPermissionFlags()
                 permissionSummary = buildPermissionSummary()
                 scope.launch {
-                    LateCheckInRuntime.reconcileOnForeground(this@MainActivity)
+                    LateCheckInRuntime.reconcileOnForeground(this@MainActivity); edu.swun.aci.app.seat.SeatRuntime.reconcileOnForeground(this@MainActivity)
                     refreshClockInHome()
                 }
                 if (configState.dutyEnabled) {
@@ -2521,7 +2521,7 @@ class MainActivity : ComponentActivity() {
             NotifyScreen.SETTINGS -> {
                 mainTab = edu.swun.aci.app.ui.app.MainTab.ME
                 overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = MeSub.GUARD
+                pendingMeSub = if (target.section == edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_DEEP_LINK_SECTION) MeSub.SEAT else MeSub.GUARD
             }
             NotifyScreen.ROOMS -> {
                 mainTab = edu.swun.aci.app.ui.app.MainTab.ME
@@ -2548,7 +2548,7 @@ class MainActivity : ComponentActivity() {
         statusText = when (target.screen) {
             NotifyScreen.LOGIN -> "来自通知：请到登录页核对账号。"
             NotifyScreen.PERMISSIONS -> "来自通知：请检查权限。"
-            NotifyScreen.SETTINGS -> "来自通知：请检查自动值守。"
+            NotifyScreen.SETTINGS -> if (target.section == edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_DEEP_LINK_SECTION) "来自通知：图书馆座位预约结果。" else "来自通知：请检查自动值守。"
             NotifyScreen.ROOMS -> ServiceRuntimeLogic.roomPickerPrompt(target.roomName ?: "未知教室")
             NotifyScreen.TODAY -> "来自通知：今日值守状态已刷新。"
             NotifyScreen.SIGN_FAILURES -> "来自通知：签到失败列表。"

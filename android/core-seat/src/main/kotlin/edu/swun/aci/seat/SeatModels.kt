@@ -239,6 +239,7 @@ data class ReservationSegment(
 enum class UncoveredReason(val label: String) {
     NOT_AVAILABLE("该时段没有可用座位"),
     OVER_SEGMENT_LIMIT("超过同时 4 段预约上限"),
+    BOOKING_FAILED("该时段预约失败"),
 }
 
 /** 学习时段内未被任何预约段覆盖的一段。 */

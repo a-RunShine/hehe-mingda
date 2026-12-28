@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""图书馆座位（Issue #107 阶段 1）的模块边界、只读边界与文档同步守门。
+"""图书馆座位（Issue #107 阶段 1–2）的模块边界、写契约、账本、调度与文档同步守门。
 
 守什么
     1. `:core-seat` 独立于校园四站枚举与 6 个认证 Cookie 名单，不引用 `CampusSite` /
        `AuthSessionCookies` / `CampusSession`，也不出现 `removeAllCookies`。
-    2. 阶段 1 只读：App 侧与只读适配器不出现 `SeatWritePort` / `SeatAutomation` 实现、
-       POST、输出流或写接口路径；写操作只在 `SeatApi.kt` 留接口。
-    3. 座位偏好独立存储：App 侧座位适配器不碰 `SignerConfig` / `DataStore` / `UiPreferences`，
-       存储文件名是 `seat_preferences`。
-    4. 新模块接入 `settings.gradle.kts`、`scripts/check_all.py` 与 CI。
-    5. 文档同步：ADR-0019、GLOSSARY 术语、代码地图与 verify 技能 feature 文件。
+    2. 写接口路径只在核心写适配器；App 侧不出现 `/data/apps/seat/submit` 等写路径。
+    3. 写适配器覆盖选座页识别（token / submit_enc）、真实 submit 路径与阶段 3 显式未实现；
+       签到 / 签退本阶段不发请求。
+    4. 预约账本独立文件 `seat_ledger`、显式 schemaVersion、不写 Cookie / 口令 / 学号。
+    5. 调度接入：requestCode 2300+ 避开既有段，服务/开机/Worker 接上座位模式与运行时。
+    6. 通知复用既有安静 / 高优渠道，不新增渠道或目录条目；今日结果由 SeatDesk 提供。
+    7. 新模块接入 `settings.gradle.kts`、`scripts/check_all.py` 与 CI。
+    8. 文档同步：ADR-0019 / ADR-0020、GLOSSARY 术语、代码地图与 verify 技能 feature 文件。
 
 每条规则都有坏样本红证明（CODING_STANDARDS 第 1 条）。
 """
@@ -26,7 +28,10 @@ ANDROID = REPO / "android"
 CORE_SEAT = ANDROID / "core-seat" / "src" / "main" / "kotlin"
 APP_SEAT = ANDROID / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "seat"
 UI_SEAT = ANDROID / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "ui" / "seat"
+PROBE = ANDROID / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "probe"
+NOTIFY = ANDROID / "app" / "src" / "main" / "kotlin" / "edu" / "swun" / "aci" / "app" / "notify"
 ADR = REPO / "docs" / "adr" / "0019-library-seat-core-module-and-chaoxing-session.md"
+ADR2 = REPO / "docs" / "adr" / "0020-library-seat-auto-booking.md"
 CODE_MAP = REPO / "docs" / "agents" / "android-code-map.md"
 GLOSSARY = REPO / "GLOSSARY.md"
 FEATURE = REPO / ".claude" / "skills" / "verify-mingda" / "features" / "library-seat.md"
@@ -35,6 +40,25 @@ CHECK_ALL = REPO / "scripts" / "check_all.py"
 ANDROID_CI = REPO / ".github" / "workflows" / "android-ci.yml"
 RELEASE_CI = REPO / ".github" / "workflows" / "release.yml"
 SETTINGS = ANDROID / "settings.gradle.kts"
+
+WRITE_ADAPTER_REL = (
+    "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatWriteAdapter.kt"
+)
+LEDGER_REL = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatLedger.kt"
+LEDGER_PORT_REL = (
+    "android/app/src/main/kotlin/edu/swun/aci/app/seat/SharedPreferencesSeatLedgerPort.kt"
+)
+SEAT_RUNTIME_REL = (
+    "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatRuntime.kt"
+)
+ALARM_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatAlarmPlanner.kt"
+NOTIFIER_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/AndroidSeatNotifier.kt"
+WORKER_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatBookingFallbackWorker.kt"
+BOOT_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/BootReceiver.kt"
+SERVICE_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroundService.kt"
+LOGIC_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ServiceRuntimeLogic.kt"
+SCREEN_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatScreen.kt"
+DESK_REL = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatDesk.kt"
 
 
 def _sources(root: Path) -> dict[str, str]:
@@ -46,20 +70,28 @@ def _sources(root: Path) -> dict[str, str]:
     }
 
 
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
 def _sample() -> dict:
     return {
         "core": _sources(CORE_SEAT),
         "app_seat": _sources(APP_SEAT),
         "ui_seat": _sources(UI_SEAT),
-        "adr": ADR.read_text(encoding="utf-8"),
-        "code_map": CODE_MAP.read_text(encoding="utf-8"),
-        "glossary": GLOSSARY.read_text(encoding="utf-8"),
-        "feature": FEATURE.read_text(encoding="utf-8"),
-        "features_readme": FEATURES_README.read_text(encoding="utf-8"),
-        "check_all": CHECK_ALL.read_text(encoding="utf-8"),
-        "android_ci": ANDROID_CI.read_text(encoding="utf-8"),
-        "release_ci": RELEASE_CI.read_text(encoding="utf-8"),
-        "settings": SETTINGS.read_text(encoding="utf-8"),
+        "probe": _sources(PROBE),
+        "notify": _sources(NOTIFY),
+        "adr": _read(ADR),
+        "adr2": _read(ADR2),
+        "code_map": _read(CODE_MAP),
+        "glossary": _read(GLOSSARY),
+        "feature": _read(FEATURE),
+        "features_readme": _read(FEATURES_README),
+        "check_all": _read(CHECK_ALL),
+        "android_ci": _read(ANDROID_CI),
+        "release_ci": _read(RELEASE_CI),
+        "settings": _read(SETTINGS),
+        "ledger_port": _read(REPO / LEDGER_PORT_REL),
     }
 
 
@@ -67,6 +99,20 @@ def _nonempty(sample: dict, key: str) -> list[str]:
     if not sample.get(key):
         return [f"{key} 一个源码文件都没扫到"]
     return []
+
+
+def _with_replacement(sample: dict, key: str, old: str, new: str) -> dict:
+    source = sample[key]
+    assert old in source, f"坏样本锚点不存在：{key} {old!r}"
+    sample[key] = source.replace(old, new, 1)
+    return sample
+
+
+def _with_group_file_replacement(sample: dict, group: str, rel: str, old: str, new: str) -> dict:
+    source = sample[group][rel]
+    assert old in source, f"坏样本锚点不存在：{rel} {old!r}"
+    sample[group][rel] = source.replace(old, new, 1)
+    return sample
 
 
 # ---------------------------------------------------------------------------
@@ -86,27 +132,123 @@ def _core_independence(sample: dict) -> list[str]:
     return problems
 
 
-_WRITE_USE_RE = re.compile(
-    r"\bSeatWritePort\b|\bSeatAutomation\b|requestMethod\s*=\s*\"POST\"|doOutput\s*=\s*true|\.outputStream\b"
-)
-_WRITE_PATH_RE = re.compile(r"/(?:reserve|submit|cancel|sign|checkin|checkout)\b", re.I)
+_WRITE_PATH_RE = re.compile(r"/data/apps/seat/(?:submit|reservelist)\b|/front/apps/seat/select\b")
 
 
-def _stage1_readonly(sample: dict) -> list[str]:
-    problems = _nonempty(sample, "app_seat") + _nonempty(sample, "ui_seat") + _nonempty(sample, "core")
+def _write_path_only_in_core(sample: dict) -> list[str]:
+    problems = _nonempty(sample, "app_seat") + _nonempty(sample, "core")
     for group in ("app_seat", "ui_seat"):
-        for name, source in sample[group].items():
+        for name, source in sample.get(group, {}).items():
             code = strip_comments(source)
-            if _WRITE_USE_RE.search(code):
-                problems.append(f"{name} 在阶段 1 使用了写接口 / 写 HTTP：只允许只读查询")
-    for name, source in sample["core"].items():
-        if not name.endswith("ChaoxingSeatReadAdapter.kt"):
-            continue
-        code = strip_comments(source)
-        if _WRITE_USE_RE.search(code):
-            problems.append(f"{name} 出现写 HTTP：只读适配器不得有 POST / 输出流")
-        if _WRITE_PATH_RE.search(code):
-            problems.append(f"{name} 出现写接口路径：阶段 1 只保留只读 GET")
+            if _WRITE_PATH_RE.search(code):
+                problems.append(f"{name} 出现写接口路径：预约提交 / 选座页请求只能在核心适配器")
+    return problems
+
+
+def _write_adapter_contract(sample: dict) -> list[str]:
+    problems = _nonempty(sample, "core")
+    adapter = sample["core"].get(WRITE_ADAPTER_REL, "")
+    code = strip_comments(adapter)
+    required = (
+        "/front/apps/seat/select",
+        "/data/apps/seat/submit",
+        "submit_enc",
+        "wyToken",
+        "deptIdEnc",
+        "md5Hex",
+        "NOT_IMPLEMENTED",
+    )
+    for needle in required:
+        if needle not in code:
+            problems.append(f"写适配器缺少真实契约要素 {needle}")
+    for forbidden in ("/data/apps/seat/checkin", "/data/apps/seat/checkout", "/data/apps/seat/sign"):
+        if forbidden in code:
+            problems.append(f"写适配器出现签到/签退路径 {forbidden}：阶段 2 不得发错请求")
+    return problems
+
+
+def _ledger_file_isolated(sample: dict) -> list[str]:
+    problems = []
+    port = sample.get("ledger_port", "")
+    code = strip_comments(port)
+    if '"seat_ledger"' not in code:
+        problems.append("SharedPreferencesSeatLedgerPort 没有使用独立文件 seat_ledger")
+    if '"seat_preferences"' in code:
+        problems.append("账本不得混入 seat_preferences 偏好文件")
+    for needle in ("SignerConfig", "DataStore", "UiPreferences"):
+        if needle in code:
+            problems.append(f"账本存储引用了 {needle}：必须独立存储")
+    return problems
+
+
+def _ledger_no_sensitive(sample: dict) -> list[str]:
+    problems = []
+    ledger = sample["core"].get(LEDGER_REL, "")
+    code = strip_comments(ledger)
+    lower = code.lower()
+    if "SCHEMA_VERSION" not in code:
+        problems.append("预约账本缺少显式 schemaVersion")
+    for word in ("cookie", "password", "passwd", "studentid", "学号", "口令", "jsessionid"):
+        if word in lower:
+            problems.append(f"预约账本出现敏感字段 {word}：只允许结构化座位与状态")
+    return problems
+
+
+def _schedule_wiring(sample: dict) -> list[str]:
+    problems = []
+    alarm = strip_comments(sample["app_seat"].get(ALARM_REL, ""))
+    if "REQUEST_CODE_OPEN: Int = 2300" not in alarm:
+        problems.append("座位闹钟缺少 requestCode 2300 段")
+    if "REQUEST_CODE_BOOT_RETRY: Int = 2301" not in alarm:
+        problems.append("座位闹钟缺少 requestCode 2301 段")
+    for legacy in ("2001", "2002", "2100", "2200"):
+        if legacy in alarm:
+            problems.append(f"座位闹钟复用了既有 requestCode 段 {legacy}")
+    boot = strip_comments(sample["probe"].get(BOOT_REL, ""))
+    if "SeatRuntime.rescheduleOnBoot" not in boot:
+        problems.append("BootReceiver 没有重排座位预约闹钟")
+    service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
+    if "SEAT_BOOKING -> runSeatBooking" not in service or "runSeatBooking" not in service:
+        problems.append("ProbeForegroundService 没有接入座位预约模式")
+    logic = strip_comments(sample["probe"].get(LOGIC_REL, ""))
+    if "SEAT_BOOKING" not in logic:
+        problems.append("ServiceRuntimeLogic 缺少座位预约模式")
+    worker = strip_comments(sample["app_seat"].get(WORKER_REL, ""))
+    if "WorkManager" not in worker:
+        problems.append("座位预约缺少 WorkManager 兜底")
+    runtime = strip_comments(sample["app_seat"].get(SEAT_RUNTIME_REL, ""))
+    if "rescheduleOnBoot" not in runtime or "syncSchedule" not in runtime:
+        problems.append("SeatRuntime 缺少开机/设置变更重排入口")
+    return problems
+
+
+def _notifications_reuse_channels(sample: dict) -> list[str]:
+    problems = []
+    notifier = strip_comments(sample["app_seat"].get(NOTIFIER_REL, ""))
+    if "CHANNEL_SIGN_RESULT" not in notifier or "CHANNEL_SIGN_RESULT_ALERT" not in notifier:
+        problems.append("座位通知没有复用既有安静 / 高优渠道")
+    if "CHANNEL_SEAT" in notifier or "CHANNEL_LIBRARY" in notifier:
+        problems.append("座位通知不得新建渠道")
+    catalog = strip_comments(sample["notify"].get(
+        "android/app/src/main/kotlin/edu/swun/aci/app/notify/NotificationCatalog.kt", ""
+    ))
+    if "图书馆座位" in catalog or "seat_" in catalog:
+        problems.append("座位通知不得新增通知目录条目")
+    return problems
+
+
+def _today_result_projection(sample: dict) -> list[str]:
+    problems = []
+    desk = strip_comments(sample["core"].get(DESK_REL, ""))
+    if "loadTodayResult" not in desk:
+        problems.append("SeatDesk 没有提供 loadTodayResult 今日结果投影")
+    screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
+    if "loadTodayResult" not in screen:
+        problems.append("SeatScreen 今日结果没有调用 loadTodayResult")
+    if "最近一次预约结果" not in screen:
+        problems.append("SeatScreen 缺少最近一次预约结果展示")
+    if "本阶段只预览不提交" in screen:
+        problems.append("SeatScreen 仍保留阶段 1 的「本阶段只预览不提交」旧说明")
     return problems
 
 
@@ -157,6 +299,21 @@ def _docs_sync(sample: dict) -> list[str]:
     return problems
 
 
+def _stage2_docs(sample: dict) -> list[str]:
+    problems = []
+    if "DefaultSeatAutomation" not in sample["adr2"] or "预约账本" not in sample["adr2"]:
+        problems.append("ADR-0020 缺少自动预约编排 / 预约账本决策")
+    for term in ("(SeatLedger)", "(SeatBookingAutomation)", "(SeatBookingNotification)"):
+        if term not in sample["glossary"]:
+            problems.append(f"GLOSSARY 缺少阶段 2 术语 {term}")
+    if "library-seat-today-result" not in sample["feature"] or "library-seat-auto-booking" not in sample["feature"]:
+        problems.append("verify 技能 library-seat.md 缺少阶段 2 子功能 ID")
+    for needle in ("DefaultSeatAutomation", "ChaoxingSeatWriteAdapter", "seat_ledger"):
+        if needle not in sample["code_map"]:
+            problems.append(f"android-code-map 缺少阶段 2 导航 {needle}")
+    return problems
+
+
 def _endpoint_contract(sample: dict) -> list[str]:
     problems = _nonempty(sample, "core")
     adapter = sample["core"].get(
@@ -182,6 +339,26 @@ def _endpoint_contract(sample: dict) -> list[str]:
     return problems
 
 
+def _reserve_list_contract(sample: dict) -> list[str]:
+    problems = []
+    adapter = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatReadAdapter.kt",
+        "",
+    )
+    code = strip_comments(adapter)
+    if "/data/apps/seat/reservelist" not in code:
+        problems.append("只读适配器缺少预约列表真实路径 /data/apps/seat/reservelist")
+    if "reserveListUrl" not in code:
+        problems.append("只读适配器缺少预约列表地址方法 reserveListUrl")
+    parser = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatJsonParser.kt",
+        "",
+    )
+    if "parseReservations" not in strip_comments(parser):
+        problems.append("SeatJsonParser 缺少预约列表解析 parseReservations")
+    return problems
+
+
 RULES = [
     GuardRule(
         name="core-seat 独立于校园四站与六 Cookie 名单",
@@ -190,10 +367,61 @@ RULES = [
         expected="CampusSite",
     ),
     GuardRule(
-        name="阶段 1 只读：不实现写接口或 POST",
-        check=_stage1_readonly,
-        bad_sample=lambda: _inject_app_seat("requestMethod = \"POST\""),
-        expected="写 HTTP",
+        name="写接口路径只在核心写适配器",
+        check=_write_path_only_in_core,
+        bad_sample=lambda: _with_group_file_replacement(
+            _sample(), "app_seat", SEAT_RUNTIME_REL,
+            "object SeatRuntime {", 'object SeatRuntime {\n    private const val LEAK = "/data/apps/seat/submit"',
+        ),
+        expected="写接口路径",
+    ),
+    GuardRule(
+        name="写适配器覆盖真实提交契约且阶段3不实现签到签退",
+        check=_write_adapter_contract,
+        bad_sample=lambda: _with_group_file_replacement(
+            _sample(), "core", WRITE_ADAPTER_REL,
+            "internal object ChaoxingSeatSignature {",
+            'internal object ChaoxingSeatSignature {\n    private const val LEAK = "/data/apps/seat/checkin"',
+        ),
+        expected="签到/签退路径",
+    ),
+    GuardRule(
+        name="账本独立存储文件 seat_ledger",
+        check=_ledger_file_isolated,
+        bad_sample=lambda: _with_replacement(_sample(), "ledger_port", '"seat_ledger"', '"seat_preferences"'),
+        expected="seat_ledger",
+    ),
+    GuardRule(
+        name="账本不写敏感字段且显式 schemaVersion",
+        check=_ledger_no_sensitive,
+        bad_sample=lambda: _with_group_file_replacement(
+            _sample(), "core", LEDGER_REL,
+            "class SeatLedgerStore(private val port: SeatLedgerPort) {",
+            'class SeatLedgerStore(private val port: SeatLedgerPort) {\n    private val cookie = "cookie"',
+        ),
+        expected="敏感字段",
+    ),
+    GuardRule(
+        name="座位调度接入 2300+ requestCode 与服务/开机/Worker",
+        check=_schedule_wiring,
+        bad_sample=lambda: _schedule_bad_sample(),
+        expected="2300",
+    ),
+    GuardRule(
+        name="座位通知复用既有渠道不新建渠道或目录",
+        check=_notifications_reuse_channels,
+        bad_sample=lambda: _with_group_file_replacement(
+            _sample(), "app_seat", NOTIFIER_REL,
+            "object SeatNotificationMapping {",
+            'object SeatNotificationMapping {\n    const val CHANNEL_SEAT = "seat"',
+        ),
+        expected="座位通知不得新建渠道",
+    ),
+    GuardRule(
+        name="SeatDesk 提供今日结果且页面展示",
+        check=_today_result_projection,
+        bad_sample=lambda: _wrong_today_result_sample(),
+        expected="loadTodayResult",
     ),
     GuardRule(
         name="座位偏好独立存储",
@@ -214,10 +442,24 @@ RULES = [
         expected="ADR-0019",
     ),
     GuardRule(
+        name="阶段 2 文档与术语同步",
+        check=_stage2_docs,
+        bad_sample=lambda: _with_replacement(
+            _sample(), "adr2", "DefaultSeatAutomation", "SeatBookingOrchestrator",
+        ),
+        expected="ADR-0020",
+    ),
+    GuardRule(
         name="getusedtimes 使用真实路径且不回退 seatgrid",
         check=_endpoint_contract,
         bad_sample=lambda: _wrong_usedtimes_path(),
         expected="多余的 /seat/",
+    ),
+    GuardRule(
+        name="预约列表查询使用真实 reservelist 契约",
+        check=_reserve_list_contract,
+        bad_sample=lambda: _wrong_reserve_list_path(),
+        expected="reservelist",
     ),
 ]
 
@@ -233,10 +475,19 @@ def _inject_core(line: str) -> dict:
 
 def _inject_app_seat(line: str) -> dict:
     sample = _sample()
-    name = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatRuntime.kt"
+    name = SEAT_RUNTIME_REL
     source = sample["app_seat"][name]
     marker = source.index("\n", source.index("package ")) + 1
     sample["app_seat"][name] = source[:marker] + "\n" + line + "\n" + source[marker:]
+    return sample
+
+
+def _schedule_bad_sample() -> dict:
+    sample = _sample()
+    source = sample["app_seat"][ALARM_REL]
+    drifted = source.replace("REQUEST_CODE_OPEN: Int = 2300", "REQUEST_CODE_OPEN: Int = 2001", 1)
+    assert drifted != source
+    sample["app_seat"][ALARM_REL] = drifted
     return sample
 
 
@@ -265,6 +516,29 @@ def _wrong_usedtimes_path() -> dict:
     )
     assert drifted != source
     sample["core"][name] = drifted
+    return sample
+
+
+def _wrong_reserve_list_path() -> dict:
+    sample = _sample()
+    name = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatReadAdapter.kt"
+    source = sample["core"][name]
+    drifted = source.replace(
+        'const val RESERVE_LIST: String = "$BASE/data/apps/seat/reservelist"',
+        'const val RESERVE_LIST: String = "$BASE/data/apps/seat/reserveList"',
+        1,
+    )
+    assert drifted != source
+    sample["core"][name] = drifted
+    return sample
+
+
+def _wrong_today_result_sample() -> dict:
+    sample = _sample()
+    source = sample["ui_seat"][SCREEN_REL]
+    drifted = source.replace("loadTodayResult()", "loadLegacyResult()")
+    assert drifted != source
+    sample["ui_seat"][SCREEN_REL] = drifted
     return sample
 
 

@@ -24,6 +24,13 @@ sealed interface SeatPreviewResult {
     data class QueryFailed(val message: String) : SeatPreviewResult
 }
 
+/** 页面读取「最近一次预约执行结果」的结果：严格区分缺失与损坏。 */
+sealed interface SeatTodayResult {
+    data object Missing : SeatTodayResult
+    data class Present(val record: SeatLedgerRecord) : SeatTodayResult
+    data class Corrupt(val reason: String) : SeatTodayResult
+}
+
 /**
  * 图书馆座位的深模块接口（Issue #107 阶段 1）。
  *
@@ -62,6 +69,13 @@ interface SeatDesk {
 
     /** 下一次 18:00 开放预约的平实中文说明。 */
     fun nextOpeningHint(): String
+
+    /**
+     * 最近一次预约执行结果（今天或明天的目标日账本里更新时间较新的那条）。
+     *
+     * 页面只渲染返回的账本，不自己拼规则；账本损坏时显式返回 [SeatTodayResult.Corrupt]。
+     */
+    suspend fun loadTodayResult(): SeatTodayResult
 }
 
 /**
@@ -77,11 +91,13 @@ class DefaultSeatDesk(
     preferencesPort: SeatPreferencesPort,
     private val readPort: SeatReadPort,
     private val session: ChaoxingSessionPort,
+    ledgerPort: SeatLedgerPort,
     private val clock: () -> LocalDateTime = { LocalDateTime.now() },
     private val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
 ) : SeatDesk {
 
     private val store = SeatPreferencesStore(preferencesPort)
+    private val ledger = SeatLedgerStore(ledgerPort)
 
     override suspend fun loadPreferences(): SeatPreferencesLoad = store.load()
 
@@ -100,6 +116,24 @@ class DefaultSeatDesk(
         ChaoxingSeatEndpoints.entryUrl(room.id, SeatRules.nextOpeningTargetDate(clock()))
 
     override fun nextOpeningHint(): String = SeatRules.nextOpeningHint(clock())
+
+    override suspend fun loadTodayResult(): SeatTodayResult {
+        val today = clock().toLocalDate()
+        var latest: SeatLedgerRecord? = null
+        for (date in listOf(today, today.plusDays(1))) {
+            when (val load = ledger.load(date)) {
+                is SeatLedgerLoad.Corrupt -> return SeatTodayResult.Corrupt(load.reason)
+                SeatLedgerLoad.Missing -> Unit
+                is SeatLedgerLoad.Loaded -> {
+                    if (latest == null || load.record.updatedAt.isAfter(latest.updatedAt)) {
+                        latest = load.record
+                    }
+                }
+            }
+        }
+        val record = latest ?: return SeatTodayResult.Missing
+        return SeatTodayResult.Present(record)
+    }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {
         val preferences = when (val load = store.load()) {

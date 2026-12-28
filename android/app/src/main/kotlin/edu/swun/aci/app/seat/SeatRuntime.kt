@@ -18,12 +18,15 @@ import edu.swun.aci.seat.DefaultSeatDesk
 import edu.swun.aci.seat.SeatAutomation
 import edu.swun.aci.seat.SeatDesk
 import edu.swun.aci.seat.SeatHttpGet
+import edu.swun.aci.seat.SeatHttpPost
+import edu.swun.aci.seat.SeatHttpRequest
 import edu.swun.aci.seat.SeatHttpResponse
 import edu.swun.aci.seat.SeatAttendanceAction
 import edu.swun.aci.seat.SeatAttendancePlanner
 import edu.swun.aci.seat.SeatAttendanceRecord
 import edu.swun.aci.seat.SeatLedgerLoad
 import edu.swun.aci.seat.SeatLedgerStore
+import edu.swun.aci.seat.SegmentStatus as ReservationSegmentStatus
 import edu.swun.aci.seat.SeatPreferencesLoad
 import edu.swun.aci.seat.ReservationSegment
 import edu.swun.aci.seat.SeatRules
@@ -55,6 +58,8 @@ object SeatRuntime {
             session = ChaoxingSession(AndroidChaoxingCookieJar()),
             ledgerPort = SharedPreferencesSeatLedgerPort(appContext),
             clock = now,
+            writePort = writePort(appContext),
+            notifier = AndroidSeatNotifier(appContext),
         )
     }
 
@@ -80,6 +85,7 @@ object SeatRuntime {
             cookieHeader = { CookieManager.getInstance().getCookie(ChaoxingCookies.ORIGIN) },
             httpGet = AndroidSeatHttpGet,
             log = { message -> runCatching { Log.i("SeatRead", message) } },
+            httpPost = AndroidSeatHttpPost,
         )
 
     private fun writePort(appContext: Context): ChaoxingSeatWriteAdapter =
@@ -88,6 +94,40 @@ object SeatRuntime {
             http = AndroidSeatHttpTransport,
             log = { message -> runCatching { Log.i("SeatWrite", message) } },
         )
+
+    /**
+     * 首页已确认预约摘要：只读本地账本（今天 / 明天），只展示状态为已预约的段。
+     * 部分成功只显示已订时段，不把失败 / 未覆盖写成已订。不碰网络。
+     */
+    fun homeSummaries(
+        context: Context,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): List<edu.swun.aci.app.ui.app.SeatHomeSummary> {
+        val appContext = context.applicationContext
+        val store = SeatLedgerStore(SharedPreferencesSeatLedgerPort(appContext))
+        val today = now.toLocalDate()
+        val result = mutableListOf<edu.swun.aci.app.ui.app.SeatHomeSummary>()
+        for (date in listOf(today, today.plusDays(1))) {
+            val load = store.load(date)
+            if (load !is SeatLedgerLoad.Loaded) continue
+            val reserved = load.record.segments.filter { it.status == ReservationSegmentStatus.RESERVED }
+            if (reserved.isEmpty()) continue
+            val items = reserved
+                .sortedWith(compareBy({ it.startMinute }, { it.endMinute }))
+                .map {
+                    edu.swun.aci.app.ui.app.SeatHomeItem(
+                        areaName = it.room.name,
+                        seat = it.seat,
+                        timeRange = it.timeRangeText,
+                    )
+                }
+            result += edu.swun.aci.app.ui.app.SeatHomeSummary(
+                dateText = "${date.monthValue} 月 ${date.dayOfMonth} 日",
+                items = items,
+            )
+        }
+        return result
+    }
 
     /** 退出登录 / 换号 / 页面退出超星：只清超星独立白名单 Cookie。 */
     fun clearChaoxingSession(): ChaoxingClearOutcome =
@@ -442,6 +482,7 @@ object SeatRuntime {
     }
 
     internal fun describeOutcome(outcome: BookingRunOutcome): String = when (outcome) {
+        BookingRunOutcome.AlreadyRunning -> "已有预约提交正在进行，本次未重复提交"
         is BookingRunOutcome.Planned -> {
             val reserved = outcome.plan.segments.count { it.status == edu.swun.aci.seat.SegmentStatus.RESERVED }
             when {
@@ -511,6 +552,25 @@ object SeatRuntime {
  *
  * 不跟随跨域重定向、不做任何写请求；失败返回状态码 0，由核心适配器转成传输失败分类。
  */
+/** 只读 POST 传输：只用于 `room/info` 整房查询，带独立超星 Cookie，不跟随跨域重定向。 */
+object AndroidSeatHttpPost : SeatHttpPost {
+    override suspend fun post(url: String, formBody: String, cookieHeader: String?): SeatHttpResponse {
+        val headers = buildMap {
+            put("Accept", "application/json, text/plain, */*")
+            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+        }
+        return AndroidSeatHttpTransport.execute(
+            SeatHttpRequest(
+                method = "POST",
+                url = url,
+                headers = headers,
+                body = formBody,
+                contentType = "application/x-www-form-urlencoded; charset=UTF-8",
+            ),
+        )
+    }
+}
+
 object AndroidSeatHttpGet : SeatHttpGet {
 
     private const val USER_AGENT =

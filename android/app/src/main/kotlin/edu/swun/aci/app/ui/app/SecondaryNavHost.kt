@@ -41,10 +41,22 @@ class SecondaryNavigator internal constructor() {
     var scene by mutableStateOf(model.scene())
         private set
 
+    /** 座位页是否由首页快捷入口打开：根返回标签显示「首页」，返回仍回到首页标签。 */
+    private var seatOpenedFromHome: Boolean = false
+
     internal var reducedMotion: Boolean = false
 
     /** 从列表 / 外部入口打开「我的」子页 [sub]：栈收成单页，固定前进进入。 */
-    fun open(sub: MeSub) = mutate { model.open(sub) }
+    fun open(sub: MeSub) {
+        seatOpenedFromHome = false
+        mutate { model.open(sub) }
+    }
+
+    /** 首页快捷入口打开图书馆座位：返回标签为「首页」，返回落回首页标签。 */
+    fun openSeat(fromHome: Boolean) {
+        seatOpenedFromHome = fromHome
+        mutate { model.open(MeSub.SEAT) }
+    }
 
     /** 打开任意二级页（含首页图标坞 / 课表胶囊触发的校园只读页）：同样只前进进入。 */
     fun open(page: SecondaryPage) = mutate { model.open(page) }
@@ -71,7 +83,9 @@ class SecondaryNavigator internal constructor() {
         return running
     }
 
-    internal fun backLabelFor(frame: SecondaryFrame): String = model.backLabelFor(frame)
+    internal fun backLabelFor(frame: SecondaryFrame): String =
+        if (seatOpenedFromHome && frame.page == SecondaryPage.Me(MeSub.SEAT)) "首页"
+        else model.backLabelFor(frame)
 
     private inline fun mutate(block: () -> Unit) {
         model.reducedMotion = reducedMotion

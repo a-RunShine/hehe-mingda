@@ -37,19 +37,32 @@ sealed interface SeatPreferencesSaveResult {
  */
 internal object SeatPreferencesCodec {
 
-    const val SCHEMA_VERSION: Int = 1
+    /** 当前写入版本：2 = 五区全局候选；3+ 不接受。1 = 旧南馆 2F-B 单区，读取时迁移。 */
+    const val SCHEMA_VERSION: Int = 2
+    const val LEGACY_SCHEMA_VERSION: Int = 1
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    @Serializable
+    private data class CandidateDto(
+        val roomId: Int,
+        val seatNum: String,
+    )
 
     @Serializable
     private data class SeatPreferencesDto(
         val schemaVersion: Int,
-        val enabled: Boolean,
-        val roomId: Int,
-        val roomName: String,
-        val candidateSeats: List<String>,
-        val studyStartMinute: Int,
-        val studyEndMinute: Int,
+        val enabled: Boolean = false,
+        val roomId: Int = SeatRules.FIRST_ROOM_ID,
+        val roomName: String = SeatRules.FIRST_ROOM_NAME,
+        val candidateSeats: List<String> = emptyList(),
+        val studyStartMinute: Int = 8 * 60,
+        val studyEndMinute: Int = 18 * 60,
+        val candidates: List<CandidateDto>? = null,
     )
 
     fun decode(raw: String?): SeatPreferencesLoad {
@@ -60,7 +73,7 @@ internal object SeatPreferencesCodec {
         } catch (_: Exception) {
             return SeatPreferencesLoad.Corrupt("偏好文件损坏，无法解析")
         }
-        if (dto.schemaVersion != SCHEMA_VERSION) {
+        if (dto.schemaVersion != SCHEMA_VERSION && dto.schemaVersion != LEGACY_SCHEMA_VERSION) {
             return SeatPreferencesLoad.Corrupt("不支持的偏好版本：${dto.schemaVersion}")
         }
         if (dto.roomId <= 0 || dto.roomName.isBlank()) {
@@ -81,12 +94,43 @@ internal object SeatPreferencesCodec {
         }
         val period = StudyPeriod.ofOrNull(dto.studyStartMinute, dto.studyEndMinute)
             ?: return SeatPreferencesLoad.Corrupt("学习时段无效")
+
+        val globalCandidates: List<SeatKey>
+        if (dto.candidates != null) {
+            val parsed = mutableListOf<SeatKey>()
+            val seen = mutableSetOf<SeatKey>()
+            for (item in dto.candidates) {
+                val area = SeatAreas.byRoomIdOrNull(item.roomId)
+                    ?: return SeatPreferencesLoad.Corrupt("候选座位区域无效：${item.roomId}")
+                if (!SeatNumbers.isValidFor(area, item.seatNum)) {
+                    return SeatPreferencesLoad.Corrupt("候选座位号无效：${item.seatNum}")
+                }
+                val key = SeatKey(item.roomId, item.seatNum)
+                if (!seen.add(key)) return SeatPreferencesLoad.Corrupt("候选座位重复")
+                parsed += key
+            }
+            globalCandidates = parsed
+        } else if (dto.schemaVersion == LEGACY_SCHEMA_VERSION) {
+            // 迁移旧南馆 2F-B 偏好：按原顺序映射成全局候选，座位号与顺位不变。
+            val area = SeatAreas.byRoomIdOrNull(dto.roomId)
+                ?: return SeatPreferencesLoad.Corrupt("阅览室信息无效")
+            globalCandidates = dto.candidateSeats.map { seat ->
+                if (!SeatNumbers.isValidFor(area, seat)) {
+                    return SeatPreferencesLoad.Corrupt("候选座位号无效")
+                }
+                SeatKey(dto.roomId, seat)
+            }
+        } else {
+            globalCandidates = emptyList()
+        }
+
         return SeatPreferencesLoad.Loaded(
             SeatPreferences(
                 enabled = dto.enabled,
                 room = SeatRoom(dto.roomId, dto.roomName),
                 candidateSeats = dto.candidateSeats,
                 studyPeriod = period,
+                candidates = globalCandidates,
             ),
         )
     }
@@ -102,6 +146,9 @@ internal object SeatPreferencesCodec {
                 candidateSeats = preferences.candidateSeats,
                 studyStartMinute = period.startMinute,
                 studyEndMinute = period.endMinute,
+                candidates = preferences.candidates.takeIf { it.isNotEmpty() }?.map {
+                    CandidateDto(roomId = it.roomId, seatNum = it.seatNum)
+                },
             ),
         )
     }

@@ -32,7 +32,7 @@ class SeatPreferencesStoreTest {
         val valid = SeatPreferencesCodec.encode(SeatPreferences.DEFAULT)
         assertEquals(SeatPreferencesLoad.Loaded(SeatPreferences.DEFAULT), SeatPreferencesCodec.decode(valid))
 
-        val wrongVersion = valid.replace("\"schemaVersion\":1", "\"schemaVersion\":2")
+        val wrongVersion = valid.replace("\"schemaVersion\":2", "\"schemaVersion\":3")
         assertTrue(wrongVersion != valid)
         val versionLoad = SeatPreferencesCodec.decode(wrongVersion)
         assertTrue(versionLoad is SeatPreferencesLoad.Corrupt)

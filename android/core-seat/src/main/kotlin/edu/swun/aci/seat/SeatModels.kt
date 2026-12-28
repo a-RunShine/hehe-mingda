@@ -2,13 +2,26 @@ package edu.swun.aci.seat
 
 import java.time.LocalDate
 
-/** 阅览室：首期只用 [SeatRooms.NAN_GUAN_2F_B]，模型保留通用 id / 名称。 */
+/** 阅览室：五区注册表见 [SeatAreas]；保留通用 id / 名称。 */
 data class SeatRoom(val id: Int, val name: String)
 
 object SeatRooms {
+    val NORTH_1F_ZHULAO: SeatRoom = SeatRoom(11107, "北馆1F铸牢")
+    val NORTH_2F_ARC: SeatRoom = SeatRoom(9988, "北馆2F圆弧")
+    val CORRIDOR_2F: SeatRoom = SeatRoom(12605, "2F连廊区")
+    val SOUTH_2F_A: SeatRoom = SeatRoom(12610, "南馆2F-A")
     val NAN_GUAN_2F_B: SeatRoom = SeatRoom(
         id = SeatRules.FIRST_ROOM_ID,
         name = SeatRules.FIRST_ROOM_NAME,
+    )
+
+    /** 五区全部阅览室（稳定顺序与 [SeatAreas.ALL] 一致）。 */
+    val ALL: List<SeatRoom> = listOf(
+        NORTH_1F_ZHULAO,
+        NORTH_2F_ARC,
+        CORRIDOR_2F,
+        SOUTH_2F_A,
+        NAN_GUAN_2F_B,
     )
 }
 
@@ -40,6 +53,19 @@ object SeatNumbers {
 
     /** 展示时原样返回（包括前导零）。 */
     fun display(raw: String): String = raw
+
+    /** 按区域容量校验规范三位座号。 */
+    fun isValidFor(area: SeatArea, raw: String): Boolean {
+        if (!isValid(raw)) return false
+        val number = raw.toIntOrNull() ?: return false
+        return number in 1..area.capacity
+    }
+
+    /** 把用户输入规范成该区域的三位座号；越界或非数字返回 null。 */
+    fun normalizeForOrNull(area: SeatArea, raw: String): String? {
+        val normalized = normalizeOrNull(raw) ?: return null
+        return normalized.takeIf { isValidFor(area, it) }
+    }
 }
 
 /** 学习时段：单段连续、30 分钟对齐、0..1440 分钟。 */
@@ -83,13 +109,27 @@ data class StudyPeriod(val startMinute: Int, val endMinute: Int) {
     }
 }
 
-/** 座位偏好：总开关、阅览室、有序候选座位、学习时段。 */
+/**
+ * 座位偏好：总开关、有序候选、学习时段。
+ *
+ * 五区版候选是跨区共享的 [candidates]（[SeatKey] 全局顺位）；[room] / [candidateSeats]
+ * 保留给旧版南馆 2F-B 单区数据与兼容调用。旧数据通过 [resolvedCandidates] 统一映射成
+ * 跨区列表，切换区域不会改变全局顺位。
+ */
 data class SeatPreferences(
     val enabled: Boolean = false,
     val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
     val candidateSeats: List<String> = emptyList(),
     val studyPeriod: StudyPeriod? = StudyPeriod.DEFAULT,
+    val candidates: List<SeatKey> = emptyList(),
 ) {
+    /** 所有业务读取都走这一份：新版全局候选优先，旧版南馆 B 候选按 roomId 迁移。 */
+    fun resolvedCandidates(): List<SeatKey> =
+        if (candidates.isNotEmpty()) candidates else candidateSeats.map { SeatKey(room.id, it) }
+
+    /** 是否已经使用五区全局候选（而不是旧版单区字段）。 */
+    val usesGlobalCandidates: Boolean get() = candidates.isNotEmpty()
+
     companion object {
         /** 缺失偏好时的默认值：开关关闭、南馆 2F-B、没有候选座位、默认时段。 */
         val DEFAULT: SeatPreferences = SeatPreferences()
@@ -106,6 +146,7 @@ enum class SeatPreferenceError(val message: String) {
     INVALID_SEAT_NUMBER("座位号必须在 001–540 之间"),
     DUPLICATE_SEAT("候选座位里有重复座位号"),
     INVALID_ROOM("阅览室信息无效"),
+    INVALID_AREA("座位区域无效"),
 }
 
 internal object SeatPreferencesValidator {
@@ -123,7 +164,7 @@ internal object SeatPreferencesValidator {
             validateStudyPeriod(period.startMinute, period.endMinute).forEach { errors += it }
         }
         val candidates = preferences.candidateSeats
-        if (requireCandidates && candidates.isEmpty()) {
+        if (requireCandidates && candidates.isEmpty() && preferences.candidates.isEmpty()) {
             errors += SeatPreferenceError.EMPTY_CANDIDATES
         }
         if (candidates.any { !SeatNumbers.isValid(it) }) {
@@ -131,6 +172,25 @@ internal object SeatPreferencesValidator {
         }
         if (candidates.size != candidates.toSet().size) {
             errors += SeatPreferenceError.DUPLICATE_SEAT
+        }
+        val global = preferences.candidates
+        if (global.isNotEmpty()) {
+            val seen = mutableSetOf<SeatKey>()
+            var areaInvalid = false
+            var seatInvalid = false
+            var duplicate = false
+            for (key in global) {
+                val area = SeatAreas.byRoomIdOrNull(key.roomId)
+                if (area == null) {
+                    areaInvalid = true
+                    continue
+                }
+                if (!SeatNumbers.isValidFor(area, key.seatNum)) seatInvalid = true
+                if (!seen.add(key)) duplicate = true
+            }
+            if (areaInvalid) errors += SeatPreferenceError.INVALID_AREA
+            if (seatInvalid) errors += SeatPreferenceError.INVALID_SEAT_NUMBER
+            if (duplicate) errors += SeatPreferenceError.DUPLICATE_SEAT
         }
         return errors
     }
@@ -293,6 +353,76 @@ sealed interface SeatPlanOutcome {
 enum class NoSeatReason(val message: String) {
     NO_AVAILABILITY("学习时段内没有可用座位"),
     NO_CANDIDATES("没有候选座位"),
+}
+
+/** 分区单日可用性：明确区分「已知」与「未知」，未知绝不能当空闲。 */
+enum class AreaUnknownReason(val label: String) {
+    SESSION_EXPIRED("登录已过期"),
+    TRANSPORT_FAILED("网络查询失败"),
+    BUSINESS_ERROR("服务返回失败"),
+    MISSING_FIELD("响应缺少必要字段"),
+    DATE_MISMATCH("响应日期与请求不一致"),
+    UNSUPPORTED("当前不支持批量查询"),
+}
+
+sealed interface AreaDayAvailability {
+    val areaId: String
+    val date: LocalDate
+
+    /**
+     * 某区域某天已知占用：
+     * - [seatUsed] 只包含有预约记录的座位号；缺键且座位在范围内表示当天无预约；
+     * - [unusableSeats] 为 `isReserve==0` 或暂停规则排除的座位；
+     * - [closed] 为官方 `isOpen==1`（整区关闭）；
+     * - 默认开放时间 08:00–22:30，响应里的开放区间解析后覆盖。
+     */
+    data class Known(
+        override val areaId: String,
+        override val date: LocalDate,
+        val roomId: Int,
+        val seatUsed: Map<String, List<MinuteRange>> = emptyMap(),
+        val unusableSeats: Set<String> = emptySet(),
+        val closed: Boolean = false,
+        val openMinute: Int = SeatRules.DEFAULT_OPEN_MINUTE,
+        val closeMinute: Int = SeatRules.DEFAULT_CLOSE_MINUTE,
+        val fetchedAt: java.time.LocalDateTime? = null,
+    ) : AreaDayAvailability {
+        val area: SeatArea get() = SeatAreas.require(areaId)
+
+        /** 该座在 [startMinute], [endMinute) 是否可预约；座位越界 / 不可用 / 关闭都返回 false。 */
+        fun isFree(seatNum: String, startMinute: Int, endMinute: Int): Boolean {
+            if (closed) return false
+            if (!area.isValidSeat(seatNum)) return false
+            if (seatNum in unusableSeats) return false
+            if (endMinute <= startMinute) return false
+            if (startMinute < openMinute || endMinute > closeMinute) return false
+            val used = seatUsed[seatNum] ?: return true
+            return used.none { it.startMinute < endMinute && it.endMinute > startMinute }
+        }
+
+        /** 该座在 [startMinute], [endMinute) 是否被占用或不可用（用于停止连续段）。 */
+        fun isBlocked(seatNum: String, startMinute: Int, endMinute: Int): Boolean =
+            !isFree(seatNum, startMinute, endMinute)
+    }
+
+    data class Unknown(
+        override val areaId: String,
+        override val date: LocalDate,
+        val reason: AreaUnknownReason,
+        val detail: String? = null,
+    ) : AreaDayAvailability
+}
+
+/** 批量只读查询请求：整间阅览室 + 日期。 */
+data class SeatAreaDayRequest(
+    val roomId: Int,
+    val date: LocalDate,
+)
+
+/** 整区单日可用性查询结果：已知（含空占用）或未知原因。 */
+sealed interface RoomDayReadResult {
+    data class Known(val availability: AreaDayAvailability.Known) : RoomDayReadResult
+    data class Unknown(val availability: AreaDayAvailability.Unknown) : RoomDayReadResult
 }
 
 /** 签到状态（阶段 1 只定义模型与纯逻辑，不接执行）。 */

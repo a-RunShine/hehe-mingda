@@ -114,6 +114,12 @@ internal val SegmentStatus.isTerminal: Boolean
         this == SegmentStatus.FAILED ||
         this == SegmentStatus.UNCOVERED
 
+/** 计入「同时最多 4 笔」的预约段：已订、待核验或正在提交。 */
+internal val SegmentStatus.countsTowardsQuota: Boolean
+    get() = this == SegmentStatus.RESERVED ||
+        this == SegmentStatus.RESERVED_UNVERIFIED ||
+        this == SegmentStatus.SUBMITTING
+
 /** 账本写入与加载的编解码（模块内部实现）。 */
 internal object SeatLedgerCodec {
 

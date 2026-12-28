@@ -317,6 +317,8 @@ fun AppRoot(
      * 或 `FLAG_DEBUGGABLE` 判定；release 包传 false，入口与页面都不可达。
      */
     pickupCodeEntryVisible: Boolean = false,
+    /** 「我的 → 图书馆座位」入口右侧的登录状态；由 MainActivity 按实际探测结果传入。 */
+    seatStatus: MeSeatFact = MeSeatFact.UNKNOWN,
     coldStart: Boolean = false,
     /** 调用方（如 MainActivity）需要自己提请求时传入同一个实例；为空则由根部自建。 */
     popupController: PopupController? = null,
@@ -938,6 +940,7 @@ fun AppRoot(
                                         onAccount = { meNav.open(MeSub.ACCOUNT) },
                                         accountFocus = accountEntryFocus,
                                         onOpenGuard = { meNav.open(MeSub.GUARD) },
+                                        onOpenSeat = { meNav.open(MeSub.SEAT) },
                                         onOpenPerms = { meNav.open(MeSub.PERMS) },
                                         onOpenSim = { meNav.open(MeSub.SIM) },
                                         onOpenRooms = { meNav.open(MeSub.ROOMS) },
@@ -950,6 +953,7 @@ fun AppRoot(
                                         pickupCodeEntryVisible = pickupCodeEntryVisible,
                                         debugBuild = pickupCodeEntryVisible,
                                         hasUpdate = state.hasUpdate,
+                                        seatStatus = seatStatus,
                                         onOpenPickupCode = { pickupCodeOpen = true },
                                     )
                             

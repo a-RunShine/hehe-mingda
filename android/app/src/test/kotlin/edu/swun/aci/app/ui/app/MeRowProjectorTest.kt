@@ -6,7 +6,7 @@ import org.junit.Test
 /**
  * 「我的」页入口投影（#245 / #41）。
  *
- * 只断言投影出口：一级 8 项、折叠区 2 项、调试包 2 项的顺序、可见性与每行文案，
+ * 只断言投影出口：一级 9 项、折叠区 2 项、调试包 2 项的顺序、可见性与每行文案，
  * 页面 Composables 不承载可见性判断。
  */
 class MeRowProjectorTest {
@@ -27,15 +27,15 @@ class MeRowProjectorTest {
     private fun List<MeRow>.row(id: MeRowId): MeRow = single { it.id == id }
 
     @Test
-    fun `正式包一级页固定八项且顺序固定_桌面小组件留在常用区`() {
+    fun `正式包一级页固定九项且顺序固定_桌面小组件留在常用区`() {
         val projection = project(normal(debugBuild = false))
         assertEquals(
-            listOf("教务账号", "自动值守", "权限检查", "课表配置", "学期洞察", "桌面小组件", "外观", "关于"),
+            listOf("教务账号", "自动值守", "图书馆座位", "权限检查", "课表配置", "学期洞察", "桌面小组件", "外观", "关于"),
             projection.primary.map { it.title },
         )
         assertEquals(
             listOf(
-                MeRowId.ACCOUNT, MeRowId.DUTY, MeRowId.PERMS, MeRowId.TIMETABLE,
+                MeRowId.ACCOUNT, MeRowId.DUTY, MeRowId.SEAT, MeRowId.PERMS, MeRowId.TIMETABLE,
                 MeRowId.SEMESTER_INSIGHT, MeRowId.WIDGETS, MeRowId.APPEARANCE, MeRowId.ABOUT,
             ),
             projection.primary.map { it.id },
@@ -58,8 +58,8 @@ class MeRowProjectorTest {
         assertEquals("测试模拟", projection.debug.row(MeRowId.SIM).title)
         assertEquals("快递驿站（仅调试包）", projection.debug.row(MeRowId.PICKUP).title)
         assertEquals(MeRowValue("仅调试包", MeValueTone.NORMAL), projection.debug.row(MeRowId.PICKUP).value)
-        // 正式包的 8 项不受调试包影响。
-        assertEquals(8, projection.primary.size)
+        // 正式包的 9 项不受调试包影响。
+        assertEquals(9, projection.primary.size)
     }
 
     @Test
@@ -218,6 +218,26 @@ class MeRowProjectorTest {
         assertEquals(
             MeRowValue.EMPTY,
             project(normal().copy(maxWeek = 0)).primary.row(MeRowId.TIMETABLE).value,
+        )
+    }
+
+    @Test
+    fun `图书馆座位行按超星会话事实给出状态_未知时留空`() {
+        assertEquals(
+            MeRowValue.EMPTY,
+            project(normal()).primary.row(MeRowId.SEAT).value,
+        )
+        assertEquals(
+            MeRowValue("未登录", MeValueTone.NORMAL),
+            project(normal().copy(seat = MeSeatFact.NOT_LOGGED_IN)).primary.row(MeRowId.SEAT).value,
+        )
+        assertEquals(
+            MeRowValue("已登录", MeValueTone.OK),
+            project(normal().copy(seat = MeSeatFact.CONNECTED)).primary.row(MeRowId.SEAT).value,
+        )
+        assertEquals(
+            MeRowValue("已过期", MeValueTone.WARN),
+            project(normal().copy(seat = MeSeatFact.EXPIRED)).primary.row(MeRowId.SEAT).value,
         )
     }
 }

@@ -76,6 +76,24 @@
 | 受控 WebView 桥、聚合页、大码页、平台小件 | `android/app/.../ui/app/pickup/platform/TaobaoIdentityWebBridge.kt`、`PickupHubScreen.kt`、`PickupBarcodeZoom.kt` |
 | 分享入口富文本读取（`getCharSequenceExtra`） | `android/app/.../MainActivity.kt` 的 `applySharedText` |
 
+## 图书馆座位（Issue #107 阶段 1）
+
+纯 JVM 核心在 `android/core-seat/`（禁 `android.*`，不依赖 `:core-signer`，见 `tests/test_android_module_boundaries.py`），App 侧只做适配与页面；架构见 `docs/adr/0019-library-seat-core-module-and-chaoxing-session.md`。
+
+| 关心什么 | 先看 |
+|---|---|
+| 深模块接口：偏好读写、会话检查、一次调用出预览、登录入口、开放提示 | `android/core-seat/.../seat/SeatDesk.kt`（`SeatDesk` / `DefaultSeatDesk`） |
+| 规则常量、座位号、学习时段、预约段 / 未覆盖 / 签到状态与弹性窗口 | `android/core-seat/.../seat/SeatRules.kt`、`SeatModels.kt` |
+| 选座分段纯函数（全天同座优先 / 最长连续 / 不换座 / ≤6 小时 / 最多 4 段） | `android/core-seat/.../seat/SeatPlanner.kt`、`SeatPlannerTest.kt` |
+| 超星只读接口地址（只调 `getusedtimes`）、响应宽松解析（含毫秒时间戳对）、会话状态四态 | `android/core-seat/.../seat/ChaoxingSeatReadAdapter.kt`、`SeatJsonParser.kt`、`SeatApi.kt` |
+| 超星独立 Cookie 白名单与清理（不改 6 个认证 Cookie 名单、不 `removeAllCookies`） | `android/core-seat/.../seat/ChaoxingCookies.kt`、`ChaoxingCookieCleaner.kt`、`ChaoxingSession.kt` |
+| 偏好独立存储与缺失 / 损坏编解码 | `android/core-seat/.../seat/SeatPreferencesStore.kt` |
+| App 侧真实适配器与唯一装配点（SharedPreferences / CookieManager / HttpURLConnection / 时钟） | `android/app/.../seat/SeatRuntime.kt`、`SharedPreferencesSeatPort.kt`、`AndroidChaoxingCookieJar.kt` |
+| 「我的 → 图书馆座位」页面与全屏超星登录页 | `android/app/.../ui/seat/SeatScreen.kt`、`SeatLoginWebPage.kt` |
+| 入口投影与退出 / 换号清理 | `MeRowProjector.kt`（`SEAT`）、`MeSubPage.kt`（`MeSub.SEAT`）、`MainActivity.kt` 的 `applySessionHygiene` / `clearScoreAndNativeSessionForAccountChange` |
+| 阶段 2 / 3 接缝（只定义接口，不实现写操作） | `SeatApi.kt` 的 `SeatWritePort` / `SeatAutomation` |
+| 对应单测 | `android/core-seat/src/test/.../SeatPlannerTest.kt`、`SeatDeskTest.kt`、`SeatJsonParserTest.kt`、`ChaoxingCookieCleanerTest.kt`、`SeatPreferencesStoreTest.kt`、`ChaoxingSeatReadAdapterTest.kt`；`android/app/src/test/.../MeRowProjectorTest.kt` |
+
 ## 功能引导、主题与外观
 
 | 关心什么 | 先看 |

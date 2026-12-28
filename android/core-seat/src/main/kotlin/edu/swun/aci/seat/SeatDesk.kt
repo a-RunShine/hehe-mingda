@@ -1,0 +1,168 @@
+package edu.swun.aci.seat
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/** 一次会话检查的结果：状态 + 给用户看的平实原因（可能为空）。 */
+data class SeatSessionCheck(
+    val state: SeatSessionState,
+    val detail: String? = null,
+)
+
+/** 「查看余座与预览方案」的完整结果：一次调用完成偏好校验、会话确认、只读查询与选座分段。 */
+sealed interface SeatPreviewResult {
+    data class Planned(val date: LocalDate, val plan: DayPlan) : SeatPreviewResult
+    data class NoUsableSeat(
+        val date: LocalDate,
+        val room: SeatRoom,
+        val studyPeriod: StudyPeriod,
+        val reason: NoSeatReason,
+    ) : SeatPreviewResult
+    data class InvalidPreferences(val errors: List<SeatPreferenceError>) : SeatPreviewResult
+    data class CorruptPreferences(val reason: String) : SeatPreviewResult
+    data class SessionRequired(val state: SeatSessionState, val detail: String?) : SeatPreviewResult
+    data class QueryFailed(val message: String) : SeatPreviewResult
+}
+
+/**
+ * 图书馆座位的深模块接口（Issue #107 阶段 1）。
+ *
+ * 页面、设置入口与后续的自动预约只跨这个接口：
+ * - 偏好读写 / 重置（缺失用默认，损坏显式报错）；
+ * - 超星会话检查（Cookie + 实际只读探测）与退出；
+ * - 一次 [previewPlan] 完成「读偏好 → 校验 → 确认会话 → 只读查余座 → 选座分段」，
+ *   返回可渲染的 [SeatPreviewResult]。
+ *
+ * 外部座位接口、偏好存储、超星 Cookie 容器与时钟都从构造参数注入；内部实现可以拆分，
+ * 但都不出现在调用方与测试的接口上。
+ */
+interface SeatDesk {
+
+    suspend fun loadPreferences(): SeatPreferencesLoad
+
+    suspend fun savePreferences(preferences: SeatPreferences): SeatPreferencesSaveResult
+
+    suspend fun resetPreferences()
+
+    /** 检查超星会话：没有 Cookie 直接未登录；有 Cookie 时以一次实际只读请求为准。 */
+    suspend fun checkSession(): SeatSessionCheck
+
+    /** 退出超星：只清超星独立白名单 Cookie，不碰其它校园会话。 */
+    suspend fun signOutChaoxing(): ChaoxingClearOutcome
+
+    /**
+     * 只读预览：不提交任何预约。
+     *
+     * [date] 为 null 时取「下一次 18:00 开放对应的预约日」。
+     */
+    suspend fun previewPlan(date: LocalDate? = null): SeatPreviewResult
+
+    /** 超星登录页入口地址（直接打开阅览室选座页，未登录时由站点引导到学校统一认证）。 */
+    fun loginEntryUrl(): String
+
+    /** 下一次 18:00 开放预约的平实中文说明。 */
+    fun nextOpeningHint(): String
+}
+
+/**
+ * [SeatDesk] 的唯一真实实现：规则、解析与状态转换都在核心模块内完成。
+ *
+ * @param preferencesPort 偏好存储端口（App 侧独立 SharedPreferences 文件，测试用内存实现）
+ * @param readPort 只读座位接口端口（生产为 [ChaoxingSeatReadAdapter]，测试用假实现）
+ * @param session 超星会话端口（生产为 [ChaoxingSession] + CookieManager 适配器，测试用内存实现）
+ * @param clock 时钟端口；预览日期、会话探测日期与开放提示都从这里取
+ * @param room 首期阅览室（模型保留通用 id / 名称）
+ */
+class DefaultSeatDesk(
+    preferencesPort: SeatPreferencesPort,
+    private val readPort: SeatReadPort,
+    private val session: ChaoxingSessionPort,
+    private val clock: () -> LocalDateTime = { LocalDateTime.now() },
+    private val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
+) : SeatDesk {
+
+    private val store = SeatPreferencesStore(preferencesPort)
+
+    override suspend fun loadPreferences(): SeatPreferencesLoad = store.load()
+
+    override suspend fun savePreferences(preferences: SeatPreferences): SeatPreferencesSaveResult =
+        store.save(preferences)
+
+    override suspend fun resetPreferences() {
+        store.reset()
+    }
+
+    override suspend fun checkSession(): SeatSessionCheck = probeSession()
+
+    override suspend fun signOutChaoxing(): ChaoxingClearOutcome = session.clear()
+
+    override fun loginEntryUrl(): String =
+        ChaoxingSeatEndpoints.entryUrl(room.id, SeatRules.nextOpeningTargetDate(clock()))
+
+    override fun nextOpeningHint(): String = SeatRules.nextOpeningHint(clock())
+
+    override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {
+        val preferences = when (val load = store.load()) {
+            is SeatPreferencesLoad.Loaded -> load.preferences
+            SeatPreferencesLoad.Missing -> SeatPreferences.DEFAULT
+            is SeatPreferencesLoad.Corrupt -> return SeatPreviewResult.CorruptPreferences(load.reason)
+        }
+        val errors = SeatPreferencesValidator.validate(preferences, requireCandidates = true)
+        if (errors.isNotEmpty()) return SeatPreviewResult.InvalidPreferences(errors)
+
+        if (!session.hasCookie()) {
+            return SeatPreviewResult.SessionRequired(
+                SeatSessionState.NOT_LOGGED_IN,
+                "还没有登录超星，请先点「登录超星」完成学校统一认证",
+            )
+        }
+        val targetDate = date ?: SeatRules.nextOpeningTargetDate(clock())
+        return when (
+            val result = readPort.readDay(
+                SeatDayRequest(
+                    roomId = preferences.room.id,
+                    date = targetDate,
+                    candidateSeats = preferences.candidateSeats,
+                ),
+            )
+        ) {
+            is SeatReadResult.Success -> when (
+                val outcome = SeatPlanner.plan(targetDate, preferences, result.availabilities)
+            ) {
+                is SeatPlanOutcome.Planned -> SeatPreviewResult.Planned(targetDate, outcome.plan)
+                is SeatPlanOutcome.NoUsableSeat -> SeatPreviewResult.NoUsableSeat(
+                    date = targetDate,
+                    room = outcome.room,
+                    studyPeriod = outcome.studyPeriod,
+                    reason = outcome.reason,
+                )
+                is SeatPlanOutcome.Invalid -> SeatPreviewResult.InvalidPreferences(outcome.errors)
+            }
+            is SeatReadResult.SessionExpired ->
+                SeatPreviewResult.SessionRequired(SeatSessionState.EXPIRED, result.message)
+            is SeatReadResult.BusinessError -> SeatPreviewResult.QueryFailed(result.message)
+            is SeatReadResult.TransportFailed -> SeatPreviewResult.QueryFailed(result.message)
+        }
+    }
+
+    private suspend fun probeSession(): SeatSessionCheck {
+        if (!session.hasCookie()) {
+            return SeatSessionCheck(SeatSessionState.NOT_LOGGED_IN, "还没有登录超星")
+        }
+        val probe = readPort.readDay(
+            SeatDayRequest(
+                roomId = room.id,
+                date = clock().toLocalDate(),
+                candidateSeats = listOf("001"),
+            ),
+        )
+        val state = SeatSessionEvaluator.evaluate(true, probe)
+        val detail = when (probe) {
+            is SeatReadResult.Success -> null
+            is SeatReadResult.SessionExpired -> probe.message
+            is SeatReadResult.BusinessError -> probe.message
+            is SeatReadResult.TransportFailed -> probe.message
+        }
+        return SeatSessionCheck(state, detail)
+    }
+}

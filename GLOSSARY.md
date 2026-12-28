@@ -73,6 +73,36 @@ _Avoid_: 晚打卡窗口、晚打卡有效期、晚打卡可签时段
 某一天晚打卡的最终记录与核验结果，用日期标识，记录提交时刻、提交点、阶段与核验时间；`SubmittedUnverified` 只表示已提交但还没核验到记录，不能当成已完成。见 `LateCheckInModels.kt`、[ADR-0013](docs/adr/0013-late-check-in-once-no-auto-exception.md)、[ADR-0018](docs/adr/0018-late-check-in-2130-polling.md)。
 _Avoid_: 晚打卡考勤、晚打卡签到活动、签到结果
 
+### 图书馆座位
+
+**图书馆座位 (LibrarySeat)**：
+App 内面向学校图书馆选座的功能：App 内登录超星、只读余座、设置座位偏好，并按 18:00 开放次日预约的规则选座分段。首期只支持南馆 2F-B（区域编号 12611，座位 001–540）；阶段 1 只做登录会话、只读余座、偏好与预览，不提交预约、不签到、不签退。核心规则在纯 JVM 模块 `:core-seat`，页面只调深模块 `SeatDesk`。见 [ADR-0019](docs/adr/0019-library-seat-core-module-and-chaoxing-session.md)。
+_Avoid_: 学习通自动抢座、图书馆脚本
+
+**座位偏好 (SeatPreferences)**：
+用户为图书馆座位保存的本机偏好：自动预约总开关（默认关闭）、阅览室、有序候选座位列表与 30 分钟对齐的学习时段。它与 `SignerConfig` / DataStore 主配置分开存于独立文件；缺失用默认值，损坏显式报错。见 `SeatPreferencesStore.kt`。
+_Avoid_: 座位配置、抢座设置
+
+**选座分段 (SeatPlan)**：
+给定座位偏好与候选座位在 30 分钟格上的可用性，选出一个座位的纯规则结果：优先能覆盖整个学习时段且候选顺序靠前的座位，否则取连续可用最长者（并列按候选顺序）；只订该座位最长连续段，不换座、不拼接断层；切成首尾相接、每段 ≤ 6 小时、30 分钟对齐的预约段，超过 4 段的部分记入未覆盖。见 `SeatPlanner.kt`。
+_Avoid_: 排座算法、抢座策略
+
+**当日计划 (DayPlan)**：
+某一天的选座分段结果：日期、阅览室、选中的座位、按时间顺序的预约段列表与学习时段内的未覆盖区间。见 `SeatModels.kt`。
+_Avoid_: 预约结果、选座结果
+
+**预约段 (ReservationSegment)**：
+当日计划里的一个时间段：日期、阅览室、座位号、起止分钟、服务端预约编号（可为空）、状态（计划中 / 提交中 / 已预约待核验 / 已预约 / 失败 / 未覆盖）与失败原因。
+_Avoid_: 预约记录、抢座条目
+
+**超星会话 (ChaoxingSession)**：
+图书馆座位在 `office.chaoxing.com` / `passport2.chaoxing.com` 上的独立登录会话与 Cookie 白名单。它不属于 `CampusSite` 四站枚举，也不改动现有 6 个认证 Cookie 名单；退出登录或换号只按超星白名单清超星 Cookie，不碰 CASTGC、瑞数通行证与教务会话，严禁 `removeAllCookies()`。见 [ADR-0019](docs/adr/0019-library-seat-core-module-and-chaoxing-session.md)。
+_Avoid_: 超星账号、学习通登录
+
+**座位签到状态 (SeatAttendanceStatus)**：
+阶段 1 只定义模型与纯逻辑、不接执行的签到 / 签退状态：未到窗口、窗口开放、已签到待核验、已签到、签到失败、未到时间、已签退待核验、已签退、签退失败、错过；围绕预约段起止各 20 分钟弹性窗口计算。见 `SeatModels.kt`。
+_Avoid_: 座位考勤、图书馆签到
+
 ### 位置
 
 **教室名 (RoomName)**：
@@ -268,7 +298,7 @@ _Avoid_: 物流状态、在途状态
 ### 正式版界面与通知
 
 **正式包可见入口 (ReleaseVisibleEntry)**：
-**「我的」** 一级页「常用」分组的八个入口（顺序以 `MeRowProjector.kt` 的 `PRIMARY_ORDER` 为准）：教务账号、自动值守、权限检查、课表配置、学期洞察、桌面小组件、外观、关于。
+**「我的」** 一级页「常用」分组的九个入口（顺序以 `MeRowProjector.kt` 的 `PRIMARY_ORDER` 为准）：教务账号、自动值守、图书馆座位、权限检查、课表配置、学期洞察、桌面小组件、外观、关于。
 _Avoid_: 正式设置项、常用入口
 
 **高级排障入口 (AdvancedTroubleshootingEntry)**：

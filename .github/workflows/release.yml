@@ -43,7 +43,7 @@ jobs:
       - name: 公开测试与单测
         run: |
           python -m pytest tests -q
-          gradle -p android :core-signer:test :core-campus:test :core-clockin:test :app:testDebugUnitTest --stacktrace
+          gradle -p android :core-signer:test :core-campus:test :core-clockin:test :core-seat:test :app:testDebugUnitTest --stacktrace
 
       - name: 解码签名密钥并构建正式签名 APK
         env:

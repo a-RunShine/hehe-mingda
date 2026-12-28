@@ -6,7 +6,7 @@ package edu.swun.aci.app.ui.app
  * 输入是已经判定完的事实（含「是否调试包」），输出是入口的分组、顺序、可见性与每行
  * 的「写什么字、用什么颜色」。页面只按投影绘制，不再自己判断版本、拼副标题或猜色调。
  *
- * 正式包一级页固定 8 项（教务账号、自动值守、权限检查、课表配置、学期洞察、桌面小组件、外观、关于）；
+ * 正式包一级页固定 9 项（教务账号、自动值守、图书馆座位、权限检查、课表配置、学期洞察、桌面小组件、外观、关于）；
  * 教学楼位置、记录日志收进「高级 / 排障」折叠入口；测试模拟与快递驿站只在调试包出现。
  *
  * 这一页只在验证登录后可达（`VerifiedLoginGate.admitsHome` + `AppRoot` 的
@@ -18,6 +18,7 @@ object MeRowProjector {
     val PRIMARY_ORDER: List<MeRowId> = listOf(
         MeRowId.ACCOUNT,
         MeRowId.DUTY,
+        MeRowId.SEAT,
         MeRowId.PERMS,
         MeRowId.TIMETABLE,
         MeRowId.SEMESTER_INSIGHT,
@@ -109,6 +110,13 @@ object MeRowProjector {
             if (facts.hasUpdate) MeRowValue("有新版本", MeValueTone.WARN) else MeRowValue.EMPTY
 
         MeRowId.PICKUP -> MeRowValue("仅调试包", MeValueTone.NORMAL)
+
+        MeRowId.SEAT -> when (facts.seat) {
+            MeSeatFact.CONNECTED -> MeRowValue("已登录", MeValueTone.OK)
+            MeSeatFact.EXPIRED -> MeRowValue("已过期", MeValueTone.WARN)
+            MeSeatFact.NOT_LOGGED_IN -> MeRowValue("未登录", MeValueTone.NORMAL)
+            MeSeatFact.UNKNOWN -> MeRowValue.EMPTY
+        }
     }
 
     /**
@@ -123,6 +131,7 @@ object MeRowProjector {
 
 enum class MeRowId(val title: String) {
     DUTY("自动值守"),
+    SEAT("图书馆座位"),
     PERMS("权限检查"),
     SIM("测试模拟"),
     ROOMS("教学楼位置"),
@@ -135,6 +144,9 @@ enum class MeRowId(val title: String) {
     ABOUT("关于"),
     PICKUP("快递驿站（仅调试包）"),
 }
+
+/** 「图书馆座位」入口右侧的超星会话事实（最终状态以实际只读探测为准）。 */
+enum class MeSeatFact { UNKNOWN, NOT_LOGGED_IN, CONNECTED, EXPIRED }
 
 /** 值的语气：绿=正常、琥珀=需要处理、蓝=正在发生、灰=没有状态。 */
 enum class MeValueTone { NORMAL, OK, WARN, LIVE }
@@ -159,6 +171,8 @@ data class MeFacts(
     val debugBuild: Boolean = false,
     /** 已知有新版本时，「关于」一行右侧显示克制的「有新版本」提示。 */
     val hasUpdate: Boolean = false,
+    /** 「图书馆座位」入口右侧的登录状态；未知时不写占位文案。 */
+    val seat: MeSeatFact = MeSeatFact.UNKNOWN,
 )
 
 data class MeRowValue(val text: String, val tone: MeValueTone) {

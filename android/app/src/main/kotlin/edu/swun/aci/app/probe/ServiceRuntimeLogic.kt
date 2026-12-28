@@ -383,6 +383,12 @@ object ServiceRuntimeLogic {
             edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_BOOKING,
             "图书馆座位自动预约",
         ),
+
+        /** 图书馆座位到点任务（签到 / 签退）：阶段 3 业务接通后自动生效。 */
+        SEAT_ATTENDANCE(
+            edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_ATTENDANCE,
+            "图书馆座位到点任务",
+        ),
         ;
 
         companion object {
@@ -411,6 +417,9 @@ object ServiceRuntimeLogic {
     /** 这条命令是不是座位自动预约；它不受课堂自动值守总开关控制。 */
     fun isSeatBookingMode(wire: String?): Boolean =
         ServiceMode.fromWire(wire) == ServiceMode.SEAT_BOOKING
+
+    fun isSeatAttendanceMode(wire: String?): Boolean =
+        ServiceMode.fromWire(wire) == ServiceMode.SEAT_ATTENDANCE
 
     /**
      * 窗口内打开晚打卡开关时是否应立刻启动轮询。

@@ -89,6 +89,29 @@ class SeatLedgerTest {
     }
 
     @Test
+    fun `到点任务状态可随账本持久化并严格校验枚举`() {
+        val withAttendance = record().copy(
+            attendance = listOf(
+                SeatAttendanceRecord(
+                    date = date,
+                    seat = "001",
+                    groupStartMinute = 8 * 60,
+                    groupEndMinute = 14 * 60,
+                    checkInStatus = CheckInStatus.CHECKED_IN,
+                    checkOutStatus = CheckOutStatus.NOT_DUE,
+                ),
+            ),
+        )
+        val encoded = SeatLedgerCodec.encode(withAttendance)
+        assertEquals(SeatLedgerLoad.Loaded(withAttendance), SeatLedgerCodec.decode(encoded))
+
+        val badCheckIn = encoded.replace("\"checkInStatus\":\"CHECKED_IN\"", "\"checkInStatus\":\"WHAT\"")
+        assertTrue(SeatLedgerCodec.decode(badCheckIn) is SeatLedgerLoad.Corrupt)
+        val badCheckOut = encoded.replace("\"checkOutStatus\":\"NOT_DUE\"", "\"checkOutStatus\":\"WHAT\"")
+        assertTrue(SeatLedgerCodec.decode(badCheckOut) is SeatLedgerLoad.Corrupt)
+    }
+
+    @Test
     fun `账本只写结构化字段不含任何凭据或Cookie信息`() {
         val encoded = SeatLedgerCodec.encode(record()).lowercase()
         val forbidden = listOf("cookie", "password", "passwd", "pwd", "studentid", "学号", "口令", "token", "jsessionid")

@@ -111,6 +111,10 @@ _Avoid_: 预约缓存、抢座记录
 `SeatAutomation.runBooking` 的唯一真实实现：读取最新偏好 → 恢复账本（已成功段不重提、待核验段先核验）→ 18:00–18:03 窗口内重试查余座 → 选座分段 → 逐段提交 → 传输失败先查预约列表再决定是否补提一次 → 座位被占仅在该轮尚无成功段时换候选 → 收口账本并按结果发安静或高优通知。见 `DefaultSeatAutomation.kt`。
 _Avoid_: 抢座机器人、自动预约脚本
 
+**座位到点任务 (SeatAttendanceAction)**：
+由已预约段推导的下一次签到 / 签退动作：连续相邻同座段合并成一个签到组，只在组首排一次签到、组尾排一次签退，弹性窗口为前后 20 分钟（支持跨日），已签到 / 已签退 / 失败 / 错过终态不重复排；纯逻辑在 `SeatAttendancePlanner`，调度只排 2302/2303 闹钟并拉起前台服务到点模式，阶段 3 前 `advanceAttendance` 返回空闲且不发请求。见 `SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+_Avoid_: 签到定时器、自动打卡任务
+
 **座位预约通知 (SeatBookingNotification)**：
 核心编排输出的通知分类与文案：全部成功走安静结果（`QUIET_RESULT`），部分成功 / 未覆盖 / 没抢到 / 待核验 / 登录过期 / 风控 / 查询失败 / 账本或偏好损坏走高优告警（`HIGH_ALERT`）；文案包含日期、保留前导零的座位号、成功段、未覆盖段与下一步动作。Android 适配层只映射到既有渠道，不新建渠道。见 `SeatNotifications.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 抢座提醒、座位推送

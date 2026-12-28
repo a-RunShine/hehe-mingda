@@ -37,6 +37,16 @@
 - 预约列表查询在只读适配器：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`，解析 `data.reserveList`（宽松解析，缺字段条目归为无法确认）。
 - 取消先实现（GET `/data/apps/seat/cancel?id=<reserveId>`，不在 UI 暴露）；`checkIn` / `checkOut` 阶段 2 显式返回 `NOT_IMPLEMENTED`，绝不发错请求。
 
+### 3.5 到点任务（签到 / 签退）提前接通调度
+
+阶段 2 先把「到点任务」的调度骨架接上，阶段 3 只补签到 / 签退业务接口与页面状态：
+
+- 核心纯逻辑 `SeatAttendancePlanner`（`:core-seat`）：由已预约段（`status == RESERVED`）推导连续组——同日期、同阅览室、同座位且首尾相接的段合并为一个签到组，只在组首排一次签到、组尾排一次签退；签到窗口为组首开始前后 20 分钟，签退窗口为组尾结束前后 20 分钟（支持跨日 0 点 / 24 点）；已签到 / 已签退 / 失败 / 错过等终态不重复排；所有时间由传入的 `now` 计算。
+- 账本 `SeatLedgerRecord.attendance`（可选列表，旧账本缺省为空）持久化每个连续组的签到 / 签退状态；调度只读账本，不写账本、不提交预约。
+- App 调度复用现有精确闹钟与 `ProbeAlarmReceiver` → `ProbeForegroundService` 串行壳层：新增座位到点模式 `seat_attendance` 与 requestCode 2302（下一次到点动作）/ 2303（开机补跑），避开 2300/2301 及既有段；不新增接收器 / 服务 / 权限。无精确闹钟权限沿用现有降级与页面提示。
+- `SeatRuntime.syncAttendanceSchedule` 读取今天 ±1 天账本，调用核心 `SeatAttendancePlanner.nextAction` 排下一次精确闹钟与 WorkManager 兜底（`SeatAttendanceFallbackWorker`），没有待执行动作或账本损坏时取消 2302/2303 与到点兜底（不碰 18:00 预约闹钟）；预约成功（含部分成功）、App 回前台 / 页面进出、开机后都会对齐；开机窗口已开放时只排 2303 补跑闹钟，不直接拉起服务。
+- 到点闹钟拉起前台服务的新座位签到模式，服务只调用 `SeatAutomation.advanceAttendance(now)`；阶段 2 该入口返回 `Idle` 且 `SeatWritePort.checkIn/checkOut` 仍为 `NOT_IMPLEMENTED`，不发签到 / 签退请求，阶段 3 接通后自动生效。
+
 ### 4. 通知与今日结果
 
 - 核心定义小端口 `SeatNotifier.notify(SeatNotification)`，编排决定文案与分类：全部成功走 `QUIET_RESULT`（映射现有 `SIGN_RESULT` 安静渠道）；部分成功 / 未覆盖 / 没抢到 / 待核验 / 登录过期 / 风控 / 查询失败 / 账本或偏好损坏走 `HIGH_ALERT`（映射现有 `GUARD_ACTION` 高优渠道）。

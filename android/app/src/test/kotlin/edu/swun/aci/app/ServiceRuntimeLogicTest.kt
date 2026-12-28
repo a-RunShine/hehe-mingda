@@ -550,6 +550,23 @@ class ServiceRuntimeLogicTest {
     }
 
     @Test
+    fun `座位到点任务模式独立且可按wire识别`() {
+        val wire = SeatAlarmPlanner.MODE_SEAT_ATTENDANCE
+        assertEquals(ServiceRuntimeLogic.ServiceMode.SEAT_ATTENDANCE, ServiceRuntimeLogic.ServiceMode.fromWire(wire))
+        assertTrue(ServiceRuntimeLogic.isSeatAttendanceMode(wire))
+        assertFalse(ServiceRuntimeLogic.isSeatAttendanceMode(SeatAlarmPlanner.MODE_SEAT_BOOKING))
+        assertFalse(ServiceRuntimeLogic.isSeatAttendanceMode("probe"))
+        assertFalse(ServiceRuntimeLogic.isScheduledMode(wire))
+        assertFalse(
+            ServiceRuntimeLogic.shouldSkipForDisabledAutoDuty(
+                false,
+                false,
+                ServiceRuntimeLogic.ServiceMode.SEAT_ATTENDANCE,
+            ),
+        )
+    }
+
+    @Test
     fun `四条命令都能按 wire 反问出枚举`() {
         assertEquals(ServiceRuntimeLogic.ServiceMode.PROBE, ServiceRuntimeLogic.ServiceMode.fromWire("probe"))
         assertEquals(

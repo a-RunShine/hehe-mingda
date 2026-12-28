@@ -9,6 +9,7 @@
 - `library-seat-preview` is the `查看余座与预览方案` button: it queries live availability read-only, then shows the chosen seat, each segment's time range and duration, and any uncovered interval; without a login or on query failure it shows a clear state. There is no submit button.
 - `library-seat-today-result` is the `最近一次预约结果` card: it reads the local ledger (no network) and shows the plan date, room, selected seat (leading zeros kept), study period, run status, each segment's status/failure reason/reserve id, uncovered intervals and a pending-verification note when a segment is `已预约待核验`; a corrupted ledger shows an explicit error row instead of guessing.
 - `library-seat-auto-booking` is the scheduled 18:00 flow reached from the switch, AlarmManager and the WorkManager fallback; it is verified on JVM tests (`SeatAutomationTest`, `ChaoxingSeatWriteAdapterTest`, `SeatLedgerTest`, `SeatSchedulePolicyTest`) rather than by real reservation in CI.
+- `library-seat-attendance-schedule` covers the phase-2 attendance dispatch skeleton: `SeatAttendancePlanner` derives the next check-in/check-out action from reserved ledger segments (20-minute flexible windows, adjacent same-seat merging, cross-day windows, terminal states skipped), schedules 2302/2303 exact alarms plus WorkManager fallback, and runs the `seat_attendance` foreground mode which calls `advanceAttendance` (returns `Idle` in phase 2; no check-in/check-out HTTP request is sent).
 
 ## How to get to it (user POV)
 
@@ -42,3 +43,4 @@ Preconditions:
 - The preview is read-only; there is deliberately no submit, cancel, check-in or check-out control on the page.
 - The recent-result card reads only the local `seat_ledger` file; a corrupted ledger shows an explicit error row and auto-booking stops instead of overwriting it.
 - Real Chaoxing reservation submission, server-side verification and notification delivery need real-device acceptance with credentials; CI covers parser/write/automation contracts with sanitized fixtures only.
+- Phase 2 only schedules attendance alarms (2302/2303) and calls `advanceAttendance`, which still returns `Idle`; `checkIn`/`checkOut` stay `NOT_IMPLEMENTED`, so the page shows no attendance result until phase 3.

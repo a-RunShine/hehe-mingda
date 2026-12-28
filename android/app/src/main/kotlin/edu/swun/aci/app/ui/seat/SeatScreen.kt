@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -110,7 +111,12 @@ fun SeatSubContent(
         }
         todayResult = desk.loadTodayResult()
         exactAlarmGranted = SeatRuntime.exactAlarmGranted(context)
+        SeatRuntime.syncAttendanceSchedule(context.applicationContext)
         loaded = true
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { SeatRuntime.syncAttendanceSchedule(context.applicationContext) }
     }
 
     LaunchedEffect(sessionTick) {

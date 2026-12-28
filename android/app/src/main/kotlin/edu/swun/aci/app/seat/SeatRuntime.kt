@@ -7,6 +7,7 @@ import edu.swun.aci.app.probe.ProbeForegroundService
 import edu.swun.aci.app.probe.ProbeScheduler
 import edu.swun.aci.app.web.RecentRunLogStore
 import edu.swun.aci.seat.BookingRunOutcome
+import edu.swun.aci.seat.AttendanceRunOutcome
 import edu.swun.aci.seat.ChaoxingClearOutcome
 import edu.swun.aci.seat.ChaoxingCookies
 import edu.swun.aci.seat.ChaoxingSeatReadAdapter
@@ -18,9 +19,13 @@ import edu.swun.aci.seat.SeatAutomation
 import edu.swun.aci.seat.SeatDesk
 import edu.swun.aci.seat.SeatHttpGet
 import edu.swun.aci.seat.SeatHttpResponse
+import edu.swun.aci.seat.SeatAttendanceAction
+import edu.swun.aci.seat.SeatAttendancePlanner
+import edu.swun.aci.seat.SeatAttendanceRecord
 import edu.swun.aci.seat.SeatLedgerLoad
 import edu.swun.aci.seat.SeatLedgerStore
 import edu.swun.aci.seat.SeatPreferencesLoad
+import edu.swun.aci.seat.ReservationSegment
 import edu.swun.aci.seat.SeatRules
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -94,6 +99,9 @@ object SeatRuntime {
     fun isBookingRunning(): Boolean =
         ProbeForegroundService.activeServiceMode == SeatAlarmPlanner.MODE_SEAT_BOOKING
 
+    fun isAttendanceRunning(): Boolean =
+        ProbeForegroundService.activeServiceMode == SeatAlarmPlanner.MODE_SEAT_ATTENDANCE
+
     /** 目标日账本是否已收口（本地读取，不碰网络）。损坏按未收口处理，让窗口内补跑并告警。 */
     internal fun isSettled(context: Context, now: LocalDateTime): Boolean {
         val targetDate = SeatRules.targetDateForRun(now.toLocalDate())
@@ -116,6 +124,27 @@ object SeatRuntime {
         val message: String,
     )
 
+    data class SeatAttendanceRunReport(
+        val outcome: AttendanceRunOutcome?,
+        val message: String,
+    )
+
+    internal data class AttendanceLedgerSnapshot(
+        val corrupted: Boolean,
+        val segments: List<ReservationSegment>,
+        val attendance: List<SeatAttendanceRecord>,
+    )
+
+    sealed class SeatAttendanceScheduleSync {
+        data object Cancelled : SeatAttendanceScheduleSync()
+        data class Corrupt(val reason: String) : SeatAttendanceScheduleSync()
+        data class Scheduled(
+            val action: SeatAttendanceAction,
+            val exactAlarmGranted: Boolean,
+            val bootRetryScheduled: Boolean = false,
+        ) : SeatAttendanceScheduleSync()
+    }
+
     /**
      * 排程唯一入口：读当前座位偏好，开启则排下一次 18:00 闹钟 + 入队 WorkManager 兜底，
      * 关闭或偏好损坏则成对撤掉闹钟与兜底任务。
@@ -124,6 +153,7 @@ object SeatRuntime {
         context: Context,
         now: LocalDateTime = LocalDateTime.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
+        syncAttendance: Boolean = true,
     ): SeatScheduleSync {
         val appContext = context.applicationContext
         val load = desk(appContext, { now }).loadPreferences()
@@ -131,6 +161,7 @@ object SeatRuntime {
             is SeatPreferencesLoad.Corrupt -> {
                 cancelScheduling(appContext)
                 RecentRunLogStore.append(appContext, "座位预约偏好损坏，已停止自动排程：${load.reason}")
+                if (syncAttendance) syncAttendanceSchedule(appContext, now, zoneId)
                 return SeatScheduleSync.Corrupt(load.reason)
             }
             SeatPreferencesLoad.Missing -> false
@@ -138,6 +169,7 @@ object SeatRuntime {
         }
         if (!enabled) {
             cancelScheduling(appContext)
+            if (syncAttendance) syncAttendanceSchedule(appContext, now, zoneId)
             return SeatScheduleSync.Disabled
         }
         val exact = runCatching { SeatAlarmPlanner.scheduleNext(appContext, now, zoneId) }
@@ -147,8 +179,9 @@ object SeatRuntime {
                     "座位预约闹钟排程失败：${error.javaClass.simpleName}",
                 )
                 false
-            }
+        }
         enqueueFallback(appContext, now, zoneId)
+        if (syncAttendance) syncAttendanceSchedule(appContext, now, zoneId)
         return SeatScheduleSync.Scheduled(SeatAlarmPlanner.nextOpenAt(now), exact)
     }
 
@@ -166,6 +199,95 @@ object SeatRuntime {
                     "座位预约兜底任务入队失败：${error.javaClass.simpleName}",
                 )
             }
+    }
+
+    /** 读取今天 ±1 天账本里的已预约段与到点状态（本地读取，不碰网络）。 */
+    internal fun attendanceSnapshot(context: Context, now: LocalDateTime): AttendanceLedgerSnapshot {
+        val appContext = context.applicationContext
+        val store = SeatLedgerStore(SharedPreferencesSeatLedgerPort(appContext))
+        val today = now.toLocalDate()
+        val segments = mutableListOf<ReservationSegment>()
+        val attendance = mutableListOf<SeatAttendanceRecord>()
+        for (date in listOf(today.minusDays(1), today, today.plusDays(1))) {
+            when (val load = store.load(date)) {
+                is SeatLedgerLoad.Corrupt -> return AttendanceLedgerSnapshot(true, emptyList(), emptyList())
+                SeatLedgerLoad.Missing -> Unit
+                is SeatLedgerLoad.Loaded -> {
+                    segments += load.record.segments
+                    attendance += load.record.attendance
+                }
+            }
+        }
+        return AttendanceLedgerSnapshot(false, segments, attendance)
+    }
+
+    /**
+     * 座位到点任务调度（本地，不碰网络）：
+     * 读账本 -> 用核心纯规则算出下一次签到 / 签退动作 -> 排 2302 精确闹钟 + 入队兜底任务；
+     * 没有待执行动作或账本损坏则取消全部到点任务闹钟（不碰 18:00 预约闹钟）。
+     * 只在调度层做「排 / 取消 / 拉起」，窗口与合并规则完全在 `SeatAttendancePlanner`。
+     */
+    fun syncAttendanceSchedule(
+        context: Context,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        deferOpenWindowForBoot: Boolean = false,
+        suppressOpenWindow: Boolean = false,
+    ): SeatAttendanceScheduleSync {
+        val appContext = context.applicationContext
+        val snapshot = attendanceSnapshot(appContext, now)
+        if (snapshot.corrupted) {
+            cancelAttendanceScheduling(appContext)
+            RecentRunLogStore.append(appContext, "座位账本损坏，已取消全部到点任务闹钟")
+            return SeatAttendanceScheduleSync.Corrupt("预约账本损坏")
+        }
+        val next = SeatAttendancePlanner.nextAction(snapshot.segments, snapshot.attendance, now)
+        if (next == null) {
+            cancelAttendanceScheduling(appContext)
+            return SeatAttendanceScheduleSync.Cancelled
+        }
+        // 刚执行完仍返回 Idle（阶段 3 未接通）或兜底已拉起服务时，不重复排同一开放窗口的
+        // 即时闹钟，避免阶段 2 空转；下次前台 / 开机 / 18:00 运行时会再次对齐。
+        if (suppressOpenWindow && next.windowOpen) {
+            cancelAttendanceScheduling(appContext)
+            return SeatAttendanceScheduleSync.Cancelled
+        }
+        val bootRetry = deferOpenWindowForBoot && next.windowOpen
+        val exact = runCatching {
+            if (bootRetry) {
+                SeatAlarmPlanner.cancelAttendance(appContext)
+                val retryAt = now.plusSeconds(3)
+                RecentRunLogStore.append(appContext, "开机时座位到点任务窗口已开放，安排补跑：$retryAt")
+                SeatAlarmPlanner.scheduleAttendanceBootRetry(appContext, retryAt, zoneId)
+            } else {
+                SeatAlarmPlanner.scheduleAttendanceNext(
+                    context = appContext,
+                    triggerAt = next.triggerAt,
+                    zoneId = zoneId,
+                    actionLabel = "${next.kind.label} ${next.date} ${next.seat} 号 ${next.windowStart.toLocalTime()}–${next.windowEnd.toLocalTime()}",
+                )
+            }
+        }.getOrElse { error ->
+            RecentRunLogStore.append(
+                appContext,
+                "座位到点任务闹钟排程失败：${error.javaClass.simpleName}",
+            )
+            false
+        }
+        runCatching { SeatAttendanceFallbackWorker.enqueue(appContext, now, zoneId, next) }
+            .onFailure { error ->
+                RecentRunLogStore.append(
+                    appContext,
+                    "座位到点兜底任务入队失败：${error.javaClass.simpleName}",
+                )
+            }
+        return SeatAttendanceScheduleSync.Scheduled(next, exact, bootRetry)
+    }
+
+    fun cancelAttendanceScheduling(context: Context) {
+        val appContext = context.applicationContext
+        runCatching { SeatAlarmPlanner.cancelAttendance(appContext) }
+        runCatching { SeatAttendanceFallbackWorker.cancel(appContext) }
     }
 
     /**
@@ -201,9 +323,11 @@ object SeatRuntime {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
         val appContext = context.applicationContext
-        val sync = syncSchedule(appContext, now, zoneId)
-        if (sync !is SeatScheduleSync.Scheduled) return
-        if (SeatRules.isWithinBookingRetryWindow(now) && !isSettled(appContext, now)) {
+        val sync = syncSchedule(appContext, now, zoneId, syncAttendance = false)
+        if (sync is SeatScheduleSync.Scheduled &&
+            SeatRules.isWithinBookingRetryWindow(now) &&
+            !isSettled(appContext, now)
+        ) {
             val retryAt = now.plusSeconds(3)
             runCatching { SeatAlarmPlanner.scheduleBootRetry(appContext, retryAt, zoneId) }
             RecentRunLogStore.append(
@@ -211,6 +335,8 @@ object SeatRuntime {
                 "开机时处于 18:00 座位预约窗口且未收口，已安排补跑：$retryAt",
             )
         }
+        // 开机只重排到点任务；窗口已开放时排 2303 补跑闹钟，不在开机广播里直接拉起服务。
+        syncAttendanceSchedule(appContext, now, zoneId, deferOpenWindowForBoot = true)
     }
 
     fun startService(context: Context, manual: Boolean) {
@@ -225,6 +351,21 @@ object SeatRuntime {
             RecentRunLogStore.append(
                 context.applicationContext,
                 "拉起座位预约前台服务失败：${error.javaClass.simpleName}",
+            )
+        }
+    }
+
+    fun startAttendanceService(context: Context) {
+        try {
+            ProbeForegroundService.start(
+                context = context.applicationContext,
+                mode = SeatAlarmPlanner.MODE_SEAT_ATTENDANCE,
+            )
+        } catch (error: Exception) {
+            Log.w("SeatRuntime", "拉起座位到点前台服务失败：${error.javaClass.simpleName}")
+            RecentRunLogStore.append(
+                context.applicationContext,
+                "拉起座位到点前台服务失败：${error.javaClass.simpleName}",
             )
         }
     }
@@ -286,6 +427,45 @@ object SeatRuntime {
         is BookingRunOutcome.NoSeat -> "没抢到座位（${outcome.date}）：${outcome.reason.message}"
         is BookingRunOutcome.NeedsHuman -> "需要人工处理：${outcome.reason}"
         is BookingRunOutcome.QueryFailed -> "查询余座失败（${outcome.date}）：${outcome.message}"
+    }
+
+    /**
+     * 前台服务内执行一轮座位到点任务：只调用深模块 `SeatAutomation.advanceAttendance`，
+     * 阶段 3 该入口返回 Idle 且不提交任何请求；执行完重排下一次到点动作（或取消）。
+     */
+    suspend fun runScheduledAttendance(
+        context: Context,
+        onProgress: (String) -> Unit = {},
+        clock: () -> LocalDateTime = { LocalDateTime.now() },
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): SeatAttendanceRunReport {
+        val appContext = context.applicationContext
+        val automation = automation(appContext, clock)
+        var outcome: AttendanceRunOutcome? = null
+        return try {
+            outcome = automation.advanceAttendance(clock())
+            SeatAttendanceRunReport(outcome, describeAttendanceOutcome(outcome))
+        } finally {
+            withContext(NonCancellable) {
+                runCatching {
+                    syncAttendanceSchedule(
+                        context = appContext,
+                        now = clock(),
+                        zoneId = zoneId,
+                        suppressOpenWindow = outcome is AttendanceRunOutcome.Idle,
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun describeAttendanceOutcome(outcome: AttendanceRunOutcome): String = when (outcome) {
+        is AttendanceRunOutcome.Idle -> "到点任务：${outcome.reason}"
+        is AttendanceRunOutcome.CheckedIn ->
+            "已签到：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText}"
+        is AttendanceRunOutcome.CheckedOut ->
+            "已签退：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText}"
+        is AttendanceRunOutcome.NeedsHuman -> "到点任务需要人工处理：${outcome.reason}"
     }
 }
 

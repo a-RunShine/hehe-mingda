@@ -40,6 +40,7 @@ CHECK_ALL = REPO / "scripts" / "check_all.py"
 ANDROID_CI = REPO / ".github" / "workflows" / "android-ci.yml"
 RELEASE_CI = REPO / ".github" / "workflows" / "release.yml"
 SETTINGS = ANDROID / "settings.gradle.kts"
+MANIFEST = ANDROID / "app" / "src" / "main" / "AndroidManifest.xml"
 
 WRITE_ADAPTER_REL = (
     "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatWriteAdapter.kt"
@@ -54,6 +55,7 @@ SEAT_RUNTIME_REL = (
 ALARM_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatAlarmPlanner.kt"
 NOTIFIER_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/AndroidSeatNotifier.kt"
 WORKER_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatBookingFallbackWorker.kt"
+ATTENDANCE_WORKER_REL = "android/app/src/main/kotlin/edu/swun/aci/app/seat/SeatAttendanceFallbackWorker.kt"
 BOOT_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/BootReceiver.kt"
 SERVICE_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroundService.kt"
 LOGIC_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ServiceRuntimeLogic.kt"
@@ -91,6 +93,7 @@ def _sample() -> dict:
         "android_ci": _read(ANDROID_CI),
         "release_ci": _read(RELEASE_CI),
         "settings": _read(SETTINGS),
+        "manifest": _read(MANIFEST),
         "ledger_port": _read(REPO / LEDGER_PORT_REL),
     }
 
@@ -224,6 +227,93 @@ def _schedule_wiring(sample: dict) -> list[str]:
     return problems
 
 
+def _attendance_schedule_wiring(sample: dict) -> list[str]:
+    problems = []
+    alarm = strip_comments(sample["app_seat"].get(ALARM_REL, ""))
+    if "REQUEST_CODE_ATTENDANCE: Int = 2302" not in alarm:
+        problems.append("座位到点任务闹钟缺少 requestCode 2302 段")
+    if "REQUEST_CODE_ATTENDANCE_BOOT_RETRY: Int = 2303" not in alarm:
+        problems.append("座位到点任务闹钟缺少 requestCode 2303 段")
+    if "MODE_SEAT_ATTENDANCE" not in alarm:
+        problems.append("座位到点任务缺少独立模式 seat_attendance")
+    worker = strip_comments(sample["app_seat"].get(ATTENDANCE_WORKER_REL, ""))
+    if "WorkManager" not in worker:
+        problems.append("座位到点任务缺少 WorkManager 兜底")
+    boot = strip_comments(sample["probe"].get(BOOT_REL, ""))
+    if "SeatRuntime.rescheduleOnBoot" not in boot:
+        problems.append("BootReceiver 没有重排座位到点任务")
+    service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
+    if "SEAT_ATTENDANCE -> runSeatAttendance" not in service or "runSeatAttendance" not in service:
+        problems.append("ProbeForegroundService 没有接入座位到点模式")
+    if "SeatRuntime.runScheduledAttendance" not in service:
+        problems.append("座位到点服务没有只调用深模块入口 runScheduledAttendance")
+    logic = strip_comments(sample["probe"].get(LOGIC_REL, ""))
+    if "SEAT_ATTENDANCE" not in logic:
+        problems.append("ServiceRuntimeLogic 缺少座位到点模式")
+    runtime = strip_comments(sample["app_seat"].get(SEAT_RUNTIME_REL, ""))
+    if "syncAttendanceSchedule" not in runtime or "advanceAttendance" not in runtime:
+        problems.append("SeatRuntime 缺少到点任务调度或 advanceAttendance 调用")
+    if "SeatAttendancePlanner.nextAction" not in runtime:
+        problems.append("SeatRuntime 没有调用核心纯规则 SeatAttendancePlanner.nextAction")
+    core_planner = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt", ""
+    )
+    for needle in ("nextAction", "isAttendanceTerminal", "SeatAttendanceAction"):
+        if needle not in strip_comments(core_planner):
+            problems.append(f"核心缺少到点任务纯逻辑 {needle}")
+    return problems
+
+
+def _attendance_dispatch_thin(sample: dict) -> list[str]:
+    problems = []
+    app_files = dict(sample.get("app_seat", {}))
+    app_files.update(sample.get("ui_seat", {}))
+    forbidden = ("FLEX_WINDOW_MINUTES", "AttendanceWindows", "MinuteWindow", "checkInWindow", "checkOutWindow")
+    for name, source in app_files.items():
+        code = strip_comments(source)
+        for word in forbidden:
+            if word in code:
+                problems.append(f"{name} 出现窗口/合并规则 {word}：到点时间规则必须留在 :core-seat")
+    automation = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/DefaultSeatAutomation.kt", ""
+    )
+    code = strip_comments(automation)
+    if "override suspend fun advanceAttendance" not in code or "AttendanceRunOutcome.Idle" not in code:
+        problems.append("阶段 2 的 advanceAttendance 必须显式返回 Idle")
+    service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
+    if "SeatRuntime.runScheduledAttendance" not in service:
+        problems.append("前台服务必须只调 SeatRuntime.runScheduledAttendance")
+    runtime = strip_comments(sample["app_seat"].get(SEAT_RUNTIME_REL, ""))
+    if ".save(" in runtime or "writeRaw(" in runtime:
+        problems.append("SeatRuntime 调度层不得写账本：调度只能读账本排/取消闹钟")
+    for name in list(sample.get("app_seat", {}).keys()) + [SERVICE_REL]:
+        source = sample["probe"].get(name, "") if name in sample["probe"] else sample["app_seat"].get(name, "")
+        if ".checkIn(" in strip_comments(source) or ".checkOut(" in strip_comments(source):
+            problems.append(f"{name} 在阶段 2 直接调用了 checkIn/checkOut：必须走 advanceAttendance 深模块")
+    return problems
+
+
+def _no_new_receiver_or_service(sample: dict) -> list[str]:
+    problems = []
+    manifest = strip_comments(sample.get("manifest", ""))
+    forbidden_names = (
+        "SeatAlarmReceiver",
+        "SeatAttendanceReceiver",
+        "SeatBookingReceiver",
+        "SeatDispatchReceiver",
+        "SeatAttendanceService",
+        "SeatBookingService",
+        "SeatForegroundService",
+    )
+    for name in forbidden_names:
+        if name in manifest:
+            problems.append(f"AndroidManifest 不得新增接收器/服务 {name}：复用 ProbeAlarmReceiver / ProbeForegroundService")
+    alarm = strip_comments(sample["app_seat"].get(ALARM_REL, ""))
+    if "ProbeAlarmReceiver" not in alarm or "ProbeForegroundService" not in alarm:
+        problems.append("座位闹钟必须复用 ProbeAlarmReceiver / ProbeForegroundService")
+    return problems
+
+
 def _notifications_reuse_channels(sample: dict) -> list[str]:
     problems = []
     notifier = strip_comments(sample["app_seat"].get(NOTIFIER_REL, ""))
@@ -313,6 +403,15 @@ def _stage2_docs(sample: dict) -> list[str]:
     for needle in ("DefaultSeatAutomation", "ChaoxingSeatWriteAdapter", "seat_ledger"):
         if needle not in sample["code_map"]:
             problems.append(f"android-code-map 缺少阶段 2 导航 {needle}")
+    for needle in ("SeatAttendancePlanner", "SeatAttendanceFallbackWorker"):
+        if needle not in sample["code_map"]:
+            problems.append(f"android-code-map 缺少到点任务导航 {needle}")
+    if "2302" not in sample["adr2"] or "到点任务" not in sample["adr2"]:
+        problems.append("ADR-0020 缺少到点任务 2302 调度决策")
+    if "(SeatAttendanceAction)" not in sample["glossary"]:
+        problems.append("GLOSSARY 缺少到点任务术语 SeatAttendanceAction")
+    if "library-seat-attendance-schedule" not in sample["feature"]:
+        problems.append("verify 技能 library-seat.md 缺少到点任务子功能 ID")
     return problems
 
 
@@ -410,6 +509,24 @@ RULES = [
         expected="2300",
     ),
     GuardRule(
+        name="座位到点任务接入 2302/2303 与座位到点模式",
+        check=_attendance_schedule_wiring,
+        bad_sample=lambda: _attendance_schedule_bad_sample(),
+        expected="2302",
+    ),
+    GuardRule(
+        name="到点任务规则只在核心_阶段2唤醒只走 advanceAttendance",
+        check=_attendance_dispatch_thin,
+        bad_sample=lambda: _attendance_dispatch_bad_sample(),
+        expected="窗口/合并规则",
+    ),
+    GuardRule(
+        name="座位调度不新增接收器或前台服务",
+        check=_no_new_receiver_or_service,
+        bad_sample=lambda: _new_receiver_bad_sample(),
+        expected="不得新增接收器/服务",
+    ),
+    GuardRule(
         name="座位通知复用既有渠道不新建渠道或目录",
         check=_notifications_reuse_channels,
         bad_sample=lambda: _with_group_file_replacement(
@@ -490,6 +607,45 @@ def _schedule_bad_sample() -> dict:
     drifted = source.replace("REQUEST_CODE_OPEN: Int = 2300", "REQUEST_CODE_OPEN: Int = 2001", 1)
     assert drifted != source
     sample["app_seat"][ALARM_REL] = drifted
+    return sample
+
+
+def _attendance_schedule_bad_sample() -> dict:
+    sample = _sample()
+    source = sample["app_seat"][ALARM_REL]
+    drifted = source.replace(
+        "REQUEST_CODE_ATTENDANCE: Int = 2302",
+        "REQUEST_CODE_ATTENDANCE: Int = 2300",
+        1,
+    )
+    assert drifted != source
+    sample["app_seat"][ALARM_REL] = drifted
+    return sample
+
+
+def _attendance_dispatch_bad_sample() -> dict:
+    sample = _sample()
+    source = sample["app_seat"][SEAT_RUNTIME_REL]
+    marker = "object SeatRuntime {"
+    assert marker in source
+    sample["app_seat"][SEAT_RUNTIME_REL] = source.replace(
+        marker,
+        marker + "\n    private val leakedWindow = SeatRules.FLEX_WINDOW_MINUTES",
+        1,
+    )
+    return sample
+
+
+def _new_receiver_bad_sample() -> dict:
+    sample = _sample()
+    source = sample["manifest"]
+    marker = "<application"
+    assert marker in source
+    sample["manifest"] = source.replace(
+        marker,
+        marker + '\n        <receiver android:name=".seat.SeatAlarmReceiver" android:exported="false" />',
+        1,
+    )
     return sample
 
 

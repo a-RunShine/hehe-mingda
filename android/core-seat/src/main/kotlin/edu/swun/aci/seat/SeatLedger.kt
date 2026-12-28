@@ -78,6 +78,8 @@ data class SeatLedgerRecord(
     val message: String? = null,
     val completed: Boolean = false,
     val updatedAt: LocalDateTime,
+    /** 阶段 3 写入的签到 / 签退状态；调度只读不写，空表示全部未完成。 */
+    val attendance: List<SeatAttendanceRecord> = emptyList(),
 ) {
     val hasReserved: Boolean get() = segments.any { it.status == SegmentStatus.RESERVED }
 
@@ -166,6 +168,17 @@ internal object SeatLedgerCodec {
         val message: String? = null,
         val completed: Boolean,
         val updatedAt: String,
+        val attendance: List<AttendanceDto> = emptyList(),
+    )
+
+    @Serializable
+    private data class AttendanceDto(
+        val date: String,
+        val seat: String,
+        val groupStartMinute: Int,
+        val groupEndMinute: Int,
+        val checkInStatus: String,
+        val checkOutStatus: String,
     )
 
     fun encode(record: SeatLedgerRecord): String = json.encodeToString(
@@ -208,6 +221,16 @@ internal object SeatLedgerCodec {
             message = record.message,
             completed = record.completed,
             updatedAt = record.updatedAt.toString(),
+            attendance = record.attendance.map {
+                AttendanceDto(
+                    date = it.date.toString(),
+                    seat = it.seat,
+                    groupStartMinute = it.groupStartMinute,
+                    groupEndMinute = it.groupEndMinute,
+                    checkInStatus = it.checkInStatus.name,
+                    checkOutStatus = it.checkOutStatus.name,
+                )
+            },
         ),
     )
 
@@ -306,6 +329,31 @@ internal object SeatLedgerCodec {
         }
         val updatedAt = parseDateTime(dto.updatedAt)
             ?: return SeatLedgerLoad.Corrupt("账本更新时间无效")
+        val attendance = mutableListOf<SeatAttendanceRecord>()
+        for (item in dto.attendance) {
+            val itemDate = parseDate(item.date) ?: return SeatLedgerLoad.Corrupt("账本到点任务日期无效")
+            if (!SeatNumbers.isValid(item.seat)) {
+                return SeatLedgerLoad.Corrupt("账本到点任务座位号无效")
+            }
+            if (item.groupStartMinute !in 0..SeatRules.MINUTES_PER_DAY ||
+                item.groupEndMinute !in 0..SeatRules.MINUTES_PER_DAY ||
+                item.groupStartMinute >= item.groupEndMinute
+            ) {
+                return SeatLedgerLoad.Corrupt("账本到点任务时间段无效")
+            }
+            val checkIn = enumOrNull<CheckInStatus>(item.checkInStatus)
+                ?: return SeatLedgerLoad.Corrupt("账本签到状态无效")
+            val checkOut = enumOrNull<CheckOutStatus>(item.checkOutStatus)
+                ?: return SeatLedgerLoad.Corrupt("账本签退状态无效")
+            attendance += SeatAttendanceRecord(
+                date = itemDate,
+                seat = item.seat,
+                groupStartMinute = item.groupStartMinute,
+                groupEndMinute = item.groupEndMinute,
+                checkInStatus = checkIn,
+                checkOutStatus = checkOut,
+            )
+        }
         return SeatLedgerLoad.Loaded(
             SeatLedgerRecord(
                 date = date,
@@ -319,6 +367,7 @@ internal object SeatLedgerCodec {
                 message = dto.message,
                 completed = dto.completed,
                 updatedAt = updatedAt,
+                attendance = attendance,
             ),
         )
     }

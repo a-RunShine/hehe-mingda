@@ -11,31 +11,21 @@ class ChaoxingSeatReadAdapterTest {
     private val date = LocalDate.of(2026, 12, 29)
 
     @Test
-    fun `接口地址只指向超星且带房间与日期`() {
+    fun `getusedtimes地址与真实契约一致且只读`() {
         assertEquals(
             "https://office.chaoxing.com/front/apps/seat/select?id=12611&day=2026-12-29",
             ChaoxingSeatEndpoints.entryUrl(12611, date),
         )
+        // 真实契约：/data/apps/seat/getusedtimes（没有多一层 /seat/）
         assertEquals(
-            "https://office.chaoxing.com/data/apps/seat/seat/getusedtimes?roomId=12611&seatNum=001&day=2026-12-29",
+            "https://office.chaoxing.com/data/apps/seat/getusedtimes?roomId=12611&seatNum=001&day=2026-12-29",
             ChaoxingSeatEndpoints.usedTimesUrl(12611, "001", date),
         )
-        assertEquals(
-            "https://office.chaoxing.com/data/apps/seat/seat/seatgrid?roomId=12611&day=2026-12-29",
-            ChaoxingSeatEndpoints.seatGridUrl(12611, date),
-        )
-        assertEquals(
-            "https://office.chaoxing.com/data/apps/seat/seat/getusedseatnums?roomId=12611&day=2026-12-29&startTime=08%3A00&endTime=18%3A00",
-            ChaoxingSeatEndpoints.usedSeatNumsUrl(12611, date, 480, 1080),
-        )
-        val all = listOf(
-            ChaoxingSeatEndpoints.roomInfoUrl(12611),
-            ChaoxingSeatEndpoints.usedTimesUrl(12611, "001", date),
-            ChaoxingSeatEndpoints.seatGridUrl(12611, date),
-            ChaoxingSeatEndpoints.usedSeatNumsUrl(12611, date, 480, 1080),
-        )
-        assertTrue(all.all { it.startsWith("https://office.chaoxing.com/") })
-        assertTrue(all.none { it.contains("submit") || it.contains("cancel") || it.contains("sign") })
+        assertTrue(!ChaoxingSeatEndpoints.usedTimesUrl(12611, "001", date).contains("/data/apps/seat/seat/"))
+        // 阶段 1 只构造只读 GET 地址，不出现写操作路径。
+        val url = ChaoxingSeatEndpoints.usedTimesUrl(12611, "001", date)
+        assertTrue(url.startsWith("https://office.chaoxing.com/data/apps/seat/"))
+        assertTrue(!url.contains("submit") && !url.contains("cancel") && !url.contains("sign"))
     }
 
     @Test
@@ -51,14 +41,17 @@ class ChaoxingSeatReadAdapterTest {
     }
 
     @Test
-    fun `成功解析getusedtimes并换算成可用格`() = runTest {
+    fun `成功解析真实getusedtimes的毫秒时间戳对并换算成可用格`() = runTest {
+        // 2026-12-29 08:00–09:30 Asia/Shanghai
+        val usedRange = """{"success":true,"data":[[1798502400000,1798507800000]]}"""
+        val empty = """{"success":true,"data":[]}"""
         val adapter = ChaoxingSeatReadAdapter(
             cookieHeader = { "UID=secret" },
             httpGet = { url, _ ->
                 if (url.contains("getusedtimes") && url.contains("seatNum=001")) {
-                    SeatHttpResponse(200, """{"code":0,"data":[{"startTime":"08:00","endTime":"09:00"}]}""")
+                    SeatHttpResponse(200, usedRange)
                 } else {
-                    SeatHttpResponse(200, """{"code":0,"data":[]}""")
+                    SeatHttpResponse(200, empty)
                 }
             },
         )
@@ -67,9 +60,10 @@ class ChaoxingSeatReadAdapterTest {
         assertEquals(12611, success.roomId)
         assertEquals(date, success.date)
         val first = success.availabilities.first { it.seat == "001" }
-        assertEquals(false, first.isAvailableAtSlot(16))
-        assertEquals(false, first.isAvailableAtSlot(17))
-        assertEquals(true, first.isAvailableAtSlot(18))
+        assertEquals(false, first.isAvailableAtSlot(16)) // 08:00–08:30
+        assertEquals(false, first.isAvailableAtSlot(17)) // 08:30–09:00
+        assertEquals(false, first.isAvailableAtSlot(18)) // 09:00–09:30
+        assertEquals(true, first.isAvailableAtSlot(19)) // 09:30–10:00
         val second = success.availabilities.first { it.seat == "002" }
         assertTrue(second.isFullyAvailable())
     }
@@ -106,33 +100,28 @@ class ChaoxingSeatReadAdapterTest {
 
         val business = ChaoxingSeatReadAdapter(
             cookieHeader = { "UID=secret" },
-            httpGet = { _, _ -> SeatHttpResponse(200, """{"code":500,"msg":"系统繁忙"}""") },
+            httpGet = { _, _ -> SeatHttpResponse(200, """{"success":false,"msg":"系统繁忙"}""") },
         )
         val result = business.readDay(SeatDayRequest(12611, date, listOf("001")))
         val error = result as SeatReadResult.BusinessError
-        assertEquals("500", error.code)
+        assertTrue(error.message.contains("系统繁忙"))
     }
 
     @Test
-    fun `getusedtimes不可用时回退到seatgrid`() = runTest {
+    fun `getusedtimes失败直接返回明确错误_不再回退到seatgrid`() = runTest {
+        val requested = mutableListOf<String>()
         val adapter = ChaoxingSeatReadAdapter(
             cookieHeader = { "UID=secret" },
             httpGet = { url, _ ->
-                when {
-                    url.contains("getusedtimes") ->
-                        SeatHttpResponse(200, """{"code":404,"msg":"接口不存在"}""")
-                    url.contains("seatgrid") ->
-                        SeatHttpResponse(200, """{"code":0,"data":{"08:00":["001"]}}""")
-                    else -> SeatHttpResponse(404)
-                }
+                requested += url
+                SeatHttpResponse(200, """{"success":false,"msg":"接口不存在"}""")
             },
         )
         val result = adapter.readDay(SeatDayRequest(12611, date, listOf("001", "002")))
-        val success = result as SeatReadResult.Success
-        val first = success.availabilities.first { it.seat == "001" }
-        assertEquals(false, first.isAvailableAtSlot(16))
-        val second = success.availabilities.first { it.seat == "002" }
-        assertTrue(second.isFullyAvailable())
+        assertTrue(result is SeatReadResult.BusinessError)
+        assertEquals(1, requested.size)
+        assertTrue(requested.single().contains("/data/apps/seat/getusedtimes"))
+        assertTrue(requested.none { it.contains("seatgrid") })
     }
 
     @Test

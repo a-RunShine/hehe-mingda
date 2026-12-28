@@ -1,5 +1,6 @@
 package edu.swun.aci.seat
 
+import java.time.LocalDate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
@@ -8,10 +9,13 @@ import org.junit.jupiter.api.Test
 
 class SeatJsonParserTest {
 
+    private val date = LocalDate.of(2026, 12, 29)
+
     @Test
     fun `识别成功_会话过期_业务错误三种信封`() {
         assertTrue(SeatJsonParser.classify("""{"code":0,"msg":"success","data":{}}""") is SeatJsonParser.Envelope.Ok)
         assertTrue(SeatJsonParser.classify("""{"result":1,"data":[]}""") is SeatJsonParser.Envelope.Ok)
+        assertTrue(SeatJsonParser.classify("""{"success":true,"data":[]}""") is SeatJsonParser.Envelope.Ok)
         assertTrue(SeatJsonParser.classify("""[{"seatNum":"001"}]""") is SeatJsonParser.Envelope.Ok)
 
         val expired = SeatJsonParser.classify("""{"code":401,"msg":"未登录"}""")
@@ -40,7 +44,73 @@ class SeatJsonParserTest {
     }
 
     @Test
-    fun `解析getusedtimes的data数组形状`() {
+    fun `解析真实getusedtimes的毫秒时间戳成对数组`() {
+        // 2026-12-29 08:00–09:30 Asia/Shanghai
+        val body = """{"success":true,"data":[[1798502400000,1798507800000]]}"""
+        val parsed = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes(body, "001", date),
+        )
+        assertEquals(listOf(MinuteRange(480, 570)), parsed.used)
+    }
+
+    @Test
+    fun `毫秒时间戳也接受字符串数字并合并相邻区间`() {
+        val body = """{"success":true,"data":[["1798502400000","1798506000000"],["1798506000000","1798507800000"]]}"""
+        val parsed = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes(body, "001", date),
+        )
+        assertEquals(listOf(MinuteRange(480, 570)), parsed.used)
+    }
+
+    @Test
+    fun `毫秒时间戳跨天按查询日裁剪`() {
+        // 2026-12-28 23:30 -> 2026-12-29 01:00 Asia/Shanghai
+        val body = """{"success":true,"data":[[1798471800000,1798477200000]]}"""
+        val on29 = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes(body, "001", LocalDate.of(2026, 12, 29)),
+        )
+        assertEquals(listOf(MinuteRange(0, 60)), on29.used)
+
+        val on28 = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes(body, "001", LocalDate.of(2026, 12, 28)),
+        )
+        assertEquals(listOf(MinuteRange(1410, 1440)), on28.used)
+    }
+
+    @Test
+    fun `毫秒时间戳部分覆盖向下取整起点向上取整终点`() {
+        // 08:00:30 -> 08:59:30 Asia/Shanghai
+        val body = """{"success":true,"data":[[1798502430000,1798505970000]]}"""
+        val parsed = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes(body, "001", date),
+        )
+        assertEquals(listOf(MinuteRange(480, 540)), parsed.used)
+    }
+
+    @Test
+    fun `毫秒时间戳缺少查询日期时返回业务错误而不是当成未占用`() {
+        val body = """{"success":true,"data":[[1798502400000,1798507800000]]}"""
+        val parsed = SeatJsonParser.parseUsedTimes(body, "001")
+        val error = assertInstanceOf(SeatJsonParser.UsedTimesParse.BusinessError::class.java, parsed)
+        assertTrue(error.message.contains("查询日期"))
+    }
+
+    @Test
+    fun `空数据数组表示全天未占用`() {
+        val parsed = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes("""{"success":true,"data":[]}""", "001", date),
+        )
+        assertTrue(parsed.used.isEmpty())
+    }
+
+    @Test
+    fun `保留兼容形状_HHmm字符串与startTime对象`() {
         val body = """
             {"code":0,"msg":"success","data":[
               {"startTime":"08:00","endTime":"09:00"},
@@ -52,13 +122,10 @@ class SeatJsonParserTest {
             listOf(MinuteRange(480, 540), MinuteRange(630, 690)),
             parsed.used,
         )
-    }
 
-    @Test
-    fun `解析getusedtimes的嵌套times与字符串区间形状`() {
         val nested = """{"result":1,"data":{"seatNum":"001","times":[{"beginTime":"13:00","endTime":"14:30"}]}}"""
-        val parsed = assertInstanceOf(SeatJsonParser.UsedTimesParse.Ok::class.java, SeatJsonParser.parseUsedTimes(nested, "001"))
-        assertEquals(listOf(MinuteRange(780, 870)), parsed.used)
+        val nestedParsed = assertInstanceOf(SeatJsonParser.UsedTimesParse.Ok::class.java, SeatJsonParser.parseUsedTimes(nested, "001"))
+        assertEquals(listOf(MinuteRange(780, 870)), nestedParsed.used)
 
         val strings = """{"code":0,"data":{"usedTimes":["15:00~16:00","16:00-16:30"]}}"""
         val stringParsed = assertInstanceOf(SeatJsonParser.UsedTimesParse.Ok::class.java, SeatJsonParser.parseUsedTimes(strings, "001"))
@@ -75,11 +142,11 @@ class SeatJsonParserTest {
     }
 
     @Test
-    fun `解析空数组与used标记`() {
-        val empty = assertInstanceOf(SeatJsonParser.UsedTimesParse.Ok::class.java, SeatJsonParser.parseUsedTimes("""{"code":0,"data":[]}""", "001"))
-        assertTrue(empty.used.isEmpty())
-
-        val full = assertInstanceOf(SeatJsonParser.UsedTimesParse.Ok::class.java, SeatJsonParser.parseUsedTimes("""{"code":0,"data":[{"used":true}]}""", "001"))
+    fun `解析used标记`() {
+        val full = assertInstanceOf(
+            SeatJsonParser.UsedTimesParse.Ok::class.java,
+            SeatJsonParser.parseUsedTimes("""{"code":0,"data":[{"used":true}]}""", "001"),
+        )
         assertEquals(listOf(MinuteRange(0, 1440)), full.used)
     }
 
@@ -91,61 +158,6 @@ class SeatJsonParserTest {
         assertInstanceOf(SeatJsonParser.UsedTimesParse.BusinessError::class.java, biz)
         val malformed = SeatJsonParser.parseUsedTimes("<html>oops</html>", "001")
         assertInstanceOf(SeatJsonParser.UsedTimesParse.BusinessError::class.java, malformed)
-    }
-
-    @Test
-    fun `解析seatgrid的时间作键形状`() {
-        val body = """
-            {"code":0,"data":{
-              "08:00":["001","002"],
-              "09:00":["001"]
-            }}
-        """.trimIndent()
-        val parsed = assertInstanceOf(SeatJsonParser.SeatGridParse.Ok::class.java, SeatJsonParser.parseSeatGrid(body, listOf("001", "002")))
-        assertEquals(
-            listOf(MinuteRange(480, 510), MinuteRange(540, 570)),
-            parsed.usedBySeat["001"],
-        )
-        assertEquals(listOf(MinuteRange(480, 510)), parsed.usedBySeat["002"])
-    }
-
-    @Test
-    fun `解析seatgrid的座位条目数组与座位作键形状`() {
-        val entries = """
-            {"code":0,"data":{"seatList":[
-              {"seatNum":"001","usedTimes":[{"startTime":"08:00","endTime":"10:00"}]},
-              {"seatNum":"002","startTime":"11:00","endTime":"12:00"},
-              {"seatNum":"003","used":true}
-            ]}}
-        """.trimIndent()
-        val parsed = assertInstanceOf(SeatJsonParser.SeatGridParse.Ok::class.java, SeatJsonParser.parseSeatGrid(entries, listOf("001", "002", "003")))
-        assertEquals(listOf(MinuteRange(480, 600)), parsed.usedBySeat["001"])
-        assertEquals(listOf(MinuteRange(660, 720)), parsed.usedBySeat["002"])
-        assertEquals(listOf(MinuteRange(0, 1440)), parsed.usedBySeat["003"])
-
-        val bySeat = """{"code":0,"data":{"001":["08:00-09:00"],"002":[]}}"""
-        val keyed = assertInstanceOf(SeatJsonParser.SeatGridParse.Ok::class.java, SeatJsonParser.parseSeatGrid(bySeat, listOf("001", "002")))
-        assertEquals(listOf(MinuteRange(480, 540)), keyed.usedBySeat["001"])
-        assertNull(keyed.usedBySeat["002"])
-    }
-
-    @Test
-    fun `解析getusedseatnums的列表与对象形状`() {
-        val list = assertInstanceOf(SeatJsonParser.UsedSeatNumsParse.Ok::class.java, SeatJsonParser.parseUsedSeatNums("""{"code":0,"data":["001","010"]}"""))
-        assertEquals(setOf("001", "010"), list.seats)
-
-        val obj = assertInstanceOf(SeatJsonParser.UsedSeatNumsParse.Ok::class.java, SeatJsonParser.parseUsedSeatNums("""{"code":0,"data":{"usedSeatNums":["002",{"seatNum":"003"}]}}"""))
-        assertEquals(setOf("002", "003"), obj.seats)
-
-        val expired = SeatJsonParser.parseUsedSeatNums("""{"code":401,"msg":"未登录"}""")
-        assertInstanceOf(SeatJsonParser.UsedSeatNumsParse.SessionExpired::class.java, expired)
-    }
-
-    @Test
-    fun `解析房间名称`() {
-        assertEquals("南馆 2F-B", SeatJsonParser.parseRoomName("""{"code":0,"data":{"roomId":12611,"roomName":"南馆 2F-B"}}"""))
-        assertEquals("南馆 2F-B", SeatJsonParser.parseRoomName("""{"code":0,"data":{"room":{"name":"南馆 2F-B"}}}"""))
-        assertNull(SeatJsonParser.parseRoomName("""{"code":500,"msg":"系统繁忙"}"""))
     }
 
     @Test
@@ -186,7 +198,7 @@ class SeatJsonParserTest {
 
     @Test
     fun `会话状态由Cookie与实际探测共同判定`() {
-        val success = SeatReadResult.Success(12611, java.time.LocalDate.of(2026, 12, 29), emptyList())
+        val success = SeatReadResult.Success(12611, date, emptyList())
         assertEquals(SeatSessionState.NOT_LOGGED_IN, SeatSessionEvaluator.evaluate(false, success))
         assertEquals(SeatSessionState.CONNECTED, SeatSessionEvaluator.evaluate(true, success))
         assertEquals(

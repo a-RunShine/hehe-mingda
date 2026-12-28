@@ -53,8 +53,7 @@ object ChaoxingCookies {
     val ENUMERATION_URLS: List<String> = listOf(
         "$ORIGIN/",
         "$ORIGIN/front/apps/seat/select?id=${SeatRules.FIRST_ROOM_ID}",
-        "$ORIGIN/data/apps/seat/room/info",
-        "$ORIGIN/data/apps/seat/seat/getusedtimes",
+        "$ORIGIN/data/apps/seat/getusedtimes",
         "https://$PASSPORT_HOST/",
     )
 

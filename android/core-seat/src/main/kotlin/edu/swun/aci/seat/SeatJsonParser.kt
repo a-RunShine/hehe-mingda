@@ -1,5 +1,7 @@
 package edu.swun.aci.seat
 
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -10,10 +12,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * 超星座位数据接口的宽松解析（Issue #107 阶段 1）。
+ * 超星只读座位接口的宽松解析（Issue #107 阶段 1）。
  *
- * 真实字段尚未在真机回填，所以解析边界刻意宽松：同一个语义支持几种常见形状
- * （`data` 数组 / 对象 / `times` 嵌套 / `HH:mm` 或分钟数 / 座位号作键 / 时间作键的网格）。
+ * `getusedtimes` 的真实响应形状是 `{"success":true,"data":[[startEpochMillis,endEpochMillis], ...]}`：
+ * 成对的毫秒时间戳按查询日所在时区（默认 Asia/Shanghai）裁剪并换算成当天分钟区间。
+ * 同时保留对 `HH:mm-HH:mm` 字符串与 `startTime`/`endTime` 对象的兼容解析。
  * 解析失败不抛异常，统一转成显式分类；样本单测全部使用脱敏假数据。
  *
  * 阶段 1 只读：这里没有任何提交 / 取消 / 签到 / 签退的请求构造。
@@ -31,10 +34,9 @@ internal object SeatJsonParser {
     private val LIST_KEYS = listOf(
         "times", "usedTimes", "usedTimeList", "timeList", "list", "records", "items", "seatTimes",
     )
-    private val WRAPPER_KEYS = listOf(
-        "seatList", "list", "seats", "records", "items", "grid", "seatMap", "data", "result",
-        "usedSeatNums", "usedSeats", "seatNums", "seatNos",
-    )
+
+    /** 毫秒时间戳的下限（约 2001-09），用来与分钟数 / HHmm 区分。 */
+    private const val EPOCH_MS_THRESHOLD: Long = 1_000_000_000_000L
 
     sealed interface Envelope {
         data object Ok : Envelope
@@ -46,18 +48,6 @@ internal object SeatJsonParser {
         data class Ok(val used: List<MinuteRange>) : UsedTimesParse
         data class SessionExpired(val message: String) : UsedTimesParse
         data class BusinessError(val code: String?, val message: String) : UsedTimesParse
-    }
-
-    sealed interface SeatGridParse {
-        data class Ok(val usedBySeat: Map<String, List<MinuteRange>>) : SeatGridParse
-        data class SessionExpired(val message: String) : SeatGridParse
-        data class BusinessError(val code: String?, val message: String) : SeatGridParse
-    }
-
-    sealed interface UsedSeatNumsParse {
-        data class Ok(val seats: Set<String>) : UsedSeatNumsParse
-        data class SessionExpired(val message: String) : UsedSeatNumsParse
-        data class BusinessError(val code: String?, val message: String) : UsedSeatNumsParse
     }
 
     /**
@@ -126,11 +116,18 @@ internal object SeatJsonParser {
     }
 
     /**
-     * 解析单个座位的已占用时间段（`getusedtimes` 一类响应）。
+     * 解析单个座位的已占用时间段（`getusedtimes` 响应）。
      *
      * 成功时返回当天 0..1440 内合并后的已占用区间；空列表表示全天未占用。
+     * 毫秒时间戳区间必须提供 [date] 才能换算成当天分钟；跨天 / 部分覆盖按 [date] 裁剪，
+     * 时区默认 [SeatRules.SHANGHAI_ZONE]。
      */
-    fun parseUsedTimes(body: String, seat: String): UsedTimesParse {
+    fun parseUsedTimes(
+        body: String,
+        seat: String,
+        date: LocalDate? = null,
+        zone: ZoneId = SeatRules.SHANGHAI_ZONE,
+    ): UsedTimesParse {
         val env = classify(body)
         when (env) {
             is Envelope.SessionExpired -> return UsedTimesParse.SessionExpired(env.message)
@@ -141,56 +138,9 @@ internal object SeatJsonParser {
             ?: return UsedTimesParse.BusinessError(null, "响应不是有效的 JSON")
         val data = unwrapData(root)
         val ranges = mutableListOf<MinuteRange>()
-        collectUsedRanges(data, seat, ranges)
+        val error = collectUsedRanges(data, seat, date, zone, ranges)
+        if (error != null) return UsedTimesParse.BusinessError(null, error)
         return UsedTimesParse.Ok(normalizeRanges(ranges))
-    }
-
-    /**
-     * 解析整间阅览室的座位网格（`seatgrid` 一类响应）。
-     *
-     * 支持「时间 → 已占用座位列表」「座位号 → 已占用时间段」「座位条目数组」等形状；
-     * 返回的 map 只包含响应里明确出现的座位，调用方按候选列表补全。
-     */
-    fun parseSeatGrid(body: String, candidates: List<String> = emptyList()): SeatGridParse {
-        val env = classify(body)
-        when (env) {
-            is Envelope.SessionExpired -> return SeatGridParse.SessionExpired(env.message)
-            is Envelope.BusinessError -> return SeatGridParse.BusinessError(env.code, env.message)
-            Envelope.Ok -> Unit
-        }
-        val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
-            ?: return SeatGridParse.BusinessError(null, "响应不是有效的 JSON")
-        val data = unwrapData(root)
-        val result = linkedMapOf<String, MutableList<MinuteRange>>()
-        collectGrid(data, result)
-        val filtered = if (candidates.isEmpty()) {
-            result
-        } else {
-            result.filterKeys { it in candidates }
-        }
-        return SeatGridParse.Ok(filtered.mapValues { normalizeRanges(it.value) })
-    }
-
-    /** 解析 `getusedseatnums` 一类响应：返回某个查询时段内已被占用的座位号集合。 */
-    fun parseUsedSeatNums(body: String): UsedSeatNumsParse {
-        val env = classify(body)
-        when (env) {
-            is Envelope.SessionExpired -> return UsedSeatNumsParse.SessionExpired(env.message)
-            is Envelope.BusinessError -> return UsedSeatNumsParse.BusinessError(env.code, env.message)
-            Envelope.Ok -> Unit
-        }
-        val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
-            ?: return UsedSeatNumsParse.BusinessError(null, "响应不是有效的 JSON")
-        val seats = linkedSetOf<String>()
-        collectSeatNums(unwrapData(root), seats)
-        return UsedSeatNumsParse.Ok(seats)
-    }
-
-    /** 解析房间信息里的阅览室名称（解析不到返回 null，不编造）。 */
-    fun parseRoomName(body: String): String? {
-        if (classify(body) !is Envelope.Ok) return null
-        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
-        return findRoomName(unwrapData(root)) ?: findRoomName(root)
     }
 
     // ------------------------------------------------------------------
@@ -202,47 +152,64 @@ internal object SeatJsonParser {
             val data = root["data"]
             if (data != null && data !is JsonNull) return data
             val result = root["result"]
-            if (result != null && result is JsonObject || result is JsonArray) return result
+            if (result is JsonObject || result is JsonArray) return result
         }
         return root
     }
 
-    private fun collectUsedRanges(element: JsonElement?, seat: String, out: MutableList<MinuteRange>) {
+    /** 返回错误文案（null 表示成功）。 */
+    private fun collectUsedRanges(
+        element: JsonElement?,
+        seat: String,
+        date: LocalDate?,
+        zone: ZoneId,
+        out: MutableList<MinuteRange>,
+    ): String? {
         when (element) {
-            null, is JsonNull -> Unit
-            is JsonArray -> element.forEach { collectUsedRanges(it, seat, out) }
+            null, is JsonNull -> return null
+            is JsonArray -> {
+                parseEpochPair(element)?.let { pair ->
+                    val queryDate = date
+                        ?: return "缺少查询日期，无法解析毫秒时间戳区间"
+                    addEpochRange(out, pair.first, pair.second, queryDate, zone)
+                    return null
+                }
+                for (item in element) {
+                    collectUsedRanges(item, seat, date, zone, out)?.let { return it }
+                }
+                return null
+            }
             is JsonPrimitive -> {
                 val text = element.contentOrNull?.trim().orEmpty()
                 if (text.isNotEmpty()) parseTimeRangeString(text)?.let { out += it }
+                return null
             }
             is JsonObject -> {
-                // 座位号作键：{"001": ["08:00-09:00"]}
+                // 座位号作键：{"001": [[startMs, endMs]]}
                 val seatKey = element.keys.firstOrNull { SeatNumbers.normalizeOrNull(it) == seat }
                 if (seatKey != null) {
-                    collectUsedRanges(element[seatKey], seat, out)
-                    return
+                    return collectUsedRanges(element[seatKey], seat, date, zone, out)
                 }
                 val nested = LIST_KEYS.firstNotNullOfOrNull { key -> element[key]?.takeIf { it !is JsonNull } }
                 if (nested != null && (nested is JsonArray || nested is JsonObject)) {
-                    collectUsedRanges(nested, seat, out)
-                    // 有的响应同时带 startTime/endTime 与 times：避免重复，嵌套优先。
-                    return
+                    // 有的响应同时带 startTime/endTime 与 times：嵌套优先，避免重复。
+                    return collectUsedRanges(nested, seat, date, zone, out)
                 }
                 val entrySeat = firstString(element, SEAT_KEYS)?.let { SeatNumbers.normalizeOrNull(it) }
-                if (entrySeat != null && entrySeat != seat) return
+                if (entrySeat != null && entrySeat != seat) return null
 
                 val startRaw = firstString(element, START_KEYS)
                 val endRaw = firstString(element, END_KEYS)
                 val resolved = resolveRange(startRaw, endRaw)
                 if (resolved != null) {
                     addRange(out, resolved.first, resolved.second)
-                    return
+                    return null
                 }
                 val usedFlag = element["used"]?.let { (it as? JsonPrimitive)?.booleanOrNull }
                     ?: element["occupied"]?.let { (it as? JsonPrimitive)?.booleanOrNull }
                 if (usedFlag == true) {
                     addRange(out, 0, SeatRules.MINUTES_PER_DAY)
-                    return
+                    return null
                 }
                 // 时间作键：{"08:00": true} / {"08:00": "1"} / {"08:00": 1}
                 val timeKeys = element.keys.filter { parseTimeToMinute(it) != null }
@@ -250,140 +217,49 @@ internal object SeatJsonParser {
                     for (key in timeKeys) {
                         if (isTruthy(element[key])) {
                             val startMinute = parseTimeToMinute(key) ?: continue
-                            addRange(out, startMinute, minOf(startMinute + SeatRules.SLOT_MINUTES, SeatRules.MINUTES_PER_DAY))
+                            addRange(
+                                out,
+                                startMinute,
+                                minOf(startMinute + SeatRules.SLOT_MINUTES, SeatRules.MINUTES_PER_DAY),
+                            )
                         }
                     }
                 }
+                return null
             }
         }
     }
 
-    private fun collectGrid(element: JsonElement?, out: MutableMap<String, MutableList<MinuteRange>>) {
-        when (element) {
-            null, is JsonNull -> Unit
-            is JsonArray -> element.forEach { collectGrid(it, out) }
-            is JsonPrimitive -> {
-                // 网格直接给座位号列表：视作整段查询时间都被占用（保守处理）。
-                val seat = SeatNumbers.normalizeOrNull(element.contentOrNull.orEmpty())
-                if (seat != null) out.getOrPut(seat) { mutableListOf() }.add(MinuteRange(0, SeatRules.MINUTES_PER_DAY))
-            }
-            is JsonObject -> {
-                // 1) 座位号作键：{"001": ["08:00-09:00"]}（必须先于时间判断：三位数字也可能被当成 HHmm）
-                val seatKeys = element.keys.filter { SeatNumbers.normalizeOrNull(it) != null }
-                if (seatKeys.isNotEmpty() && seatKeys.size == element.size) {
-                    for (key in seatKeys) {
-                        val seat = SeatNumbers.normalizeOrNull(key) ?: continue
-                        val ranges = mutableListOf<MinuteRange>()
-                        collectUsedRanges(element[key], seat, ranges)
-                        if (ranges.isNotEmpty()) out.getOrPut(seat) { mutableListOf() }.addAll(ranges)
-                    }
-                    return
-                }
-                // 2) 时间作键：{"08:00": ["001","002"]} / {"08:00": {"001": 1}}
-                val timeKeys = element.keys.filter { parseTimeToMinute(it) != null }
-                if (timeKeys.isNotEmpty()) {
-                    for (key in timeKeys) {
-                        val start = parseTimeToMinute(key) ?: continue
-                        val end = minOf(start + SeatRules.SLOT_MINUTES, SeatRules.MINUTES_PER_DAY)
-                        collectSeatsAtTime(element[key], start, end, out)
-                    }
-                    return
-                }
-                // 3) 座位条目：{"seatNum":"001","usedTimes":[...]}
-                val entrySeat = firstString(element, SEAT_KEYS)?.let { SeatNumbers.normalizeOrNull(it) }
-                if (entrySeat != null) {
-                    val ranges = mutableListOf<MinuteRange>()
-                    collectUsedRanges(element, entrySeat, ranges)
-                    if (ranges.isNotEmpty()) out.getOrPut(entrySeat) { mutableListOf() }.addAll(ranges)
-                    return
-                }
-                // 4) 包装字段
-                val wrapper = WRAPPER_KEYS.firstNotNullOfOrNull { key -> element[key]?.takeIf { it !is JsonNull } }
-                if (wrapper != null) collectGrid(wrapper, out)
-            }
-        }
+    /** 真实 `getusedtimes` 的 `data` 元素：`[startEpochMillis, endEpochMillis]`（数字或数字字符串）。 */
+    private fun parseEpochPair(element: JsonArray): Pair<Long, Long>? {
+        if (element.size != 2) return null
+        val start = (element[0] as? JsonPrimitive)?.contentOrNull?.trim()?.toLongOrNull() ?: return null
+        val end = (element[1] as? JsonPrimitive)?.contentOrNull?.trim()?.toLongOrNull() ?: return null
+        if (start < EPOCH_MS_THRESHOLD || end < EPOCH_MS_THRESHOLD) return null
+        return start to end
     }
 
-    private fun collectSeatsAtTime(
-        element: JsonElement?,
-        start: Int,
-        end: Int,
-        out: MutableMap<String, MutableList<MinuteRange>>,
+    /**
+     * 把毫秒时间戳区间按 [date] 在 [zone] 的当天裁剪并换算成分钟区间。
+     *
+     * 起点向下取整、终点向上取整，保证部分覆盖的 30 分钟格也会被标记为已占用。
+     */
+    private fun addEpochRange(
+        out: MutableList<MinuteRange>,
+        startMs: Long,
+        endMs: Long,
+        date: LocalDate,
+        zone: ZoneId,
     ) {
-        when (element) {
-            null, is JsonNull -> Unit
-            is JsonArray -> element.forEach { item ->
-                when (item) {
-                    is JsonPrimitive -> {
-                        val seat = SeatNumbers.normalizeOrNull(item.contentOrNull.orEmpty())
-                        if (seat != null) out.getOrPut(seat) { mutableListOf() }.add(MinuteRange(start, end))
-                    }
-                    is JsonObject -> {
-                        val seat = firstString(item, SEAT_KEYS)?.let { SeatNumbers.normalizeOrNull(it) }
-                        if (seat != null) {
-                            val ranges = mutableListOf<MinuteRange>()
-                            collectUsedRanges(item, seat, ranges)
-                            if (ranges.isNotEmpty()) {
-                                out.getOrPut(seat) { mutableListOf() }.addAll(ranges)
-                            } else if (isTruthy(item) || item["status"] != null) {
-                                out.getOrPut(seat) { mutableListOf() }.add(MinuteRange(start, end))
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            is JsonObject -> {
-                for ((key, value) in element) {
-                    val seat = SeatNumbers.normalizeOrNull(key) ?: continue
-                    if (isTruthy(value)) out.getOrPut(seat) { mutableListOf() }.add(MinuteRange(start, end))
-                }
-            }
-            is JsonPrimitive -> {
-                val seat = SeatNumbers.normalizeOrNull(element.contentOrNull.orEmpty())
-                if (seat != null) out.getOrPut(seat) { mutableListOf() }.add(MinuteRange(start, end))
-            }
-        }
-    }
-
-    private fun collectSeatNums(element: JsonElement?, out: MutableSet<String>) {
-        when (element) {
-            null, is JsonNull -> Unit
-            is JsonArray -> element.forEach { collectSeatNums(it, out) }
-            is JsonPrimitive -> {
-                SeatNumbers.normalizeOrNull(element.contentOrNull.orEmpty())?.let { out += it }
-            }
-            is JsonObject -> {
-                val entrySeat = firstString(element, SEAT_KEYS)?.let { SeatNumbers.normalizeOrNull(it) }
-                if (entrySeat != null) {
-                    out += entrySeat
-                    return
-                }
-                val wrapper = WRAPPER_KEYS.firstNotNullOfOrNull { key -> element[key]?.takeIf { it !is JsonNull } }
-                if (wrapper != null) {
-                    collectSeatNums(wrapper, out)
-                    return
-                }
-                element.keys.forEach { key -> SeatNumbers.normalizeOrNull(key)?.let { out += it } }
-            }
-        }
-    }
-
-    private fun findRoomName(element: JsonElement?): String? {
-        when (element) {
-            null, is JsonNull -> return null
-            is JsonPrimitive -> return element.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            is JsonObject -> {
-                val direct = firstString(element, listOf("roomName", "name", "title", "seatRoomName"))
-                if (direct != null) return direct.trim().takeIf { it.isNotEmpty() }
-                for (key in listOf("room", "roomInfo", "info", "data", "result")) {
-                    val nested = element[key]
-                    if (nested != null) findRoomName(nested)?.let { return it }
-                }
-            }
-            else -> Unit
-        }
-        return null
+        if (endMs <= startMs) return
+        val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val clippedStart = maxOf(startMs, dayStart)
+        val clippedEnd = minOf(endMs, dayEnd)
+        if (clippedStart >= clippedEnd) return
+        val startMinute = ((clippedStart - dayStart) / 60_000L).toInt()
+        val endMinute = (((clippedEnd - dayStart) + 59_999L) / 60_000L).toInt()
+        addRange(out, startMinute, endMinute)
     }
 
     private fun firstString(obj: JsonObject, keys: List<String>): String? {
@@ -406,6 +282,25 @@ internal object SeatJsonParser {
         val s = start.coerceIn(0, SeatRules.MINUTES_PER_DAY)
         val e = end.coerceIn(0, SeatRules.MINUTES_PER_DAY)
         if (s < e) out += MinuteRange(s, e)
+    }
+
+    private fun normalizeRanges(ranges: List<MinuteRange>): List<MinuteRange> {
+        if (ranges.isEmpty()) return emptyList()
+        val sorted = ranges.sortedWith(compareBy<MinuteRange> { it.startMinute }.thenBy { it.endMinute })
+        val merged = mutableListOf<MinuteRange>()
+        var current = sorted.first()
+        for (next in sorted.drop(1)) {
+            if (next.startMinute <= current.endMinute) {
+                if (next.endMinute > current.endMinute) {
+                    current = MinuteRange(current.startMinute, next.endMinute)
+                }
+            } else {
+                merged += current
+                current = next
+            }
+        }
+        merged += current
+        return merged
     }
 
     /**
@@ -437,25 +332,6 @@ internal object SeatJsonParser {
             raw.trim().toIntOrNull()?.takeIf { it in 0..SeatRules.MINUTES_PER_DAY }?.let { result += it }
         }
         return result.toList()
-    }
-
-    private fun normalizeRanges(ranges: List<MinuteRange>): List<MinuteRange> {
-        if (ranges.isEmpty()) return emptyList()
-        val sorted = ranges.sortedWith(compareBy<MinuteRange> { it.startMinute }.thenBy { it.endMinute })
-        val merged = mutableListOf<MinuteRange>()
-        var current = sorted.first()
-        for (next in sorted.drop(1)) {
-            if (next.startMinute <= current.endMinute) {
-                if (next.endMinute > current.endMinute) {
-                    current = MinuteRange(current.startMinute, next.endMinute)
-                }
-            } else {
-                merged += current
-                current = next
-            }
-        }
-        merged += current
-        return merged
     }
 
     /** 解析 "08:00-09:00" / "08:00~09:00" / "08:00 至 09:00" 这类时间段文本。 */
@@ -509,7 +385,10 @@ internal object SeatJsonParser {
     private fun isAuthMessage(message: String): Boolean {
         val lower = message.lowercase()
         if (lower.isBlank()) return false
-        val keywords = listOf("未登录", "登录失效", "登录已过期", "登录过期", "重新登录", "会话失效", "会话过期", "session expired", "not login", "not logged", "please login", "unauthorized")
+        val keywords = listOf(
+            "未登录", "登录失效", "登录已过期", "登录过期", "重新登录", "会话失效", "会话过期",
+            "session expired", "not login", "not logged", "please login", "unauthorized",
+        )
         return keywords.any { lower.contains(it) }
     }
 

@@ -3,6 +3,7 @@ package edu.swun.aci.seat
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
@@ -18,6 +19,9 @@ object SeatRules {
 
     /** 每天开放次日预约的墙钟时刻。 */
     val OPEN_TIME: LocalTime = LocalTime.of(18, 0)
+
+    /** 学校所在时区：超星接口返回的毫秒时间戳按这个时区换算成当天分钟区间。 */
+    val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 
     /** 同一天同时有效的预约段上限。 */
     const val MAX_SIMULTANEOUS_RESERVATIONS: Int = 4

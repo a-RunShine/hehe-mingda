@@ -27,7 +27,7 @@
 
 ### 4. 阶段 1 只读
 
-只读适配器只发 GET（`getusedtimes` / `seatgrid` 等），解析边界宽松容错；不提供提交预约、取消、签到、签退的 UI 或调用。写接口只在 `SeatWritePort` / `SeatAutomation` 留清晰边界。
+只读适配器只发 GET（`/data/apps/seat/getusedtimes?roomId=...&seatNum=...&day=YYYY-MM-DD`），解析边界宽松容错；不提供提交预约、取消、签到、签退的 UI 或调用。写接口只在 `SeatWritePort` / `SeatAutomation` 留清晰边界。`getusedseatnums` 与 `room/info` 是 POST 且阶段 1 不用；`seatgrid` 返回座位布局（`data.seatDatas`）而不是某日占用状态，已移除该回退。
 
 ### 5. 偏好独立存储、严格区分缺失与损坏
 

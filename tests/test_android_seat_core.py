@@ -157,6 +157,22 @@ def _docs_sync(sample: dict) -> list[str]:
     return problems
 
 
+def _endpoint_contract(sample: dict) -> list[str]:
+    problems = _nonempty(sample, "core")
+    adapter = sample["core"].get(
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatReadAdapter.kt",
+        "",
+    )
+    code = strip_comments(adapter)
+    if "/data/apps/seat/getusedtimes" not in code:
+        problems.append("只读适配器没有使用真实路径 /data/apps/seat/getusedtimes")
+    if "/data/apps/seat/seat/getusedtimes" in code:
+        problems.append("只读适配器仍带多余的 /seat/ 路径层")
+    if "seatgrid" in code.lower():
+        problems.append("只读适配器仍把 seatgrid 当作占用状态来源")
+    return problems
+
+
 RULES = [
     GuardRule(
         name="core-seat 独立于校园四站与六 Cookie 名单",
@@ -187,6 +203,12 @@ RULES = [
         check=_docs_sync,
         bad_sample=lambda: _drop_docs_sync(),
         expected="ADR-0019",
+    ),
+    GuardRule(
+        name="getusedtimes 使用真实路径且不回退 seatgrid",
+        check=_endpoint_contract,
+        bad_sample=lambda: _wrong_usedtimes_path(),
+        expected="多余的 /seat/",
     ),
 ]
 
@@ -220,6 +242,20 @@ def _drop_docs_sync() -> dict:
     sample = _sample()
     sample["adr"] = sample["adr"].replace("SeatDesk", "SeatApi")
     assert "SeatDesk" not in sample["adr"]
+    return sample
+
+
+def _wrong_usedtimes_path() -> dict:
+    sample = _sample()
+    name = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/ChaoxingSeatReadAdapter.kt"
+    source = sample["core"][name]
+    drifted = source.replace(
+        'const val USED_TIMES: String = "$BASE/data/apps/seat/getusedtimes"',
+        'const val USED_TIMES: String = "$BASE/data/apps/seat/seat/getusedtimes"',
+        1,
+    )
+    assert drifted != source
+    sample["core"][name] = drifted
     return sample
 
 

@@ -29,6 +29,17 @@ class SeatDeskTest {
             requests += request
             return result
         }
+
+        override suspend fun myReservations(date: LocalDate): SeatReservationsResult =
+            SeatReservationsResult.Success(date, emptyList())
+    }
+
+    private class MemoryLedgerPort : SeatLedgerPort {
+        var raw: String? = null
+        override fun readRaw(date: LocalDate): String? = raw
+        override fun writeRaw(date: LocalDate, raw: String) {
+            this.raw = raw
+        }
     }
 
     private class FakeSessionPort(var hasCookie: Boolean = true) : ChaoxingSessionPort {
@@ -51,10 +62,12 @@ class SeatDeskTest {
         prefs: MemoryPreferencesPort = MemoryPreferencesPort(),
         read: FakeReadPort = FakeReadPort(),
         session: FakeSessionPort = FakeSessionPort(),
+        ledger: MemoryLedgerPort = MemoryLedgerPort(),
     ): DefaultSeatDesk = DefaultSeatDesk(
         preferencesPort = prefs,
         readPort = read,
         session = session,
+        ledgerPort = ledger,
         clock = clock,
     )
 
@@ -229,5 +242,31 @@ class SeatDeskTest {
         )
         assertEquals("今天 18:00 开放明天（12-29）的预约", d.nextOpeningHint())
         assertFalse(d.nextOpeningHint().contains("2026"))
+    }
+
+    @Test
+    fun `今日结果区分缺失_损坏与最近一次记录`() = runTest {
+        val ledger = MemoryLedgerPort()
+        val d = desk(ledger = ledger)
+        assertEquals(SeatTodayResult.Missing, d.loadTodayResult())
+
+        val record = SeatLedgerRecord(
+            date = date,
+            room = SeatRooms.NAN_GUAN_2F_B,
+            seat = "001",
+            studyPeriod = StudyPeriod.DEFAULT,
+            segments = emptyList(),
+            uncovered = emptyList(),
+            status = SeatLedgerRunStatus.SUCCESS,
+            completed = true,
+            updatedAt = LocalDateTime.of(2026, 12, 28, 18, 1),
+        )
+        ledger.raw = SeatLedgerCodec.encode(record)
+        val present = d.loadTodayResult()
+        assertInstanceOf(SeatTodayResult.Present::class.java, present)
+        assertEquals(record, (present as SeatTodayResult.Present).record)
+
+        ledger.raw = "{broken"
+        assertInstanceOf(SeatTodayResult.Corrupt::class.java, d.loadTodayResult())
     }
 }

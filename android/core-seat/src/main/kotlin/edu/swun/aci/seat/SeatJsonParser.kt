@@ -50,6 +50,12 @@ internal object SeatJsonParser {
         data class BusinessError(val code: String?, val message: String) : UsedTimesParse
     }
 
+    sealed interface ReservationsParse {
+        data class Ok(val reservations: List<SeatReservationRecord>) : ReservationsParse
+        data class SessionExpired(val message: String) : ReservationsParse
+        data class BusinessError(val code: String?, val message: String) : ReservationsParse
+    }
+
     /**
      * 判断响应信封：成功 / 会话过期 / 业务错误。
      *
@@ -141,6 +147,93 @@ internal object SeatJsonParser {
         val error = collectUsedRanges(data, seat, date, zone, ranges)
         if (error != null) return UsedTimesParse.BusinessError(null, error)
         return UsedTimesParse.Ok(normalizeRanges(ranges))
+    }
+
+    /**
+     * 解析「我的预约」列表（`/data/apps/seat/reservelist`）。
+     *
+     * 真实契约：`data.reserveList` 数组，条目含 `id` / `seatNum` / `startTime` / `endTime` 等。
+     * 解析边界宽松：缺字段的条目保留为 null，由匹配器保守地归为「无法确认」，
+     * 避免把坏条目当成「服务端不存在这条预约」而重复提交。
+     */
+    fun parseReservations(
+        body: String,
+        date: LocalDate,
+        zone: ZoneId = SeatRules.SHANGHAI_ZONE,
+    ): ReservationsParse {
+        val env = classify(body)
+        when (env) {
+            is Envelope.SessionExpired -> return ReservationsParse.SessionExpired(env.message)
+            is Envelope.BusinessError -> return ReservationsParse.BusinessError(env.code, env.message)
+            Envelope.Ok -> Unit
+        }
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
+            ?: return ReservationsParse.BusinessError(null, "预约列表响应不是有效的 JSON")
+        val data = unwrapData(root)
+        val list = reserveListArray(data)
+            ?: return ReservationsParse.BusinessError(null, "预约列表响应缺少 reserveList")
+        val records = list.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            parseReservationEntry(obj, date, zone)
+        }
+        return ReservationsParse.Ok(records)
+    }
+
+    private fun reserveListArray(data: JsonElement): JsonArray? {
+        if (data is JsonArray) return data
+        val obj = data as? JsonObject ?: return null
+        val keys = listOf("reserveList", "reserve_list", "list", "records", "reservations", "items")
+        for (key in keys) {
+            val value = obj[key]
+            if (value is JsonArray) return value
+        }
+        return null
+    }
+
+    private fun parseReservationEntry(
+        obj: JsonObject,
+        date: LocalDate,
+        zone: ZoneId,
+    ): SeatReservationRecord {
+        val id = firstString(obj, listOf("id", "reserveId", "reserve_id", "reservationId", "orderId"))
+        val rawSeat = firstString(obj, SEAT_KEYS)
+        val seat = rawSeat?.let { SeatNumbers.normalizeOrNull(it) ?: it.trim() }?.takeIf { it.isNotEmpty() }
+        val dayText = firstString(obj, listOf("day", "date", "reserveDate", "reserve_day", "startDay"))
+        val entryDate = dayText?.let { text ->
+            runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
+        }
+        val startRaw = firstString(obj, START_KEYS)
+        val endRaw = firstString(obj, END_KEYS)
+        val startMinute = parseReservationMinute(startRaw, entryDate ?: date, zone, isEnd = false)
+        val endMinute = parseReservationMinute(endRaw, entryDate ?: date, zone, isEnd = true)
+        return SeatReservationRecord(
+            reserveId = id,
+            seat = seat,
+            startMinute = startMinute,
+            endMinute = endMinute,
+            date = entryDate,
+        )
+    }
+
+    private fun parseReservationMinute(
+        raw: String?,
+        date: LocalDate,
+        zone: ZoneId,
+        isEnd: Boolean,
+    ): Int? {
+        if (raw == null) return null
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        val numeric = text.toLongOrNull()
+        if (numeric != null && numeric >= EPOCH_MS_THRESHOLD) {
+            val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            if (numeric < dayStart || numeric > dayEnd) return null
+            val delta = numeric - dayStart
+            val minute = if (isEnd) ((delta + 59_999L) / 60_000L).toInt() else (delta / 60_000L).toInt()
+            return minute.coerceIn(0, SeatRules.MINUTES_PER_DAY)
+        }
+        return parseTimeToMinute(text)
     }
 
     // ------------------------------------------------------------------

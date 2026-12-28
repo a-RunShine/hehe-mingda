@@ -377,6 +377,18 @@ object ServiceRuntimeLogic {
             edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN,
             "晚打卡值守",
         ),
+
+        /** 图书馆座位 18:00 自动预约：与课堂 / 晚打卡并列的独立模式。 */
+        SEAT_BOOKING(
+            edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_BOOKING,
+            "图书馆座位自动预约",
+        ),
+
+        /** 图书馆座位到点任务（签到 / 签退）：阶段 3 业务接通后自动生效。 */
+        SEAT_ATTENDANCE(
+            edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_ATTENDANCE,
+            "图书馆座位到点任务",
+        ),
         ;
 
         companion object {
@@ -401,6 +413,13 @@ object ServiceRuntimeLogic {
      */
     fun isLateClockInMode(wire: String?): Boolean =
         ServiceMode.fromWire(wire) == ServiceMode.LATE_CLOCK_IN
+
+    /** 这条命令是不是座位自动预约；它不受课堂自动值守总开关控制。 */
+    fun isSeatBookingMode(wire: String?): Boolean =
+        ServiceMode.fromWire(wire) == ServiceMode.SEAT_BOOKING
+
+    fun isSeatAttendanceMode(wire: String?): Boolean =
+        ServiceMode.fromWire(wire) == ServiceMode.SEAT_ATTENDANCE
 
     /**
      * 窗口内打开晚打卡开关时是否应立刻启动轮询。

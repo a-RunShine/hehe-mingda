@@ -1,5 +1,6 @@
 package edu.swun.aci.app
 
+import edu.swun.aci.app.seat.SeatAlarmPlanner
 import edu.swun.aci.app.notify.NotificationDeepLinks
 import edu.swun.aci.app.probe.ScheduleAlarmPlanner
 import edu.swun.aci.app.probe.ServiceRuntimeLogic
@@ -529,6 +530,41 @@ class ServiceRuntimeLogicTest {
         assertTrue(ServiceRuntimeLogic.shouldExtendWakeLock(true, 5L, 6L))
     }
 
+
+    @Test
+    fun `座位预约模式独立于课堂与晚打卡且可按wire识别`() {
+        val mode = ServiceRuntimeLogic.ServiceMode.fromWire(SeatAlarmPlanner.MODE_SEAT_BOOKING)
+        assertEquals(ServiceRuntimeLogic.ServiceMode.SEAT_BOOKING, mode)
+        assertTrue(ServiceRuntimeLogic.isSeatBookingMode(SeatAlarmPlanner.MODE_SEAT_BOOKING))
+        assertFalse(ServiceRuntimeLogic.isSeatBookingMode("probe"))
+        assertFalse(ServiceRuntimeLogic.isSeatBookingMode("late_clockin"))
+        assertFalse(ServiceRuntimeLogic.isScheduledMode(SeatAlarmPlanner.MODE_SEAT_BOOKING))
+        // 关闭课堂自动值守总开关不得误伤座位预约命令
+        assertFalse(
+            ServiceRuntimeLogic.shouldSkipForDisabledAutoDuty(
+                false,
+                false,
+                ServiceRuntimeLogic.ServiceMode.SEAT_BOOKING,
+            ),
+        )
+    }
+
+    @Test
+    fun `座位到点任务模式独立且可按wire识别`() {
+        val wire = SeatAlarmPlanner.MODE_SEAT_ATTENDANCE
+        assertEquals(ServiceRuntimeLogic.ServiceMode.SEAT_ATTENDANCE, ServiceRuntimeLogic.ServiceMode.fromWire(wire))
+        assertTrue(ServiceRuntimeLogic.isSeatAttendanceMode(wire))
+        assertFalse(ServiceRuntimeLogic.isSeatAttendanceMode(SeatAlarmPlanner.MODE_SEAT_BOOKING))
+        assertFalse(ServiceRuntimeLogic.isSeatAttendanceMode("probe"))
+        assertFalse(ServiceRuntimeLogic.isScheduledMode(wire))
+        assertFalse(
+            ServiceRuntimeLogic.shouldSkipForDisabledAutoDuty(
+                false,
+                false,
+                ServiceRuntimeLogic.ServiceMode.SEAT_ATTENDANCE,
+            ),
+        )
+    }
 
     @Test
     fun `四条命令都能按 wire 反问出枚举`() {

@@ -82,6 +82,10 @@ object NotificationHelper {
      */
     const val NOTIFICATION_ID_SIGN_FAILURE = 1005
 
+    /** 图书馆座位预约结果（安静渠道）与需要处理告警（高优渠道）的独立通知 ID。 */
+    const val NOTIFICATION_ID_SEAT_RESULT = 1010
+    const val NOTIFICATION_ID_SEAT_ALERT = 1011
+
     /** 三档渠道的重要性。 */
     const val IMPORTANCE_FG_SERVICE_STATUS: Int = NotificationManager.IMPORTANCE_LOW
     const val IMPORTANCE_SCHEDULE_SUMMARY: Int = NotificationManager.IMPORTANCE_DEFAULT

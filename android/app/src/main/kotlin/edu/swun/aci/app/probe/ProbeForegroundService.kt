@@ -639,6 +639,10 @@ class ProbeForegroundService : Service() {
             ServiceRuntimeLogic.ServiceMode.WINDOW_WATCHDOG -> runWindowWatchdog(command)
             // 晚打卡与课堂窗口并列：走独立模块，不复用 runCourseWindow 的任何判定。
             ServiceRuntimeLogic.ServiceMode.LATE_CLOCK_IN -> runLateClockIn(command.manual)
+            // 图书馆座位自动预约：规则、幂等与通知分类都在 :core-seat 深模块里。
+            ServiceRuntimeLogic.ServiceMode.SEAT_BOOKING -> runSeatBooking(command.manual)
+            // 图书馆座位到点任务（签到 / 签退）：只调用深模块 advanceAttendance，阶段 3 前返回 Idle。
+            ServiceRuntimeLogic.ServiceMode.SEAT_ATTENDANCE -> runSeatAttendance()
             // 只有探活这一条走 runProbeRounds；上面已排除其余三种，这里是穷尽的。
             ServiceRuntimeLogic.ServiceMode.PROBE -> runProbeRounds()
         }
@@ -844,6 +848,46 @@ class ProbeForegroundService : Service() {
             }
             RecentRunLogStore.append(this, "晚打卡：" + report.message)
             startInForeground("晚打卡：" + report.message)
+        } finally {
+            releaseWakeLock()
+        }
+    }
+
+    /**
+     * 图书馆座位 18:00 自动预约：壳层只负责前台通知、唤醒锁与进度，
+     * 「查余座 → 选座 → 拆段 → 逐段提交 → 核验 → 账本 → 通知」全部在
+     * `SeatRuntime.runScheduledBooking` → `DefaultSeatAutomation.runBooking`。
+     */
+    private suspend fun runSeatBooking(manual: Boolean) {
+        startInForeground("图书馆座位自动预约准备中…")
+        acquireWakeLock(SEAT_WAKE_LOCK_TIMEOUT_MS)
+        try {
+            val report = edu.swun.aci.app.seat.SeatRuntime.runScheduledBooking(
+                context = this,
+                manual = manual,
+                onProgress = { progress -> startInForeground(progress) },
+            )
+            RecentRunLogStore.append(this, "座位预约：" + report.message)
+            startInForeground("座位预约：" + report.message)
+        } finally {
+            releaseWakeLock()
+        }
+    }
+
+    /**
+     * 座位到点任务（签到 / 签退）：壳层只负责前台通知 / 唤醒锁，
+     * 到点推进只调 `SeatRuntime.runScheduledAttendance` → `SeatAutomation.advanceAttendance`。
+     */
+    private suspend fun runSeatAttendance() {
+        startInForeground("图书馆座位到点任务准备中…")
+        acquireWakeLock(SEAT_ATTENDANCE_WAKE_LOCK_TIMEOUT_MS)
+        try {
+            val report = edu.swun.aci.app.seat.SeatRuntime.runScheduledAttendance(
+                context = this,
+                onProgress = { progress -> startInForeground(progress) },
+            )
+            RecentRunLogStore.append(this, "座位到点：" + report.message)
+            startInForeground("座位到点：" + report.message)
         } finally {
             releaseWakeLock()
         }
@@ -1992,8 +2036,22 @@ class ProbeForegroundService : Service() {
         const val MODE_LATE_CLOCK_IN: String =
             edu.swun.aci.app.clockin.LateCheckInAlarmPlanner.MODE_LATE_CLOCK_IN
 
+        /** 图书馆座位 18:00 自动预约：独立命令，不受课堂总开关控制。 */
+        const val MODE_SEAT_BOOKING: String =
+            edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_BOOKING
+
+        /** 图书馆座位到点任务（签到 / 签退）：独立命令，不复用预约排队。 */
+        const val MODE_SEAT_ATTENDANCE: String =
+            edu.swun.aci.app.seat.SeatAlarmPlanner.MODE_SEAT_ATTENDANCE
+
         /** 探活轮次的唤醒锁上限（4 轮 × 15 秒远小于它，只是兜底）。 */
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
+
+        /** 座位预约一轮（最多 3 分钟查询重试 + 最多 4 段提交）的唤醒锁上限。 */
+        private const val SEAT_WAKE_LOCK_TIMEOUT_MS = 8 * 60_000L
+
+        /** 座位到点任务（单次签到 / 签退推进）的唤醒锁上限。 */
+        private const val SEAT_ATTENDANCE_WAKE_LOCK_TIMEOUT_MS = 3 * 60_000L
 
         /**
          * 窗口重启时等旧协程收口的上限（#342 H2）。

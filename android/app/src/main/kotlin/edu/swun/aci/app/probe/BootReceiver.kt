@@ -68,6 +68,11 @@ class BootReceiver : BroadcastReceiver() {
                     now = LocalDateTime.now(),
                     zoneId = ZoneId.systemDefault(),
                 )
+                edu.swun.aci.app.seat.SeatRuntime.rescheduleOnBoot(
+                    context = appContext,
+                    now = LocalDateTime.now(),
+                    zoneId = ZoneId.systemDefault(),
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

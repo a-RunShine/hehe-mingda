@@ -133,4 +133,68 @@ class ChaoxingSeatReadAdapterTest {
         val result = adapter.readDay(SeatDayRequest(12611, date, emptyList()))
         assertEquals(SeatReadResult.Success(12611, date, emptyList<SeatAvailability>()), result)
     }
+
+    @Test
+    fun `预约列表地址使用真实契约并宽松解析脱敏样本`() = runTest {
+        assertEquals(
+            "https://office.chaoxing.com/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1",
+            ChaoxingSeatEndpoints.reserveListUrl(),
+        )
+        val sample = """
+            {
+              "success": true,
+              "data": {
+                "reserveList": [
+                  {"id":"R0001","seatNum":"001","startTime":"08:00","endTime":"14:00","day":"2026-12-29"},
+                  {"reserveId":"R0002","seatNum":"7","startTime":"2026-12-29 14:00:00","endTime":"2026-12-29 18:00:00"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val requests = mutableListOf<String>()
+        val adapter = ChaoxingSeatReadAdapter(
+            cookieHeader = { "UID=secret" },
+            httpGet = { url, _ ->
+                requests += url
+                SeatHttpResponse(200, sample)
+            },
+        )
+        val result = adapter.myReservations(date)
+        val success = result as SeatReservationsResult.Success
+        assertEquals(date, success.date)
+        assertEquals(2, success.reservations.size)
+        assertEquals("R0001", success.reservations[0].reserveId)
+        assertEquals("001", success.reservations[0].seat)
+        assertEquals(8 * 60, success.reservations[0].startMinute)
+        assertEquals(14 * 60, success.reservations[0].endMinute)
+        // "7" 规范成 "007"，保留前导零
+        assertEquals("007", success.reservations[1].seat)
+        assertEquals(14 * 60, success.reservations[1].startMinute)
+        assertEquals(18 * 60, success.reservations[1].endMinute)
+        assertEquals(1, requests.size)
+        assertTrue(requests.single().contains("/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1"))
+    }
+
+    @Test
+    fun `预约列表的会话过期_传输失败_业务错误显式分类`() = runTest {
+        val expired = ChaoxingSeatReadAdapter(
+            cookieHeader = { "UID=secret" },
+            httpGet = { _, _ -> SeatHttpResponse(401, "unauthorized") },
+        )
+        assertTrue(expired.myReservations(date) is SeatReservationsResult.SessionExpired)
+
+        val transport = ChaoxingSeatReadAdapter(
+            cookieHeader = { "UID=secret" },
+            httpGet = { _, _ -> SeatHttpResponse(0) },
+        )
+        assertTrue(transport.myReservations(date) is SeatReservationsResult.TransportFailed)
+
+        val missingList = ChaoxingSeatReadAdapter(
+            cookieHeader = { "UID=secret" },
+            httpGet = { _, _ -> SeatHttpResponse(200, """{"success":true,"data":{}}""") },
+        )
+        val business = missingList.myReservations(date)
+        assertTrue(business is SeatReservationsResult.BusinessError)
+        assertTrue((business as SeatReservationsResult.BusinessError).message.contains("reserveList"))
+    }
 }

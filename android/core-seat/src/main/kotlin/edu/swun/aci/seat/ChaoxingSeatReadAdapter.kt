@@ -34,11 +34,15 @@ internal object ChaoxingSeatEndpoints {
     const val BASE: String = "https://office.chaoxing.com"
     const val ENTRY: String = "$BASE/front/apps/seat/select"
     const val USED_TIMES: String = "$BASE/data/apps/seat/getusedtimes"
+    const val RESERVE_LIST: String = "$BASE/data/apps/seat/reservelist"
 
     fun entryUrl(roomId: Int, date: LocalDate): String = "$ENTRY?id=$roomId&day=$date"
 
     fun usedTimesUrl(roomId: Int, seat: String, date: LocalDate): String =
         "$USED_TIMES?roomId=$roomId&seatNum=${encode(seat)}&day=$date"
+
+    /** 真实契约：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`。 */
+    fun reserveListUrl(): String = "$RESERVE_LIST?indexId=0&pageSize=100&type=-1"
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 }
@@ -79,6 +83,37 @@ class ChaoxingSeatReadAdapter(
             }
         }
         return SeatReadResult.Success(request.roomId, request.date, availabilities)
+    }
+
+    /** 查询某日「我的预约」列表（核验提交结果 / 补全 reserveId 用）。只发 GET。 */
+    override suspend fun myReservations(date: LocalDate): SeatReservationsResult {
+        if (cookieHeader().isNullOrBlank()) {
+            return SeatReservationsResult.SessionExpired("还没有登录超星，请先完成学校统一认证")
+        }
+        val response = httpGet.get(ChaoxingSeatEndpoints.reserveListUrl(), cookieHeader())
+        log("reservelist status=${response.statusCode}")
+        if (response.statusCode == 0) {
+            return SeatReservationsResult.TransportFailed("网络连接失败，请检查网络后重试")
+        }
+        if (redirectedAwayFromChaoxing(response)) {
+            return SeatReservationsResult.SessionExpired("超星登录已过期，请重新登录")
+        }
+        return when (val envelope = SeatJsonParser.classify(response.body, response.statusCode)) {
+            is SeatJsonParser.Envelope.SessionExpired ->
+                SeatReservationsResult.SessionExpired(envelope.message)
+            is SeatJsonParser.Envelope.BusinessError ->
+                SeatReservationsResult.BusinessError(envelope.code, envelope.message)
+            SeatJsonParser.Envelope.Ok -> when (
+                val parsed = SeatJsonParser.parseReservations(response.body, date, zone)
+            ) {
+                is SeatJsonParser.ReservationsParse.Ok ->
+                    SeatReservationsResult.Success(date, parsed.reservations)
+                is SeatJsonParser.ReservationsParse.SessionExpired ->
+                    SeatReservationsResult.SessionExpired(parsed.message)
+                is SeatJsonParser.ReservationsParse.BusinessError ->
+                    SeatReservationsResult.BusinessError(parsed.code, parsed.message)
+            }
+        }
     }
 
     private suspend fun fetchUsedTimes(

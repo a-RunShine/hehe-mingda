@@ -33,9 +33,10 @@ ANDROID = REPO / "android"
 CORE_SIGNER = ":core-signer"
 CORE_CAMPUS = ":core-campus"
 CORE_CLOCKIN = ":core-clockin"
+CORE_SEAT = ":core-seat"
 
-PURE_MODULES = (CORE_SIGNER, CORE_CAMPUS, CORE_CLOCKIN)
-NEW_MODULES = (CORE_CAMPUS, CORE_CLOCKIN)
+PURE_MODULES = (CORE_SIGNER, CORE_CAMPUS, CORE_CLOCKIN, CORE_SEAT)
+NEW_MODULES = (CORE_CAMPUS, CORE_CLOCKIN, CORE_SEAT)
 
 # 新模块允许直接 import 的 :core-signer 顶层类型（session 包整体放行）。
 ALLOWED_SIGNER_TOP_LEVEL = frozenset({
@@ -151,8 +152,10 @@ def test_扫描集合不是空的():
         assert files, "%s 一个 Kotlin 主源码都没扫到" % module
     campus_names = {path.name for path in module_main_sources(CORE_CAMPUS)}
     clockin_names = {path.name for path in module_main_sources(CORE_CLOCKIN)}
+    seat_names = {path.name for path in module_main_sources(CORE_SEAT)}
     assert "CampusModule.kt" in campus_names, campus_names
     assert "ClockInModule.kt" in clockin_names, clockin_names
+    assert "SeatModule.kt" in seat_names, seat_names
 
 
 def test_两个新模块已接入settings():
@@ -160,6 +163,7 @@ def test_两个新模块已接入settings():
     code = strip_comments(settings)
     assert 'include(":core-campus")' in code
     assert 'include(":core-clockin")' in code
+    assert 'include(":core-seat")' in code
 
 
 # ---------------------------------------------------------------------------

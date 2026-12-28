@@ -137,6 +137,8 @@ dependencies {
     // 多系统校园会话的下游纯 Kotlin 模块（#350 先立地基，后续票填内容）。
     implementation(project(":core-campus"))
     implementation(project(":core-clockin"))
+    // 图书馆座位：规则 / 选座分段 / 超星只读解析与 Cookie 白名单（纯 JVM）。
+    implementation(project(":core-seat"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

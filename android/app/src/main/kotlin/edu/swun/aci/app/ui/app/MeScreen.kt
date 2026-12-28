@@ -52,7 +52,7 @@ import edu.swun.aci.app.ui.app.hehe.pressScale
  * （`docs/prototype-0.2.0/index.html` 的 `.mehead` / `.label` / `.card` / `.row`）。
  *
  * 「哪几项可见、在哪个分组、写什么字、用什么颜色」全部由 [MeRowProjector] 决定，这里只负责画。
- * 正式包一级页固定 8 项（桌面小组件留在常用区），教学楼位置 / 记录日志收进默认收起的
+ * 正式包一级页固定 9 项（桌面小组件留在常用区），教学楼位置 / 记录日志收进默认收起的
  * 「高级 / 排障」，测试模拟与快递驿站只在调试包出现（Spec #41）。
  */
 @Composable
@@ -75,6 +75,7 @@ fun MeScreen(
     /** 重开登录全屏页关闭后，焦点回到这一行。 */
     accountFocus: FocusRequester? = null,
     onOpenGuard: () -> Unit,
+    onOpenSeat: () -> Unit,
     onOpenPerms: () -> Unit,
     onOpenSim: () -> Unit,
     onOpenRooms: () -> Unit,
@@ -91,6 +92,8 @@ fun MeScreen(
     debugBuild: Boolean = pickupCodeEntryVisible,
     /** 已知有新版本时，「关于」一行右侧显示「有新版本」提示。默认 false 兼容旧调用。 */
     hasUpdate: Boolean = false,
+    /** 「图书馆座位」入口右侧的登录状态。 */
+    seatStatus: MeSeatFact = MeSeatFact.UNKNOWN,
 ) {
     val facts = MeFacts(
         syncing = syncing,
@@ -103,6 +106,7 @@ fun MeScreen(
         appearance = appearance,
         debugBuild = debugBuild,
         hasUpdate = hasUpdate,
+        seat = seatStatus,
     )
     val projection = remember(facts) { MeRowProjector.project(facts) }
     var advancedOpen by rememberSaveable { mutableStateOf(false) }
@@ -110,6 +114,7 @@ fun MeScreen(
     val rowActions: Map<MeRowId, () -> Unit> = mapOf(
         MeRowId.ACCOUNT to onAccount,
         MeRowId.DUTY to onOpenGuard,
+        MeRowId.SEAT to onOpenSeat,
         MeRowId.PERMS to onOpenPerms,
         MeRowId.TIMETABLE to onOpenTConfig,
         MeRowId.SEMESTER_INSIGHT to onOpenSemesterInsight,

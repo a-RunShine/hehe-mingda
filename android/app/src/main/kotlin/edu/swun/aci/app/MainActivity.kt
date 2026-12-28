@@ -269,7 +269,6 @@ class MainActivity : ComponentActivity() {
             scope = lifecycleScope,
         )
     }
-
     /**
      * 功能引导的持久化（待播放 / 已播放 / 已完成步骤）。
      *
@@ -281,12 +280,10 @@ class MainActivity : ComponentActivity() {
             edu.swun.aci.app.ui.app.guide.SharedPreferencesGuideKeyValue(applicationContext),
         )
     }
-
     /** 整学期课表缓存：课表页与首页洞察的数据源（当日快照只有今天）。 */
     private val semesterCache by lazy {
         edu.swun.aci.app.data.SemesterCache(applicationContext)
     }
-
     /**
      * 浏览学期课表缓存（Spec #53 第一期）：独立目录、按学期分文件，
      * 与在读 / 值守学期的 [semesterCache] 物理隔离。
@@ -294,7 +291,6 @@ class MainActivity : ComponentActivity() {
     private val browsingScheduleStore by lazy {
         edu.swun.aci.app.data.BrowsingScheduleStore(applicationContext)
     }
-
     /** 课程元数据缓存（真实学分 / 学时）：与课表缓存同目录，坏了大不了退回近似。 */
     private val courseMetaStore by lazy {
         edu.swun.aci.app.data.CourseMetaStore(
@@ -302,7 +298,6 @@ class MainActivity : ComponentActivity() {
                 .resolve(edu.swun.aci.app.data.CourseMetaStore.FILE_NAME),
         )
     }
-
     /**
      * 状态存储走**进程单例**（与三个壳层共用同一个 DataStore 实例）。
      *
@@ -311,7 +306,6 @@ class MainActivity : ComponentActivity() {
     private val stateStore by lazy { AppStateStoreProvider.get(applicationContext) }
 
     private val scope = CoroutineScope(Dispatchers.Main)
-
     /**
      * onCreate 是否已经跑完。onNewIntent 里的演示夹具指令写入后需要 recreate() 重读偏好与
      * 学期缓存；onCreate 内的同一指令必须同步写完后继续首次读取，不能在这里重建自己。
@@ -340,6 +334,8 @@ class MainActivity : ComponentActivity() {
 
     /** 非 null = 正在全屏登录页；值是这一次要打开的入口地址。 */
     private var fullScreenEntry by mutableStateOf<String?>(null)
+
+    private var seatStatusState by mutableStateOf(edu.swun.aci.app.ui.app.MeSeatFact.UNKNOWN)
 
     /**
      * 日志刷新信号。
@@ -1374,6 +1370,7 @@ class MainActivity : ComponentActivity() {
                 .clear()
                 .apply()
         }
+        seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.clearOnAccountChange(applicationContext)
     }
 
     /** 清理没完成：停在登录界面，不写凭据，也不把 VerifiedLogin 置真。 */
@@ -1418,6 +1415,7 @@ class MainActivity : ComponentActivity() {
                 edu.swun.aci.signer.CookieClearOutcome.Clean -> Unit
             }
         }
+        seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.clearIfAccountWide(applicationContext, reason) ?: seatStatusState
         if (plan.clearDerivedCaches) {
             withContext(Dispatchers.IO) {
                 semesterCache.clear()
@@ -2145,6 +2143,7 @@ class MainActivity : ComponentActivity() {
             },
             // 取件码原型只在 debuggable 包出现：debug 构建或手动开了 FLAG_DEBUGGABLE 的测试包。
             pickupCodeEntryVisible = pickupEntryVisible,
+            seatStatus = seatStatusState,
             pendingSub = pendingMeSub,
             onPendingSubConsumed = { pendingMeSub = null },
             coldStart = playColdStart && !coldStartConsumed,
@@ -3152,6 +3151,7 @@ class MainActivity : ComponentActivity() {
     ) {
         when (sub) {
             MeSub.GUARD -> GuardSubContent(debugBuild = debugBuild)
+            MeSub.SEAT -> edu.swun.aci.app.ui.seat.SeatSubContent(onSessionChanged = { seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.onSessionState(it) })
             MeSub.ACCOUNT -> AccountStatusSubContent(ui)
             MeSub.PERMS -> PermsSubContent()
             MeSub.SIM -> SimSubContent()

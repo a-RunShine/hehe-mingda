@@ -67,6 +67,9 @@ jobs:
       - name: 打卡模块单测（:core-clockin）
         run: gradle :core-clockin:test --stacktrace
 
+      - name: 图书馆座位模块单测（:core-seat）
+        run: gradle :core-seat:test --stacktrace
+
       - name: 平台适配器单测（:app）
         run: gradle :app:testDebugUnitTest --stacktrace
 

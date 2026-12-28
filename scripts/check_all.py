@@ -82,6 +82,7 @@ def build_steps(with_gradle: bool = False) -> list[Step]:
                     ":core-signer:test",
                     ":core-campus:test",
                     ":core-clockin:test",
+                    ":core-seat:test",
                     ":app:testDebugUnitTest",
                 ],
                 fast_ok=False,

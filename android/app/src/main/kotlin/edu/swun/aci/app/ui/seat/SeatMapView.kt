@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,10 @@ fun SeatMapView(
     bottomInset: Dp = 0.dp,
 ) {
     val textMeasurer = rememberTextMeasurer()
+    val tapSeat by rememberUpdatedState(onSeatTap)
     val density = LocalDensity.current
+    val focusSizePx = with(density) { 40.dp.toPx() }
+    val pickSizePx = with(density) { 20.dp.toPx() }
     val topInsetPx = with(density) { topInset.toPx() }
     val bottomInsetPx = with(density) { bottomInset.toPx() }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -95,7 +99,7 @@ fun SeatMapView(
     }
 
     fun minScale(): Float = fitScale() * 0.85f
-    fun maxScale(): Float = max(fitScale() * 9f, 42f / area.seatSize)
+    fun maxScale(): Float = max(fitScale() * 9f, focusSizePx / area.seatSize)
 
     fun clampCamera() {
         val pad = area.seatSize * 3f
@@ -130,7 +134,7 @@ fun SeatMapView(
         if (key.roomId != area.roomId || size.width <= 0) return@LaunchedEffect
         val point = area.pointsBySeat[key.seatNum] ?: return@LaunchedEffect
         if (scale <= 0f) resetView()
-        val targetScale = max(scale, 34f / area.seatSize).coerceAtMost(maxScale())
+        val targetScale = max(scale, focusSizePx / area.seatSize).coerceAtMost(maxScale())
         scale = targetScale
         cx = point.x
         cy = point.y
@@ -158,7 +162,7 @@ fun SeatMapView(
                     detectTapGestures { tap ->
                         if (scale <= 0f) return@detectTapGestures
                         val seatPx = area.seatSize * scale
-                        if (seatPx < PICK_MIN_SEAT_PX) {
+                        if (seatPx < pickSizePx) {
                             zoomAt(tap, 2.2f)
                             return@detectTapGestures
                         }
@@ -180,7 +184,7 @@ fun SeatMapView(
                         }
                         val hit = best
                         if (hit != null) {
-                            onSeatTap(SeatKey(area.roomId, hit.seatNum))
+                            tapSeat(SeatKey(area.roomId, hit.seatNum))
                         } else {
                             zoomAt(tap, 1.8f)
                         }
@@ -295,12 +299,12 @@ fun SeatMapView(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 108.dp),
+                .padding(end = 7.dp, bottom = 5.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MapChip(text = "回全图", onClick = { resetView() })
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MapChip(text = "全图", onClick = { resetView() })
                 MapChip(text = "+", onClick = {
                     zoomAt(Offset(size.width / 2f, size.height / 2f), 1.35f)
                 })
@@ -310,19 +314,19 @@ fun SeatMapView(
             }
         }
 
-        val pickable = scale > 0f && area.seatSize * scale >= PICK_MIN_SEAT_PX
+        val pickable = scale > 0f && area.seatSize * scale >= pickSizePx
         Text(
             text = when {
                 mode == SeatMapMode.TODAY && pickable -> "点座位查看今日连续可坐时间"
-                mode == SeatMapMode.TODAY -> "双指放大查看座号与占用状态"
+                mode == SeatMapMode.TODAY -> "双指放大看座号"
                 pickable -> "可点选 · 点击座号加入或移除全局顺位"
-                else -> "防误触 · 双指放大或点区域放大后选座"
+                else -> "点图放大，再点座号加入候选"
             },
             color = AppColors.Ink3,
             fontSize = 11.sp,
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 112.dp)
+                .align(Alignment.TopStart)
+                .padding(start = 7.dp, top = 5.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(AppColors.Card.copy(alpha = 0.92f))
                 .border(1.dp, AppColors.Line, RoundedCornerShape(999.dp))
@@ -345,5 +349,3 @@ private fun MapChip(text: String, onClick: () -> Unit) {
         Text(text, color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
-
-private const val PICK_MIN_SEAT_PX = 20f

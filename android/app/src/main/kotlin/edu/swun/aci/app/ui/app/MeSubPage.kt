@@ -107,11 +107,10 @@ fun MeSubPage(
             backLabel = backLabel,
             onBack = onBack,
         )
+        val body = if (sub == MeSub.SEAT) Modifier.fillMaxSize() else
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)
         Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 40.dp),
+            body,
             content = content,
         )
     }

@@ -101,6 +101,8 @@ class SeatFinderFlowTest {
         screenshot("map-located")
         compose.onNodeWithText("预约此座").performClick()
         compose.onNodeWithText("预约前确认").assertIsDisplayed()
+        compose.onNodeWithText("能到馆再预约，预约不等于签到。").assertExists()
+        compose.onNodeWithText("学校限制取消次数", substring = true).assertExists()
         compose.onNodeWithText("确认预约").assertExists()
         compose.runOnIdle { assertEquals(0, desk.writes) }
     }

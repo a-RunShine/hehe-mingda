@@ -949,7 +949,12 @@ private fun TodayDrawerContent(
                 Text("未覆盖 ${gap.timeRangeText}：${gap.reason.label}", color = AppColors.WarnInk, fontSize = 13.sp)
             }
         }
-        Text("确认后向学校提交。到馆签到是另一步。", color = AppColors.Ink2, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(AppColors.WarnBg)
+            .padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("能到馆再预约，预约不等于签到。", color = AppColors.WarnInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("学校限制取消次数，能否取消以学校页面为准。行程有变请尽早取消。",
+                color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 18.sp)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!submitting) FinderLink("返回", onClick = onCancel)
             FinderButton(if (submitting) "正在提交…" else "确认预约", Modifier.weight(1f),

@@ -63,6 +63,7 @@ BOOT_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/BootReceiver.kt"
 SERVICE_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroundService.kt"
 LOGIC_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ServiceRuntimeLogic.kt"
 SCREEN_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatScreen.kt"
+RECEIPT_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatBookingReceipt.kt"
 DESK_REL = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatDesk.kt"
 
 
@@ -342,9 +343,14 @@ def _attendance_page_status(sample: dict) -> list[str]:
     if "loadAttendanceStatus" not in desk or "SeatAttendancePlanner.project" not in desk:
         problems.append("SeatDesk 缺少 loadAttendanceStatus 只读状态投影")
     screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
-    for needle in ("loadAttendanceStatus", "签到 / 签退", "签到：", "签退："):
+    # The production view reads evidence and passes it to a distinct attendance section on the receipt.
+    receipt = strip_comments(sample["ui_seat"].get(RECEIPT_REL, ""))
+    for needle in ("loadAttendanceStatus", "attendance = attendanceStatus", "desk.refreshOfficialAttendance(date)"):
         if needle not in screen:
-            problems.append(f"SeatScreen 缺少签到签退状态展示要素 {needle}")
+            problems.append(f"SeatScreen 缺少履约状态读取或刷新 {needle}")
+    for needle in ("receipt.attendanceRows", "核对学校签到状态"):
+        if needle not in receipt:
+            problems.append(f"预约回执缺少独立的履约状态或核对入口 {needle}")
     planner = strip_comments(sample["core"].get(
         "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt", ""
     ))
@@ -424,13 +430,13 @@ def _notifications_reuse_channels(sample: dict) -> list[str]:
 def _today_result_projection(sample: dict) -> list[str]:
     problems = []
     desk = strip_comments(sample["core"].get(DESK_REL, ""))
-    if "loadTodayResult" not in desk:
-        problems.append("SeatDesk 没有提供 loadTodayResult 今日结果投影")
+    if "loadResultFor(" not in desk:
+        problems.append("SeatDesk 没有提供 loadResultFor 按日期读取预约的接口")
     screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
-    if "loadTodayResult" not in screen:
-        problems.append("SeatScreen 今日结果没有调用 loadTodayResult")
-    if "最近一次预约结果" not in screen:
-        problems.append("SeatScreen 缺少最近一次预约结果展示")
+    for needle in ("desk.loadResultFor(date)", "desk.loadResultFor(date.plusDays(1))",
+                   "SeatBookingReceipt(receipt = currentReceipt", "FinderPanel.RECEIPT"):
+        if needle not in screen:
+            problems.append(f"找座首页 / 预约记录缺少按日回执链路 {needle}")
     if "本阶段只预览不提交" in screen:
         problems.append("SeatScreen 仍保留阶段 1 的「本阶段只预览不提交」旧说明")
     return problems
@@ -662,10 +668,10 @@ RULES = [
         expected="座位通知不得新建渠道",
     ),
     GuardRule(
-        name="SeatDesk 提供今日结果且页面展示",
+        name="找座首页展示真实回执，记录入口按日期分别读取",
         check=_today_result_projection,
         bad_sample=lambda: _wrong_today_result_sample(),
-        expected="loadTodayResult",
+        expected="loadResultFor",
     ),
     GuardRule(
         name="座位偏好独立存储",
@@ -859,7 +865,7 @@ def _wrong_reserve_list_path() -> dict:
 def _wrong_today_result_sample() -> dict:
     sample = _sample()
     source = sample["ui_seat"][SCREEN_REL]
-    drifted = source.replace("loadTodayResult()", "loadLegacyResult()")
+    drifted = source.replace("desk.loadResultFor(date)", "desk.loadResultFor(date.plusDays(1))")
     assert drifted != source
     sample["ui_seat"][SCREEN_REL] = drifted
     return sample

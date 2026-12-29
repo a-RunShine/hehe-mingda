@@ -2,6 +2,8 @@ package edu.swun.aci.app.ui.seat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -34,7 +36,7 @@ internal fun finderDuration(minutes: Int): String = listOfNotNull(
 
 internal enum class FinderPanel(val title: String) {
     AREA("切换地图"), SEARCH("找座号"), TIME("学习时段"), RESULTS("推荐与其他座位"),
-    REVIEW("预约前确认"), RANK("跨区候选顺位"), SETTINGS("预约与账户"),
+    REVIEW("预约前确认"), RECEIPT("预约详情"), SETTINGS("预约与账户"),
 }
 
 @Composable
@@ -45,7 +47,7 @@ internal fun FinderSheet(sheet: FinderPanel, onClose: () -> Unit, content: @Comp
     DisposableEffect(sheet, controller) {
         val id = "library.finder.${sheet.name}"
         controller.show(BottomSheetRequest(objectId = id, title = sheet.title, content = {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 currentContent()
             }
         }, onDismiss = { currentClose() }))
@@ -55,7 +57,7 @@ internal fun FinderSheet(sheet: FinderPanel, onClose: () -> Unit, content: @Comp
 
 @Composable internal fun FinderLink(text: String, onClick: () -> Unit) {
     Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onClick)
-        .heightIn(min = 44.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+        .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
         Text(text, color = AppColors.PrimaryInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -63,16 +65,16 @@ internal fun FinderSheet(sheet: FinderPanel, onClose: () -> Unit, content: @Comp
 @Composable internal fun FinderButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), enabled: Boolean = true, onClick: () -> Unit) {
     Box(modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(13.dp))
         .background(if (enabled) AppColors.Primary else AppColors.Raised)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 46.dp)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp)
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (enabled) AppColors.OnPrimary else AppColors.Ink3, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = if (enabled) AppColors.OnPrimary else AppColors.Ink3, fontSize = 15.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable internal fun FinderPill(text: String, active: Boolean, onClick: () -> Unit) {
     Box(Modifier.padding(vertical = 3.dp).clip(RoundedCornerShape(13.dp))
         .background(if (active) AppColors.PrimarySoft else AppColors.Raised)
-        .clickable(role = Role.Tab, onClick = onClick).heightIn(min = 42.dp)
+        .selectable(selected = active, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp)
         .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (active) AppColors.PrimaryInk else AppColors.Ink2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }

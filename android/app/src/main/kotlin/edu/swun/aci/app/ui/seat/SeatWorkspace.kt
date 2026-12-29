@@ -34,7 +34,7 @@ import edu.swun.aci.seat.TodaySeatCandidate
 import java.time.LocalDate
 
 @Composable
-internal fun SeatWorkspaceHeader(mode: SeatMode, onMode: (SeatMode) -> Unit, onSettings: () -> Unit) {
+internal fun SeatWorkspaceHeader(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.selectableGroup().clip(RoundedCornerShape(14.dp)).background(AppColors.Raised).padding(3.dp)) {
             SeatMode.entries.forEach {
@@ -42,7 +42,7 @@ internal fun SeatWorkspaceHeader(mode: SeatMode, onMode: (SeatMode) -> Unit, onS
                 Box(Modifier.clip(RoundedCornerShape(11.dp)).background(if (active) AppColors.Card else AppColors.Raised)
                     .selectable(selected = active, role = Role.Tab) { onMode(it) }
                     .heightIn(min = 44.dp).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    Text(it.label, fontSize = 14.sp, color = if (active) AppColors.Ink else AppColors.Ink3,
+                    Text(if (it == SeatMode.TOMORROW && !nextIsTomorrow) "下次预约" else it.label, fontSize = 14.sp, color = if (active) AppColors.Ink else AppColors.Ink3,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                 }
             }

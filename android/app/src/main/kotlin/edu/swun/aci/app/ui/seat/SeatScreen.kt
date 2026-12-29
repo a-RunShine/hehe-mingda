@@ -545,7 +545,7 @@ internal fun SeatFinderContent(
     }
     BackHandler(enabled = mapExpanded && panel == null) { mapExpanded = false }
     Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 14.dp)) {
-        if (!submitting && !mapExpanded) SeatWorkspaceHeader(mode, ::goMode) { panel = FinderPanel.SETTINGS }
+        if (!submitting && !mapExpanded) SeatWorkspaceHeader(mode, NextSeatPlan.at(liveNow).target == schoolDate.plusDays(1), ::goMode) { panel = FinderPanel.SETTINGS }
         if (!mapExpanded && mode == SeatMode.TODAY) {
             val scroll = rememberScrollState()
             LaunchedEffect(submitting, writeOutcome, currentReceipt != null && !receiptHidden) { scroll.scrollTo(0) }

@@ -432,7 +432,9 @@ sealed interface RoomDayReadResult {
 enum class CheckInStatus(val label: String) {
     NOT_YET_WINDOW("未到窗口"),
     WINDOW_OPEN("窗口开放"),
-    CHECKED_IN_UNVERIFIED("已签到待核验"),
+    OFFICIAL_ACTION_REQUIRED("待按校方提示签到"),
+    STATUS_UNKNOWN("签到状态待核实"),
+    CHECKED_IN_UNVERIFIED("签到结果待核验"),
     CHECKED_IN("已签到"),
     CHECK_IN_FAILED("签到失败"),
     MISSED("错过"),
@@ -442,7 +444,9 @@ enum class CheckInStatus(val label: String) {
 enum class CheckOutStatus(val label: String) {
     NOT_DUE("未到时间"),
     WINDOW_OPEN("窗口开放"),
-    CHECKED_OUT_UNVERIFIED("已签退待核验"),
+    OFFICIAL_ACTION_REQUIRED("待按校方提示签退"),
+    STATUS_UNKNOWN("签退状态待核实"),
+    CHECKED_OUT_UNVERIFIED("签退结果待核验"),
     CHECKED_OUT("已签退"),
     CHECK_OUT_FAILED("签退失败"),
     MISSED("错过"),

@@ -191,6 +191,7 @@ internal object SeatLedgerCodec {
         val checkOutRetryAt: String? = null,
         val checkInAlerted: Boolean = false,
         val checkOutAlerted: Boolean = false,
+        val roomId: Int? = null,
     )
 
     fun encode(record: SeatLedgerRecord): String = json.encodeToString(
@@ -247,6 +248,7 @@ internal object SeatLedgerCodec {
                     checkOutRetryAt = it.checkOutRetryAt?.toString(),
                     checkInAlerted = it.checkInAlerted,
                     checkOutAlerted = it.checkOutAlerted,
+                    roomId = it.roomId,
                 )
             },
         ),
@@ -382,6 +384,7 @@ internal object SeatLedgerCodec {
                 checkOutRetryAt = checkOutRetryAt,
                 checkInAlerted = item.checkInAlerted,
                 checkOutAlerted = item.checkOutAlerted,
+                roomId = item.roomId,
             )
         }
         return SeatLedgerLoad.Loaded(

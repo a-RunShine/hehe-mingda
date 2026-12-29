@@ -412,7 +412,7 @@ internal fun SeatFinderContent(
         is SeatTodayQueryOutcome.SessionRequired -> if (q.state == SeatSessionState.EXPIRED) "超星登录已过期" else "连接学校图书馆，即可查实时余座"
         is SeatTodayQueryOutcome.CorruptPreferences -> "座位偏好需要修复"
         is SeatTodayQueryOutcome.Evaluated -> when {
-            q.result.remainingQuota == 0 -> "今日预约额度已用完"
+            q.result.remainingQuota == 0 -> "本机记录已达 4 笔"
             q.result.knownAreas.isEmpty() && q.result.unknownAreas.isNotEmpty() -> "没有查到区域状态，不能推荐"
             q.result.nowNotBookableReason != null -> q.result.nowNotBookableReason
             q.result.later.isNotEmpty() -> "此刻无连续空座，稍后有 ${q.result.later.size} 个"
@@ -846,7 +846,7 @@ private fun TodayDrawerContent(
                 }
             }
             val quotaText = result?.let {
-                "已用 ${it.existingReservedCount} 笔，剩余 ${it.remainingQuota} 笔；提交前会复查座位、时段与冲突。"
+                "本机记录 ${it.existingReservedCount} 笔，估算剩余 ${it.remainingQuota} 笔；提交前再核对学习通已有预约、座位与时段。"
             } ?: "提交前会复查座位、时段与冲突。"
             SubRow(title = "额度与复查", subtitle = quotaText, divider = true)
             Row(
@@ -892,9 +892,9 @@ private fun TodayDrawerContent(
                 )
             }
             val quotaText = buildString {
-                append("已用 ${result.existingReservedCount} 笔，剩余 ${result.remainingQuota} 笔；")
+                append("本机估算：已用 ${result.existingReservedCount} 笔，剩余 ${result.remainingQuota} 笔；")
                 append("窗口 ${result.window.startText}–${result.window.endText}")
-                if (result.remainingQuota == 0) append("；额度不足，当天不能再预约")
+                if (result.remainingQuota == 0) append("；本机记录已达上限，请核对学校预约记录")
             }
             Text(quotaText, color = AppColors.Ink3, fontSize = 11.5.sp, modifier = Modifier.padding(6.dp))
             if (result.full.isEmpty() && result.partial.isEmpty() && result.later.isEmpty() && result.unknownAreas.isEmpty()) {
@@ -992,7 +992,7 @@ private fun TomorrowDrawerContent(
                 title = "方案预览 · ${outcome.chosen.display}",
                 subtitle = "窗口 ${outcome.plan.studyPeriod.startText}–${outcome.plan.studyPeriod.endText} · " +
                     (if (outcome.fullCover) "同座覆盖全程" else "最长连续 ${outcome.runStartMinute.let(SeatRules::formatMinute)}–${SeatRules.formatMinute(outcome.runEndMinute)}") +
-                    " · 剩余额度 ${outcome.remainingQuota} 笔",
+                    " · 本机估算剩余 ${outcome.remainingQuota} 笔",
                 subtitleColor = if (outcome.fullCover) AppColors.OkInk else AppColors.WarnInk,
             )
             outcome.plan.segments.forEachIndexed { index, segment ->

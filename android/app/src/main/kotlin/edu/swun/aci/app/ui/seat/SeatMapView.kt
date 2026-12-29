@@ -237,7 +237,6 @@ private fun ZoomKey(glyph: String, name: String, enabled: Boolean, click: () -> 
         val tl = origin + Offset(visible.left*w*z,visible.top*h*z)
         val bounds = Size(max(1.5.dp.toPx(),(visible.right-visible.left)*w*z),
             max(1.5.dp.toPx(),(visible.bottom-visible.top)*h*z))
-        drawRect(AppColors.PrimarySoft.copy(alpha = .33f), tl, bounds)
         drawRect(AppColors.PrimaryInk, tl, bounds, style = Stroke(1.dp.toPx()))
     }
 }

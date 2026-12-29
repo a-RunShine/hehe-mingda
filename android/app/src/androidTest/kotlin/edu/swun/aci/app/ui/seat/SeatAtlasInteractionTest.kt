@@ -6,7 +6,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -51,9 +53,19 @@ class SeatAtlasInteractionTest {
         val map = ui.onNodeWithContentDescription("已定位 399 号。",substring = true)
         ui.onNodeWithText("100%").assertDoesNotExist()
         capture("atlas-located")
-        // The same exact composite key is accessible without picking a tiny dot.
-        map.performClick()
+        val point = area.pointsBySeat.getValue("399")
+        val density = ui.density.density
+        map.performTouchInput {
+            val g = SeatAtlasGeometry(area, width.toFloat(), height.toFloat(), density)
+            val c = g.centerOn(point.x,point.y,g.detailScale)
+            click(Offset(g.screenX(c,point.x),g.screenY(c,point.y)))
+        }
+        // A single tap is disambiguated from a double tap before onSeatTap fires.
+        ui.waitUntil(3_000) { selections.size == 1 }
         ui.runOnIdle { assertEquals(listOf(key),selections) }
+        // TalkBack invokes this action; performClick() would touch the *canvas center* instead.
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { assertEquals(listOf(key,key),selections) }
         ui.onNodeWithText("全图").performClick()
         ui.onNodeWithText("100%").assertExists()
         map.assertIsDisplayed()

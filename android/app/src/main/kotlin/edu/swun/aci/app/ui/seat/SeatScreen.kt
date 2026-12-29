@@ -1,6 +1,5 @@
 package edu.swun.aci.app.ui.seat
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -543,9 +542,8 @@ internal fun SeatFinderContent(
         next.add(to, moved)
         updateCandidateList(next)
     }
-    BackHandler(enabled = mapExpanded && panel == null) { mapExpanded = false }
     Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 14.dp)) {
-        if (!submitting && !mapExpanded) SeatWorkspaceHeader(mode, NextSeatPlan.at(liveNow).target == schoolDate.plusDays(1), ::goMode) { panel = FinderPanel.SETTINGS }
+        if (!submitting && !mapExpanded) SeatModeTabs(mode, NextSeatPlan.at(liveNow).target == schoolDate.plusDays(1), ::goMode) { panel = FinderPanel.SETTINGS }
         if (!mapExpanded && mode == SeatMode.TODAY) {
             val scroll = rememberScrollState()
             LaunchedEffect(submitting, writeOutcome, currentReceipt != null && !receiptHidden) { scroll.scrollTo(0) }

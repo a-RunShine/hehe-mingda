@@ -34,7 +34,7 @@ import edu.swun.aci.seat.TodaySeatCandidate
 import java.time.LocalDate
 
 @Composable
-internal fun SeatWorkspaceHeader(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onSettings: () -> Unit) {
+internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.selectableGroup().clip(RoundedCornerShape(14.dp)).background(AppColors.Raised).padding(3.dp)) {
             SeatMode.entries.forEach {

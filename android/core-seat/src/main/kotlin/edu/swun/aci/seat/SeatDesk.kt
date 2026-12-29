@@ -120,7 +120,7 @@ interface SeatDesk {
         now: LocalDateTime = LocalDateTime.now(),
     ): BookingRunOutcome = BookingRunOutcome.NeedsHuman("当前不支持确认提交")
 
-    /** 超星登录页入口地址（直接打开阅览室选座页，未登录时由站点引导到学校统一认证）。 */
+    /** 从西南民族大学图书馆的机构入口发起校园统一认证，随后返回原阅览室。 */
     fun loginEntryUrl(): String
 
     /** 下一次 18:00 开放预约的平实中文说明。 */
@@ -178,7 +178,7 @@ class DefaultSeatDesk(
     override suspend fun signOutChaoxing(): ChaoxingClearOutcome = session.clear()
 
     override fun loginEntryUrl(): String =
-        ChaoxingSeatEndpoints.entryUrl(room.id, SeatRules.nextOpeningTargetDate(clock()))
+        SwunLibraryLogin.entry(room.id, SeatRules.nextOpeningTargetDate(clock()))
 
     override fun nextOpeningHint(): String = SeatRules.nextOpeningHint(clock())
 

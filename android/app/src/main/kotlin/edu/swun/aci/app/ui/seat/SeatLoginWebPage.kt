@@ -32,7 +32,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.web.WebViewLifecycle
 import edu.swun.aci.app.web.WebViewProfile
-import edu.swun.aci.seat.ChaoxingCookies
+import edu.swun.aci.seat.SwunLibraryLogin
 import edu.swun.aci.seat.SeatDesk
 import edu.swun.aci.seat.SeatSessionState
 import java.net.URI
@@ -54,7 +54,7 @@ fun SeatLoginWebPage(
 ) {
     val scope = rememberCoroutineScope()
     var currentUrl by remember { mutableStateOf(initialUrl) }
-    var status by remember { mutableStateOf("请完成学校统一认证；登录成功会自动确认。") }
+    var status by remember { mutableStateOf("正在连接西南民族大学图书馆。若学校要求验证，请在学校页面完成。") }
     var probing by remember { mutableStateOf(false) }
     var lastProbedUrl by remember { mutableStateOf<String?>(null) }
     var viewRef by remember { mutableStateOf<WebView?>(null) }
@@ -62,21 +62,21 @@ fun SeatLoginWebPage(
     fun probe() {
         if (probing) return
         probing = true
-        status = "正在确认超星登录状态…"
+        status = "正在确认能否查看图书馆座位…"
         scope.launch {
             try {
                 val check = desk.checkSession()
                 when (check.state) {
                     SeatSessionState.CONNECTED -> {
                         CookieManager.getInstance().flush()
-                        status = "已登录超星，会话已保存。点「返回」查看余座。"
+                        status = "已连接图书馆，正在返回选座。"
                         onLoggedIn()
                     }
                     SeatSessionState.EXPIRED -> {
-                        status = "超星登录还没完成或已过期：请继续在本页完成学校统一认证。"
+                        status = "图书馆尚未确认校园身份，请在本页继续验证。"
                     }
                     SeatSessionState.NOT_LOGGED_IN -> {
-                        status = "还没检测到超星登录：请完成学校统一认证后再试。"
+                        status = "还未连上图书馆，请在本页继续学校验证。"
                     }
                     SeatSessionState.CHECK_FAILED -> {
                         status = "暂时无法确认登录状态：" + (check.detail ?: "请检查网络后重试") +
@@ -101,7 +101,7 @@ fun SeatLoginWebPage(
         ) {
             TextButton(onClick = onClose) { Text("返回") }
             Text(
-                "超星登录",
+                "校园账号连接图书馆",
                 color = AppColors.Ink,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -147,8 +147,7 @@ fun SeatLoginWebPage(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         if (url != null) currentUrl = url
-                        val host = runCatching { URI(url.orEmpty()).host }.getOrNull()?.lowercase()
-                        if (host != null && ChaoxingCookies.isAllowedHost(host) && lastProbedUrl != url) {
+                        if (SwunLibraryLogin.isSeatReturn(url) && lastProbedUrl != url) {
                             lastProbedUrl = url
                             probe()
                         }

@@ -53,9 +53,9 @@ class SecondaryNavigator internal constructor() {
     }
 
     /** 首页快捷入口打开图书馆座位：返回标签为「首页」，返回落回首页标签。 */
-    fun openSeat(fromHome: Boolean) {
+    fun openSeat(fromHome: Boolean, showReservations: Boolean = false) {
         seatOpenedFromHome = fromHome
-        mutate { model.open(MeSub.SEAT) }
+        mutate { model.open(if (showReservations) MeSub.SEAT_RECEIPTS else MeSub.SEAT) }
     }
 
     /** 打开任意二级页（含首页图标坞 / 课表胶囊触发的校园只读页）：同样只前进进入。 */
@@ -84,7 +84,8 @@ class SecondaryNavigator internal constructor() {
     }
 
     internal fun backLabelFor(frame: SecondaryFrame): String =
-        if (seatOpenedFromHome && frame.page == SecondaryPage.Me(MeSub.SEAT)) "首页"
+        if (seatOpenedFromHome && (frame.page == SecondaryPage.Me(MeSub.SEAT) ||
+                frame.page == SecondaryPage.Me(MeSub.SEAT_RECEIPTS))) "首页"
         else model.backLabelFor(frame)
 
     private inline fun mutate(block: () -> Unit) {

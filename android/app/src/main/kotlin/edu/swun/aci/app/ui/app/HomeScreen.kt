@@ -648,13 +648,14 @@ private fun DutyHalf(
     }
 }
 
-/** 首页图书馆快捷入口：直达五区选座；有已确认预约时显示日期、区域、座号与已订时段。 */
+/** Empty entry opens the map; an existing result opens the same receipt shown after booking. */
 @Composable
-private fun HomeSeatEntry(
+internal fun HomeSeatEntry(
     summaries: List<SeatHomeSummary>,
     onOpen: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val hasResults = summaries.isNotEmpty()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -663,71 +664,62 @@ private fun HomeSeatEntry(
             .clip(shape)
             .background(AppColors.Card)
             .border(1.dp, AppColors.CardLine, shape)
-            .clickable(onClick = onOpen)
+            .clickable(onClickLabel = if (hasResults) "查看我的预约" else "去图书馆找座", onClick = onOpen)
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.PrimarySoft),
+                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(AppColors.PrimarySoft),
                 contentAlignment = Alignment.Center,
             ) {
-                LineSvgIcon(
-                    pathData = LineIcons.DOOR,
-                    color = AppColors.PrimaryInk,
-                    size = 17.dp,
-                    strokeWidth = 1.6.dp,
-                )
+                LineSvgIcon(LineIcons.DOOR, AppColors.PrimaryInk, size = 17.dp, strokeWidth = 1.6.dp)
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "图书馆 · 五区选座",
-                    color = AppColors.Ink,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = NoPadTextStyle,
+                    if (hasResults) "我的图书馆预约" else "图书馆 · 五区选座",
+                    color = AppColors.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    if (summaries.isEmpty()) "今天找座 / 明天预约" else "查看地图与预约",
-                    color = AppColors.Ink3,
-                    fontSize = 11.5.sp,
-                    style = NoPadTextStyle,
-                )
+                if (!hasResults) Text("今天找座 / 明天预约", color = AppColors.Ink3, fontSize = 12.sp)
             }
-            LineSvgIcon(
-                pathData = LineIcons.CHEVRON_RIGHT,
-                color = AppColors.Ink4,
-                size = 16.dp,
-                strokeWidth = 1.8.dp,
-            )
+            Text(if (hasResults) "看记录" else "找座", color = AppColors.PrimaryInk, fontSize = 12.sp)
+            LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.PrimaryInk, size = 15.dp)
         }
         summaries.forEach { summary ->
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(AppColors.OkBg)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.Page).padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    "已确认预约 · ${summary.dateText}",
-                    color = AppColors.OkInk,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = NoPadTextStyle,
-                )
-                summary.items.forEach { item ->
-                    Text(
-                        "${item.areaName} ${item.seat} 号 · ${item.timeRange}",
-                        color = AppColors.Ink2,
-                        fontSize = 12.sp,
-                        style = NoPadTextStyle,
-                    )
+                Text(summary.dateText, color = AppColors.Ink3, fontSize = 12.sp)
+                val item = summary.items.minByOrNull { when (it.tone) {
+                    SeatHomeTone.LIVE -> 0
+                    SeatHomeTone.ATTENTION -> 1
+                    SeatHomeTone.NEUTRAL -> 2
+                    SeatHomeTone.DONE -> 3
+                } }
+                if (item != null) {
+                    Text("${item.areaName} · ${item.seat} 号", color = AppColors.Ink,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    val statusInk = when (item.tone) {
+                        SeatHomeTone.ATTENTION -> AppColors.WarnInk
+                        SeatHomeTone.LIVE -> AppColors.LiveInk
+                        SeatHomeTone.DONE -> AppColors.OkInk
+                        SeatHomeTone.NEUTRAL -> AppColors.Ink2
+                    }
+                    Text("已预约 ${item.timeRange}  ·  ${item.attendance}", color = statusInk,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    if (item.instruction.isNotBlank()) Text(item.instruction,
+                        color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
+                    if (summary.items.size > 1) Text("另有 ${summary.items.size - 1} 个已订时段，点此查看",
+                        color = AppColors.PrimaryInk, fontSize = 12.sp)
+                }
+                if (summary.issue != null) Row(verticalAlignment = Alignment.Top) {
+                    LineSvgIcon("M12 3 2.5 20h19ZM12 8.5v5.1M12 16.6v.2",
+                        AppColors.WarnInk, size = 15.dp, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(summary.issue, color = AppColors.WarnInk, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
         }

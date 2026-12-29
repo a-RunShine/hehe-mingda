@@ -867,7 +867,7 @@ fun AppRoot(
                                         onToggleClockIn = actions::onToggleClockIn,
                                         onRefreshClockInHome = actions::onRefreshClockInHome,
                                         onOpenClockInVerify = actions::onOpenLogin,
-                                        onOpenSeat = { meNav.openSeat(fromHome = true) },
+                                        onOpenSeat = { meNav.openSeat(fromHome = true, showReservations = state.home.seatSummaries.isNotEmpty()) },
                                         onOpenBus = { meNav.open(MeSub.BUS) },
                                         onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
                                         onOpenScores = { meNav.open(SecondaryPage.Campus.SCORES) },

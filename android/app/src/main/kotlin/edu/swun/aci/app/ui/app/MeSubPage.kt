@@ -76,6 +76,7 @@ import edu.swun.aci.app.ui.app.popup.PopupTrigger
 enum class MeSub(val title: String) {
     GUARD("自动值守"),
     SEAT("图书馆座位"),
+    SEAT_RECEIPTS("图书馆座位"),
     PERMS("权限检查"),
     SIM("测试模拟"),
     ROOMS("教学楼位置"),
@@ -107,7 +108,7 @@ fun MeSubPage(
             backLabel = backLabel,
             onBack = onBack,
         )
-        val body = if (sub == MeSub.SEAT) Modifier.fillMaxSize() else
+        val body = if (sub == MeSub.SEAT || sub == MeSub.SEAT_RECEIPTS) Modifier.fillMaxSize() else
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)
         Column(
             body,

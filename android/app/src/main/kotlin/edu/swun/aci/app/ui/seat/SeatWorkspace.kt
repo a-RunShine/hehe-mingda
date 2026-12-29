@@ -69,6 +69,8 @@ internal fun TodayFinderTicket(
     onChange: () -> Unit,
     onPrimary: () -> Unit,
     onLocate: () -> Unit,
+    backup: TodaySeatCandidate?,
+    onBackup: (TodaySeatCandidate) -> Unit,
     onOthers: (() -> Unit)?,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -89,7 +91,9 @@ internal fun TodayFinderTicket(
                     Text(selected.key.seatNum, color = AppColors.Ink, fontSize = 44.sp, lineHeight = 52.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(12.dp))
-                    Text(selected.key.area.shortName, color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.weight(1f)) {
+                        Text(selected.key.area.shortName, color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Text("${selected.timeRangeText} · 连续 ${finderDuration(selected.durationMinutes)}",
                     color = AppColors.Ink2, fontSize = 14.sp)
@@ -123,6 +127,16 @@ internal fun TodayFinderTicket(
                 Text("正在查${scopeLabel}余座…", color = AppColors.Ink2, fontSize = 14.sp)
             }
         } else FinderButton(primary, enabled = available, onClick = onPrimary)
+        if (selected != null && backup != null) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onBackup(backup) }
+                .heightIn(min = 46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val title = if (backup.key.roomId == selected.key.roomId) "${backup.key.seatNum} 号" else backup.key.display
+                Text("备用 · $title", Modifier.weight(1f), color = AppColors.Ink2, fontSize = 13.sp)
+                if (backup.timeRangeText != selected.timeRangeText)
+                    Text(backup.timeRangeText, color = AppColors.Ink2, fontSize = 12.sp)
+                LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 14.dp)
+            }
+        }
         if (selected != null || onOthers != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 if (selected != null) FinderLink("在图上看 ›", onLocate)

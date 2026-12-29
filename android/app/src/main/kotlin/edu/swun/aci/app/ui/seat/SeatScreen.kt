@@ -190,14 +190,14 @@ internal fun SeatFinderContent(
     suspend fun loadRecords() {
         val revision = ++recordRevision
         val date = clock().toLocalDate()
-            val today = desk.loadResultFor(date)
-            val tomorrow = desk.loadResultFor(date.plusDays(1))
-            val attendance = desk.loadAttendanceStatus()
-            if (revision == recordRevision && date == clock().toLocalDate()) {
-                todayResult = today
-                tomorrowResult = tomorrow
-                attendanceStatus = attendance
-            }
+        val today = desk.loadResultFor(date)
+        val tomorrow = desk.loadResultFor(date.plusDays(1))
+        val attendance = desk.loadAttendanceStatus()
+        if (revision == recordRevision && date == clock().toLocalDate()) {
+            todayResult = today
+            tomorrowResult = tomorrow
+            attendanceStatus = attendance
+        }
     }
 
     LaunchedEffect(liveNow.toLocalDate()) {
@@ -258,29 +258,28 @@ internal fun SeatFinderContent(
         savePending++
         scope.launch {
             try {
-            when (val result = preferenceWrites.withLock { desk.savePreferences(prefs) }) {
-                SeatPreferencesSaveResult.Saved -> {
-                    if (syncSchedule) {
-                        enabled = nextEnabled
-                        notice = if (nextEnabled) "自动预约已开启：" + desk.nextOpeningHint() else "自动预约已关闭"
-                        syncAuto()
-                        exactAlarmGranted = exactAlarm()
-                    }
-                }
-                is SeatPreferencesSaveResult.Rejected ->
-                    {
-                        notice = "没有保存：" + result.errors.joinToString("；") { it.message }
-                        if (savePending == 1) when (val previous = desk.loadPreferences()) {
-                            is SeatPreferencesLoad.Loaded -> {
-                                enabled = previous.preferences.enabled
-                                candidates = previous.preferences.resolvedCandidates()
-                                period = previous.preferences.studyPeriod ?: StudyPeriod.DEFAULT
-                            }
-                            SeatPreferencesLoad.Missing -> { enabled = false; candidates = emptyList(); period = StudyPeriod.DEFAULT }
-                            is SeatPreferencesLoad.Corrupt -> corrupt = previous.reason
+                when (val result = preferenceWrites.withLock { desk.savePreferences(prefs) }) {
+                    SeatPreferencesSaveResult.Saved -> {
+                        if (syncSchedule) {
+                            enabled = nextEnabled
+                            notice = if (nextEnabled) "自动预约已开启：" + desk.nextOpeningHint() else "自动预约已关闭"
+                            syncAuto()
+                            exactAlarmGranted = exactAlarm()
                         }
                     }
-            }
+                    is SeatPreferencesSaveResult.Rejected -> {
+                            notice = "没有保存：" + result.errors.joinToString("；") { it.message }
+                            if (savePending == 1) when (val previous = desk.loadPreferences()) {
+                                is SeatPreferencesLoad.Loaded -> {
+                                    enabled = previous.preferences.enabled
+                                    candidates = previous.preferences.resolvedCandidates()
+                                    period = previous.preferences.studyPeriod ?: StudyPeriod.DEFAULT
+                                }
+                                SeatPreferencesLoad.Missing -> { enabled = false; candidates = emptyList(); period = StudyPeriod.DEFAULT }
+                                is SeatPreferencesLoad.Corrupt -> corrupt = previous.reason
+                            }
+                        }
+                }
             } finally { savePending-- }
         }
     }
@@ -344,7 +343,8 @@ internal fun SeatFinderContent(
             todayOutcome = null; selectedResult = null
             notice = "从学校页面返回，请在学习通「我的预约」核对是否约上。"
             scope.launch {
-                desk.refreshOfficialAttendance(target.date)
+                try { desk.refreshOfficialAttendance(target.date) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { notice = "学校状态暂时无法核对，请到学习通查看。" }
                 loadRecords()
                 onBookingsChanged()
             }
@@ -392,7 +392,7 @@ internal fun SeatFinderContent(
     LaunchedEffect(todayAreaIds, todayStartMinute, todayEndMinute, useNow, liveNow.toLocalDate(), snappedNow, sessionTick) {
         queryRevision++; todayLoading = false; todayOutcome = null; selectedResult = null
     }
-    LaunchedEffect(candidates, period, SeatRules.nextOpeningTargetDate(liveNow)) { reservationOutcome = null }
+    LaunchedEffect(candidates, period, NextSeatPlan.at(liveNow).target) { reservationOutcome = null }
 
     fun runTodayQuery() {
         if (todayLoading) return
@@ -439,13 +439,13 @@ internal fun SeatFinderContent(
         }
         reservationLoading = true
         scope.launch {
-            val date = SeatRules.nextOpeningTargetDate(clock())
+            val date = NextSeatPlan.at(clock()).target
             val sourceCandidates = candidates
             val sourcePeriod = period
             val outcome = try { desk.planReservation(date, sourcePeriod, sourceCandidates) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { SeatReservationQueryOutcome.QueryFailed("暂时无法查询，请重试") }
-            if (sourceCandidates != candidates || sourcePeriod != period || date != SeatRules.nextOpeningTargetDate(clock())) {
+            if (sourceCandidates != candidates || sourcePeriod != period || date != NextSeatPlan.at(clock()).target) {
                 reservationLoading = false; return@launch
             }
             reservationOutcome = outcome
@@ -607,6 +607,9 @@ internal fun SeatFinderContent(
                             }
                         },
                         onLocate = { presented?.let(::locate) },
+                        backup = result?.let { seats -> (seats.full.asSequence() + seats.partial.asSequence())
+                            .firstOrNull { it.key != presented?.key && it.segments.isNotEmpty() } },
+                        onBackup = { backup -> selectedResult = backup; panel = FinderPanel.REVIEW },
                         onOthers = if (todayOutcome != null && state !in setOf(FinderState.CONNECT, FinderState.LATER))
                             ({ panel = FinderPanel.RESULTS }) else null,
                     )

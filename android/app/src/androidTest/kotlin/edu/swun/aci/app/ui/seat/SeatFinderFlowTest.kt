@@ -118,6 +118,7 @@ class SeatFinderFlowTest {
         show(desk)
         compose.onNodeWithText("找五区推荐座位").performClick()
         compose.onNodeWithText("002").assertDoesNotExist()
+        compose.onNodeWithText("备用 · 002 号").assertIsDisplayed()
         screenshot("today-many")
         compose.onNodeWithText("其他座位").performClick()
         compose.onNodeWithText("首推 · 同座全程").assertIsDisplayed()

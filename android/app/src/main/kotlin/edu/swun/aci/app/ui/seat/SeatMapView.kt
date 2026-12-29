@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -58,7 +60,7 @@ enum class SeatMapMode { TODAY, TOMORROW }
  * 原生 Compose 选座地图：按实测中心点等比绘制，支持单指拖动、双指缩放、点击选座、
  * 放大后显示三位座号与全局顺位、回全图与搜索定位。
  *
- * 总览（座格小于 20px）点击先放大，不直接选座，避免误触。
+ * 总览（座格小于 20dp）点击先放大，不直接选座，避免误触。
  */
 @Composable
 fun SeatMapView(
@@ -69,6 +71,7 @@ fun SeatMapView(
     focusedKey: SeatKey?,
     focusTick: Int,
     onSeatTap: (SeatKey) -> Unit,
+    todayMapCaption: String = "灰点为座位位置 · 未查余座",
     modifier: Modifier = Modifier,
     topInset: Dp = 0.dp,
     bottomInset: Dp = 0.dp,
@@ -145,6 +148,10 @@ fun SeatMapView(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .semantics {
+                    contentDescription = "${area.shortName}座位图，${area.capacity}席。" +
+                        if (mode == SeatMapMode.TODAY) todayMapCaption else "可通过找座号添加候选。"
+                }
                 .background(AppColors.Card)
                 .pointerInput(area.id) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
@@ -217,7 +224,7 @@ fun SeatMapView(
             val seatPx = area.seatSize * scale
             val side = max(2.8f, seatPx * 0.78f)
             val corner = side * 0.28f
-            val showLabel = seatPx >= 17f
+            val showLabel = seatPx >= 20.dp.toPx()
             val labelStyle = TextStyle(
                 color = AppColors.Ink2,
                 fontSize = (side * 0.44f).toSp(),
@@ -246,11 +253,11 @@ fun SeatMapView(
                     mode == SeatMapMode.TODAY -> when (todayKind) {
                         TodayCandidateKind.FULL -> AppColors.Ok
                         TodayCandidateKind.PARTIAL -> AppColors.Warn
-                        TodayCandidateKind.LATER -> AppColors.Ink4.copy(alpha = 0.7f)
-                        null -> AppColors.Ink5.copy(alpha = 0.45f)
+                        TodayCandidateKind.LATER -> AppColors.Live
+                        null -> AppColors.Ink3.copy(alpha = 0.70f)
                     }
                     rank != null -> AppColors.Primary
-                    else -> AppColors.Ink5.copy(alpha = 0.45f)
+                    else -> AppColors.Ink3.copy(alpha = 0.70f)
                 }
                 drawRoundRect(
                     color = color,
@@ -278,7 +285,7 @@ fun SeatMapView(
                         topLeft = Offset(sx - measured.size.width / 2f, sy - measured.size.height / 2f),
                     )
                 }
-                if (mode == SeatMapMode.TOMORROW && rank != null && seatPx >= 12f) {
+                if (mode == SeatMapMode.TOMORROW && rank != null && seatPx >= 16.dp.toPx()) {
                     val badgeRadius = max(4.5f, side * 0.34f)
                     val badgeCenter = Offset(sx + side * 0.42f, sy - side * 0.42f)
                     drawCircle(color = AppColors.Ok, radius = badgeRadius, center = badgeCenter)
@@ -317,8 +324,7 @@ fun SeatMapView(
         val pickable = scale > 0f && area.seatSize * scale >= pickSizePx
         Text(
             text = when {
-                mode == SeatMapMode.TODAY && pickable -> "点座位查看今日连续可坐时间"
-                mode == SeatMapMode.TODAY -> "双指放大看座号"
+                mode == SeatMapMode.TODAY -> todayMapCaption
                 pickable -> "可点选 · 点击座号加入或移除全局顺位"
                 else -> "点图放大，再点座号加入候选"
             },

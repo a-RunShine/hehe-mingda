@@ -447,6 +447,12 @@ internal fun SeatFinderContent(
                 area = activeArea,
                 mode = if (mode == SeatMode.TODAY) SeatMapMode.TODAY else SeatMapMode.TOMORROW,
                 preferredRanks = preferredRanks, todayKinds = todayKinds, focusedKey = focusedKey, focusTick = focusTick,
+                todayMapCaption = when {
+                    result == null -> "灰点为座位位置 · 未查余座"
+                    result.unknownAreas.any { it.areaId == activeArea.id } -> "本区状态未知 · 灰点不代表已占"
+                    activeArea.id !in result.knownAreas -> "仅看位置 · 本次未查此区"
+                    else -> "绿 全程  ·  橙 连续  ·  蓝 稍后"
+                },
                 onSeatTap = { key ->
                     focusedKey = key
                     focusTick++

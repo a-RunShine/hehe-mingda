@@ -110,7 +110,7 @@ internal val SegmentStatus.isPending: Boolean
         this == SegmentStatus.RESERVED_UNVERIFIED
 
 internal val SegmentStatus.isTerminal: Boolean
-    get() = this == SegmentStatus.RESERVED ||
+    get() = this == SegmentStatus.RESERVED || this == SegmentStatus.CANCELLED ||
         this == SegmentStatus.FAILED ||
         this == SegmentStatus.UNCOVERED
 

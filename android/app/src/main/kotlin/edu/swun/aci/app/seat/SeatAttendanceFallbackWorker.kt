@@ -26,8 +26,8 @@ class SeatAttendanceFallbackWorker(
 
     override suspend fun doWork(): Result {
         val appContext = applicationContext
-        val now = LocalDateTime.now()
-        val zoneId = ZoneId.systemDefault()
+        val now = LocalDateTime.now(edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE)
+        val zoneId = edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE
         RecentRunLogStore.append(appContext, "座位到点兜底任务开始（WorkManager）")
         val snapshot = SeatRuntime.attendanceSnapshot(appContext, now)
         val next: SeatAttendanceAction? = if (snapshot.corrupted) {
@@ -71,7 +71,7 @@ class SeatAttendanceFallbackWorker(
                 runCatching {
                     SeatRuntime.syncAttendanceSchedule(
                         context = appContext,
-                        now = LocalDateTime.now(),
+                        now = LocalDateTime.now(edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE),
                         zoneId = zoneId,
                         suppressOpenWindow = decision == SeatAttendanceSchedulePolicy.WakeDecision.StartNow,
                     )

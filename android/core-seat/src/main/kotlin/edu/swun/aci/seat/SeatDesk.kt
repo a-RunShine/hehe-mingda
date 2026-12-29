@@ -133,12 +133,20 @@ interface SeatDesk {
      */
     suspend fun loadTodayResult(): SeatTodayResult
 
+    suspend fun loadResultFor(date: LocalDate): SeatTodayResult = when (val latest = loadTodayResult()) {
+        is SeatTodayResult.Present -> if (latest.record.date == date) latest else SeatTodayResult.Missing
+        else -> latest
+    }
+
     /**
      * 今日附近（昨天 / 今天 / 明天账本）所有已预约连续组的签到 / 签退状态与下一次自动动作提示。
      *
      * 纯只读投影，规则（合并、窗口、状态文案）全部在 `:core-seat`；页面只渲染。
      */
     suspend fun loadAttendanceStatus(): SeatAttendanceStatus
+
+    /** 用户回到官方页面之后只读核验，不从预约或设备时钟推断到场。 */
+    suspend fun refreshOfficialAttendance(date: LocalDate) = Unit
 }
 
 /**
@@ -182,6 +190,12 @@ class DefaultSeatDesk(
 
     override fun nextOpeningHint(): String = SeatRules.nextOpeningHint(clock())
 
+    override suspend fun loadResultFor(date: LocalDate): SeatTodayResult = when (val load = ledger.load(date)) {
+        is SeatLedgerLoad.Loaded -> SeatTodayResult.Present(load.record)
+        is SeatLedgerLoad.Corrupt -> SeatTodayResult.Corrupt(load.reason)
+        SeatLedgerLoad.Missing -> SeatTodayResult.Missing
+    }
+
     override suspend fun loadTodayResult(): SeatTodayResult {
         val today = clock().toLocalDate()
         var latest: SeatLedgerRecord? = null
@@ -216,6 +230,10 @@ class DefaultSeatDesk(
         }
         val groups = SeatAttendancePlanner.project(segments, attendance, clock())
         return if (groups.isEmpty()) SeatAttendanceStatus.Missing else SeatAttendanceStatus.Present(groups)
+    }
+
+    override suspend fun refreshOfficialAttendance(date: LocalDate) {
+        OfficialSeatAttendance(readPort, ledger) { }.refresh(clock(), date)
     }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {

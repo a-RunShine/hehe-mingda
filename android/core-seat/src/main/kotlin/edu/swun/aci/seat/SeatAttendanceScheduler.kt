@@ -111,7 +111,14 @@ data class SeatAttendanceGroupView(
     val nextActionText: String?,
     val needsAttention: Boolean,
     val roomId: Int? = null,
-)
+) {
+    val checkInReferenceWindow: MinuteWindow get() = attendanceReferenceWindow(startMinute)
+    val checkOutReferenceWindow: MinuteWindow get() = attendanceReferenceWindow(endMinute)
+}
+
+internal fun attendanceReferenceWindow(minute: Int) =
+    MinuteWindow(minute - SeatRules.FLEX_WINDOW_MINUTES, minute + SeatRules.FLEX_WINDOW_MINUTES)
+
 
 /** 签到 / 签退终态判定：已签、待核验、失败、错过都算终态，不重复排到点任务。 */
 val CheckInStatus.isAttendanceTerminal: Boolean
@@ -205,6 +212,14 @@ object SeatAttendancePlanner {
     ): SeatAttendanceRecord? = records.lastOrNull { it.roomId != null && it.matches(group) }
         ?: records.lastOrNull { legacy ->
             legacy.roomId == null && legacy.matches(group) && groups.count { legacy.matches(it) } == 1
+        }?.let { legacy ->
+            // Old versions sometimes saved success despite a failed list verification. Never promote that to official evidence.
+            legacy.copy(
+                checkInStatus = if (legacy.checkInStatus == CheckInStatus.CHECKED_IN && !legacy.checkInDetail.isNullOrBlank())
+                    CheckInStatus.CHECKED_IN_UNVERIFIED else legacy.checkInStatus,
+                checkOutStatus = if (legacy.checkOutStatus == CheckOutStatus.CHECKED_OUT && !legacy.checkOutDetail.isNullOrBlank())
+                    CheckOutStatus.CHECKED_OUT_UNVERIFIED else legacy.checkOutStatus,
+            )
         }
 
     /** 下一次需要执行的签到 / 签退动作；没有待执行动作（无预约、全部终态、窗口都过期）返回 null。 */
@@ -403,8 +418,8 @@ object SeatAttendancePlanner {
         checkOut == CheckOutStatus.MISSED -> "已错过签退"
         checkOut == CheckOutStatus.CHECKED_OUT_UNVERIFIED -> "签退结果待核验"
         checkIn == CheckInStatus.CHECKED_IN -> "已签到"
-        checkIn == CheckInStatus.WINDOW_OPEN -> "签到窗口开放"
-        checkOut == CheckOutStatus.WINDOW_OPEN -> "签退窗口开放"
+        checkIn == CheckInStatus.WINDOW_OPEN -> "已到本机签到提醒时间"
+        checkOut == CheckOutStatus.WINDOW_OPEN -> "已到本机签退提醒时间"
         else -> "待履约"
     }
 

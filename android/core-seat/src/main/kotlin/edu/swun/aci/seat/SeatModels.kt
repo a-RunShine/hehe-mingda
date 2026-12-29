@@ -257,6 +257,7 @@ enum class SegmentStatus(val label: String) {
     SUBMITTING("提交中"),
     RESERVED_UNVERIFIED("已预约待核验"),
     RESERVED("已预约"),
+    CANCELLED("校方已取消"),
     FAILED("失败"),
     UNCOVERED("未覆盖"),
 }

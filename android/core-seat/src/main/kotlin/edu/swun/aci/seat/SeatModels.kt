@@ -386,6 +386,8 @@ sealed interface AreaDayAvailability {
         val openMinute: Int = SeatRules.DEFAULT_OPEN_MINUTE,
         val closeMinute: Int = SeatRules.DEFAULT_CLOSE_MINUTE,
         val fetchedAt: java.time.LocalDateTime? = null,
+        /** Entire-room pauses in the official ordinary half-hour mode (not individual reservations). */
+        val roomUnavailable: List<MinuteRange> = emptyList(),
     ) : AreaDayAvailability {
         val area: SeatArea get() = SeatAreas.require(areaId)
 
@@ -396,6 +398,7 @@ sealed interface AreaDayAvailability {
             if (seatNum in unusableSeats) return false
             if (endMinute <= startMinute) return false
             if (startMinute < openMinute || endMinute > closeMinute) return false
+            if (roomUnavailable.any { it.startMinute < endMinute && it.endMinute > startMinute }) return false
             val used = seatUsed[seatNum] ?: return true
             return used.none { it.startMinute < endMinute && it.endMinute > startMinute }
         }

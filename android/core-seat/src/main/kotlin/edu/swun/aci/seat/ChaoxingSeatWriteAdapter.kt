@@ -108,7 +108,7 @@ internal object ChaoxingSeatPageParser {
         val officialModule = Regex("""(?is)\brequire\s*\(\s*\[[^\]]*['"]submit/third/seat_select_third(?:\.js)?['"]""")
         if (scripts.none { officialScript.containsMatchIn(it.value) || officialModule.containsMatchIn(it.value) }) return null
         val inputs = hiddenInputs(html)
-        val salt = inputs["submit_enc"]?.takeIf { it.isNotBlank() } ?: return null
+        val salt = thirdSalt(html) ?: return null
         fun declared(name: String): List<String>? {
             val literals = scriptLiteralAssignments(scripts.map { it.groupValues[1] }, name) ?: return null
             return (literals + listOfNotNull(inputs[name])).distinct()
@@ -123,6 +123,34 @@ internal object ChaoxingSeatPageParser {
         if (fids.size > 1) return null
         val fid = fids.singleOrNull() ?: ""
         return ThirdContext(salt, dept, fid)
+    }
+
+    /**
+     * The actual third-page form has a hidden input with id=submit_enc and no name.
+     * Accept that precise field (or the earlier named shape) only if unique and
+     * nonempty; conflicting identifiers/values never establish a signing salt.
+     */
+    private fun thirdSalt(html: String): String? {
+        var salt: String? = null
+        for (tag in inputTag.findAll(html)) {
+            val attrs = tagAttributes(tag.value)
+            if (attrs == null) {
+                if (tag.value.contains("submit_enc")) return null
+                continue
+            }
+            val id = attrs["id"]
+            val name = attrs["name"]
+            if (id != "submit_enc" && name != "submit_enc") continue
+            if ((id != null && id != "submit_enc") || (name != null && name != "submit_enc")) return null
+            val type = attrs["type"]
+            if ((name == null && !type.equals("hidden", ignoreCase = true)) ||
+                (type != null && !type.equals("hidden", ignoreCase = true))
+            ) return null
+            val value = attrs["value"]?.takeIf { it.isNotBlank() } ?: return null
+            if (salt != null) return null
+            salt = value
+        }
+        return salt
     }
 
     /**

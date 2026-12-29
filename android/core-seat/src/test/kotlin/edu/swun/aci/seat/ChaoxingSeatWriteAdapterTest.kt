@@ -390,6 +390,38 @@ class ChaoxingSeatWriteAdapterTest {
     }
 
     @Test
+    fun `已证实官方第三页的唯一id隐藏签名盐没有name时仍按原值签名`() = runTest {
+        val page = officialThirdPage.replace(
+            "name=\"submit_enc\"", "id=\"submit_enc\" type=\"hidden\"",
+        )
+        val transport = thirdFlow(html = page)
+        assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl, submitUrl), transport.requests.map { it.url })
+        val body = transport.requests.last().body.orEmpty()
+        val fields = mapOf(
+            "deptIdEnc" to "", "roomId" to "12611", "day" to "2026-12-29", "startTime" to "08:00",
+            "endTime" to "14:00", "seatNum" to "001", "captcha" to "", "wyToken" to "",
+        )
+        assertTrue(body.contains("enc=" + ChaoxingSeatSignature.enc(fields, "synthetic-page-salt")))
+    }
+
+    @Test
+    fun `第三页签名盐缺失为空重复冲突或id非隐藏字段一律停止`() = runTest {
+        val pages = listOf(
+            officialThirdPage + """<input id="submit_enc" type="hidden" value="synthetic-page-salt">""",
+            officialThirdPage.replace("name=\"submit_enc\"", "id=\"submit_enc\" name=\"other\" type=\"hidden\""),
+            officialThirdPage.replace("name=\"submit_enc\"", "id=\"submit_enc\" type=\"text\""),
+            officialThirdPage.replace("name=\"submit_enc\"", "id=\"submit_enc\" type=\"hidden\"")
+                .replace("value=\"synthetic-page-salt\"", "value=\"\""),
+        )
+        for (page in pages) {
+            val transport = thirdFlow(html = page)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+        }
+    }
+
+    @Test
     fun `官方返回支付跳转不能被当作已经预约成功`() = runTest {
         val transport = thirdFlow(submitted = SeatHttpResponse(200, """{"success":true,"data":{"payUrl":"https://example.invalid/pay","seatReserve":{}}}"""))
         assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)

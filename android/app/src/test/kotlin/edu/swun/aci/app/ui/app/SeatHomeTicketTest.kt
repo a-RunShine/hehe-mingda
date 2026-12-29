@@ -36,8 +36,8 @@ class SeatHomeTicketTest {
         assertTrue(projectSeatHomeSummary(date, SeatLedgerLoad.Corrupt("test"), before)!!.items.isEmpty())
     }
 
-    @Test fun contiguousSegmentsHaveOneTicketAndBookingDoesNotMeanCheckedIn() {
-        val record = ledger(segment(600, 660), segment(660, 720))
+    @Test fun contiguousPartsOfTheSameOfficialOrderHaveOneTicketAndStillNeedAttendance() {
+        val record = ledger(segment(600, 660).copy(reserveId = "fixture-A"), segment(660, 720).copy(reserveId = "fixture-A"))
         val ticket = project(record)!!.items.single()
         assertEquals("007", ticket.seat)
         assertEquals(room.name, ticket.areaName)
@@ -46,6 +46,18 @@ class SeatHomeTicketTest {
         assertNotEquals("已签到", ticket.attendance)
         assertTrue(ticket.instruction.contains("签到"))
         assertTrue(projectSeatHomeSummary(date, SeatLedgerLoad.Loaded(record), before.minusDays(1))!!.dateText.startsWith("明天"))
+    }
+
+    @Test fun consecutiveDistinctOrMissingOrderIdsNeverShareAttendance() {
+        for ((idA, idB) in listOf("fixture-A" to "fixture-B", null to null)) {
+            val record = ledger(segment(600, 660).copy(reserveId = idA), segment(660, 720).copy(reserveId = idB))
+                .copy(attendance = listOf(SeatAttendanceRecord(date, "007", 600, 660,
+                    checkInStatus = CheckInStatus.CHECKED_IN, roomId = room.id)))
+            val tickets = project(record)!!.items
+            assertEquals(listOf("10:00–11:00", "11:00–12:00"), tickets.map { it.timeRange })
+            assertEquals("已签到", tickets.first().attendance)
+            assertNotEquals(SeatHomeTone.DONE, tickets.last().tone)
+        }
     }
 
     @Test fun verifiedAndUnverifiedAttendanceNeverLookAlike() {

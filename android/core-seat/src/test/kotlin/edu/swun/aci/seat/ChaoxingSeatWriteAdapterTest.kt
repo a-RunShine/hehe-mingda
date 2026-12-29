@@ -300,7 +300,7 @@ class ChaoxingSeatWriteAdapterTest {
 
     private val inertValidatorTitle =
         """<div class="number_validator_pop" v-show="captchaShow">
-            <div class="number_validator_top"><span>{{ ${'$'}t('安全验证') }}</span></div>
+            <div class="number_validator_top">{{ ${'$'}t('安全验证') }}<span class="close" @click="captchaShow = false"></span></div>
             <img v-bind:src="captchaUrl">
             </div>"""
 
@@ -321,6 +321,16 @@ class ChaoxingSeatWriteAdapterTest {
     }
 
     @Test
+    fun `已确认同一初始隐藏标题在空关闭按钮之后同样只过滤静态标题`() = runTest {
+        val fragment = """<div class="number_validator_pop" v-show="captchaShow">
+            <div class="number_validator_top"><span class="close" @click="captchaShow = false"></span>安全验证</div>
+            </div>"""
+        val transport = thirdFlow(html = officialThirdPage + fragment)
+        assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl, submitUrl), transport.requests.map { it.url })
+    }
+
+    @Test
     fun `只有经验证的隐藏标题例外而活动未知或其它安全提示仍拒绝提交`() = runTest {
         val badTitles = listOf(
             inertValidatorTitle.replace("v-show=\"captchaShow\"", ""),
@@ -329,6 +339,9 @@ class ChaoxingSeatWriteAdapterTest {
             inertValidatorTitle.replace("v-show=\"captchaShow\"", "v-if=\"captchaShow\""),
             inertValidatorTitle.replace("number_validator_pop", "other_pop"),
             inertValidatorTitle.replace("number_validator_top", "other_top"),
+            inertValidatorTitle.replace("class=\"close\" @click=\"captchaShow = false\"", "class=\"close\""),
+            inertValidatorTitle.replace("</span>", "actual challenge</span>"),
+            inertValidatorTitle.replace("class=\"number_validator_top\"", "class=\"number_validator_top\" title=\"extra\""),
             inertValidatorTitle.replace("安全验证", "请完成安全验证"),
             inertValidatorTitle + "<div>请完成验证</div>",
             inertValidatorTitle.replace("<img v-bind:src=\"captchaUrl\">", "<img v-bind:src=\"captchaUrl\"><div>安全验证失败</div>"),

@@ -201,7 +201,7 @@ internal object ChaoxingSeatPageParser {
 
     /**
      * The ordinary third-page Vue client has one initially hidden static title:
-     * number_validator_pop v-show=captchaShow > number_validator_top > span.
+     * number_validator_pop v-show=captchaShow > number_validator_top direct title + empty close span.
      * Public script initialises captchaShow=false and only changes it after the
      * official loadCaptcha call; rendered real page independently confirmed this
      * exact label is not visible. Only remove its single inert title from the
@@ -217,26 +217,32 @@ internal object ChaoxingSeatPageParser {
             .replace(Regex("""(?is)<style\b[^>]*>.*?</style\s*>"""), "")
         val div = """<div\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
         val span = """<span\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
-        val title = Regex("""(?is)($div)(\s*)($div)(\s*)($span)([^<>]*)(</span\s*>)(\s*)(</div\s*>)""")
+        val title = Regex("""(?is)($div)(\s*)($div)([^<>]*)($span)([^<>]*)(</span\s*>)([^<>]*)(</div\s*>)""")
         val matches = title.findAll(markup).filter { match ->
             val parent = tagAttributes(match.groupValues[1]) ?: return@filter false
             val child = tagAttributes(match.groupValues[3]) ?: return@filter false
             val spanAttrs = tagAttributes(match.groupValues[5]) ?: return@filter false
-            if (parent["class"]?.trim() != "number_validator_pop" || parent["v-show"] != "captchaShow" ||
-                child["class"]?.trim() != "number_validator_top" ||
-                listOf("v-if", "v-else-if", ":class", "v-bind:class", ":style", "v-bind:style", "style")
-                    .any { it in parent || it in child } ||
-                child.containsKey("v-show") ||
+            if (parent.keys != setOf("class", "v-show") ||
+                parent["class"]?.trim() != "number_validator_pop" || parent["v-show"] != "captchaShow" ||
+                child.keys != setOf("class") || child["class"]?.trim() != "number_validator_top" ||
+                spanAttrs.keys != setOf("class", "click") ||
+                spanAttrs["class"].isNullOrBlank() || spanAttrs["click"].isNullOrBlank() ||
+                match.groupValues[6].isNotBlank() ||
                 Regex("""\bv-else(?:\s|=|>)""").containsMatchIn(match.groupValues[1] + match.groupValues[3])
             ) return@filter false
-            val content = match.groupValues[6].trim()
-            val translated = Regex("""\${'$'}t\s*\(\s*(['"])安全验证\1\s*\)""")
+            // The independently rendered page has a direct title text node and an
+            // empty span close control, not text inside the span itself.
+            val before = match.groupValues[4].trim()
+            val after = match.groupValues[8].trim()
+            val content = when {
+                before.isEmpty() -> after
+                after.isEmpty() -> before
+                else -> return@filter false
+            }
             val staticText = content == "安全验证" ||
                 (content.startsWith("{{") && content.endsWith("}}") &&
-                    translated.matches(content.removePrefix("{{").removeSuffix("}}").trim()))
-            val expression = listOfNotNull(spanAttrs["v-text"], spanAttrs["v-html"]).singleOrNull()
-            val staticAttr = content.isEmpty() && expression != null && translated.matches(expression.trim())
-            (staticText || staticAttr) && match.value.split("安全验证").size == 2
+                    Regex("""(['"])安全验证\1""").containsMatchIn(content))
+            staticText && match.value.split("安全验证").size == 2
         }.toList()
         if (matches.size != 1) return markup
         val match = matches.single()

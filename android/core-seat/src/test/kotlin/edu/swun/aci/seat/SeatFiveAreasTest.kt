@@ -111,6 +111,56 @@ class SeatFiveAreasTest {
     }
 
     @Test
+    fun `早关的收藏座位归入从起点连续_首推真正覆盖全程的区域`() {
+        val early = area("north-1f-zhulao", emptyMap()).copy(closeMinute = 16 * 60)
+        val allDay = area("north-2f-arc", emptyMap())
+        val favorite = SeatKey(early.roomId, "001")
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(
+                date, endMinute = 18 * 60, startMinute = 8 * 60,
+                areaIds = listOf(early.areaId, allDay.areaId), favoriteKeys = setOf(favorite),
+            ),
+            listOf(early, allDay),
+        )
+        assertEquals(SeatKey(allDay.roomId, "001"), result.full.first().key)
+        assertTrue(result.full.none { it.key.roomId == early.roomId })
+        val candidate = result.partial.first { it.key == favorite }
+        assertEquals("08:00–16:00", candidate.timeRangeText)
+        assertTrue(candidate.segments.all { it.endMinute <= 16 * 60 })
+    }
+
+    @Test
+    fun `晚开的收藏座位只在稍后空闲组_首推真正覆盖全程的区域`() {
+        val opensLater = area("north-1f-zhulao", emptyMap()).copy(openMinute = 9 * 60)
+        val allDay = area("north-2f-arc", emptyMap())
+        val favorite = SeatKey(opensLater.roomId, "001")
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(
+                date, endMinute = 18 * 60, startMinute = 8 * 60,
+                areaIds = listOf(opensLater.areaId, allDay.areaId), favoriteKeys = setOf(favorite),
+            ),
+            listOf(opensLater, allDay),
+        )
+        assertEquals(SeatKey(allDay.roomId, "001"), result.full.first().key)
+        assertTrue((result.full + result.partial).none { it.key.roomId == opensLater.roomId })
+        val candidate = result.later.first { it.key == favorite }
+        assertEquals("09:00–18:00", candidate.timeRangeText)
+        assertTrue(candidate.segments.all { it.startMinute >= 9 * 60 })
+    }
+
+    @Test
+    fun `非整半小时开闭馆只推荐完整预约格`() {
+        val room = area("north-1f-zhulao", emptyMap()).copy(openMinute = 8 * 60 + 10, closeMinute = 10 * 60 + 20)
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(date, endMinute = 12 * 60, startMinute = 8 * 60, areaIds = listOf(room.areaId)),
+            listOf(room),
+        )
+        assertTrue(result.full.isEmpty())
+        assertTrue(result.partial.isEmpty())
+        assertEquals("08:30–10:00", result.later.first().timeRangeText)
+    }
+
+    @Test
     fun `首尾相接边界不冲突_起点被占另列稍后空闲且不拼接`() {
         val arc = area(
             "north-2f-arc",

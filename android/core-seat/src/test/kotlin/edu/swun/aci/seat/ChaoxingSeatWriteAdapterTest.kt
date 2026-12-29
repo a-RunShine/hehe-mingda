@@ -159,6 +159,101 @@ class ChaoxingSeatWriteAdapterTest {
         assertEquals(SeatWriteResult.Ok(null), adapter(noSeatReserveId).reserve(segment))
     }
 
+    private val thirdPage = "https://office.chaoxing.com/front/third/apps/seat/select?id=12611&day=2026-12-29&backLevel=2"
+
+    @Test
+    fun `官方选座302同站跳转第三方页面后使用最终Referer与已确认提交参数`() = runTest {
+        val transport = Recorder { request ->
+            when {
+                request.url == selectUrl -> SeatHttpResponse(302, location = thirdPage)
+                request.url == thirdPage -> SeatHttpResponse(200, signedPage)
+                request.method == "POST" && request.url == "https://office.chaoxing.com/data/apps/seat/submit" ->
+                    SeatHttpResponse(200, """{"success":true,"id":"R-test"}""")
+                else -> SeatHttpResponse(404)
+            }
+        }
+        assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
+        assertEquals(listOf("GET", "GET", "POST"), transport.requests.map { it.method })
+        assertEquals(thirdPage, transport.requests.last().headers["Referer"])
+        assertTrue(transport.requests.last().body.orEmpty().contains("roomId=12611"))
+        assertTrue(transport.requests.last().body.orEmpty().contains("day=2026-12-29"))
+    }
+
+    @Test
+    fun `相对同站白名单选座跳转可以跟随而动态校验参数缺失须进官方页面`() = runTest {
+        val transport = Recorder { request ->
+            when (request.url) {
+                selectUrl -> SeatHttpResponse(302, location = "/front/third/apps/seat/select?day=2026-12-29&backLevel=2&id=12611")
+                "https://office.chaoxing.com/front/third/apps/seat/select?day=2026-12-29&backLevel=2&id=12611" ->
+                    SeatHttpResponse(200, """<html><body><input name="submit_enc" value="synthetic"><script>var deptIdEnc = '';</script></body></html>""")
+                else -> error("不应发预约请求")
+            }
+        }
+        val result = adapter(transport).reserve(segment)
+        assertTrue(result is SeatWriteResult.NeedsHuman)
+        assertTrue((result as SeatWriteResult.NeedsHuman).message.contains("官方页面"))
+        assertEquals(listOf("GET", "GET"), transport.requests.map { it.method })
+    }
+
+    @Test
+    fun `同站跳转也不能改变用户确认的阅览室日期或路径并不得携带新增参数`() = runTest {
+        val unsafe = listOf(
+            thirdPage.replace("https://", "http://"),
+            thirdPage.replace("office.chaoxing.com", "example.invalid"),
+            thirdPage.replace("office.chaoxing.com", "office.chaoxing.com:444"),
+            thirdPage.replace("office.chaoxing.com", "other@office.chaoxing.com"),
+            thirdPage.replace("/front/third/apps/seat/select", "/data/apps/seat/submit"),
+            thirdPage.replace("id=12611", "id=11107"),
+            thirdPage.replace("2026-12-29", "2026-12-30"),
+            thirdPage.replace("backLevel=2", "backLevel=1"),
+            thirdPage + "&unknown=1",
+            thirdPage + "&id=12611",
+            thirdPage + "#fragment",
+            thirdPage.substringBefore('?'),
+        )
+        for (location in unsafe) {
+            val transport = Recorder { SeatHttpResponse(302, location = location) }
+            assertFalse(adapter(transport).reserve(segment) is SeatWriteResult.Ok)
+            assertEquals(1, transport.requests.size)
+        }
+    }
+
+    @Test
+    fun `选座页循环重定向停止且不访问提交地址`() = runTest {
+        val transport = Recorder { request ->
+            when (request.url) {
+                selectUrl -> SeatHttpResponse(302, location = thirdPage)
+                thirdPage -> SeatHttpResponse(302, location = selectUrl)
+                else -> error("不应发预约请求")
+            }
+        }
+        assertFalse(adapter(transport).reserve(segment) is SeatWriteResult.Ok)
+        assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+    }
+
+    @Test
+    fun `跳转后即便签名字段存在也不能绕过官方安全提示且不提交`() = runTest {
+        val transport = Recorder { request ->
+            when (request.url) {
+                selectUrl -> SeatHttpResponse(302, location = thirdPage)
+                thirdPage -> SeatHttpResponse(200, signedPage + "<div>请完成安全验证</div>")
+                else -> error("不应发预约请求")
+            }
+        }
+        assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+        assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+    }
+
+    @Test
+    fun `实际提交响应重定向无论目标为何都不得再次发请求`() = runTest {
+        val transport = Recorder { request ->
+            if (request.url == selectUrl) SeatHttpResponse(200, signedPage)
+            else SeatHttpResponse(302, location = thirdPage)
+        }
+        assertFalse(adapter(transport).reserve(segment) is SeatWriteResult.Ok)
+        assertEquals(listOf("GET", "POST"), transport.requests.map { it.method })
+    }
+
     @Test
     fun `无法识别的选座页明确返回业务错误且不乱发提交请求`() = runTest {
         val transport = Recorder { SeatHttpResponse(200, "<html><body>选座页已改版</body></html>") }

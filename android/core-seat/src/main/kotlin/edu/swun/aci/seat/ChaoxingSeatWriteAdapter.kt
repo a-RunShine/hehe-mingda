@@ -41,6 +41,9 @@ sealed interface SeatSubmitPageFormat {
         val pageToken: String? = null,
     ) : SeatSubmitPageFormat
 
+    /** Selected official page needs dynamic context or security interaction; never guess its fields. */
+    data class RequiresOfficialInteraction(val reason: String) : SeatSubmitPageFormat
+
     data class Unrecognized(val reason: String) : SeatSubmitPageFormat
 }
 
@@ -59,7 +62,11 @@ internal object ChaoxingSeatPageParser {
             val wyToken = inputs["wyToken"].orEmpty().ifBlank { jsValue(html, "wyToken").orEmpty() }
             val deptIdEnc = inputs["deptIdEnc"].orEmpty().ifBlank { jsValue(html, "deptIdEnc").orEmpty() }
             if (wyToken.isBlank() || deptIdEnc.isBlank()) {
-                return SeatSubmitPageFormat.Unrecognized("新版选座页缺少 wyToken 或 deptIdEnc")
+                // The official page obtains wyToken from a dynamic security configuration.
+                // An absent field does not establish that verification is disabled.
+                return SeatSubmitPageFormat.RequiresOfficialInteraction(
+                    "新版选座页提交参数或安全状态无法核实，请进入官方页面继续预约（未发送预约请求）",
+                )
             }
             return SeatSubmitPageFormat.Signed(
                 salt = submitEnc,
@@ -187,25 +194,48 @@ class ChaoxingSeatWriteAdapter(
         if (cookieHeader().isNullOrBlank()) {
             return SeatWriteResult.SessionExpired("还没有登录超星，请先完成学校统一认证")
         }
-        val selectUrl = selectPageUrl(segment.room.id, segment.date)
-        val pageResponse = http.execute(
-            SeatHttpRequest(
-                method = "GET",
-                url = selectUrl,
-                headers = commonHeaders(referer = null),
-            ),
-        )
-        log("seat select status=${pageResponse.statusCode}")
-        val pageFailure = pageSelectFailure(pageResponse)
-        if (pageFailure != null) return pageFailure
-        val riskOnPage = ChaoxingRiskPageCheck.reason(pageResponse.body)
-        if (riskOnPage != null) return SeatWriteResult.NeedsHuman(null, riskOnPage)
+        var selectUrl = selectPageUrl(segment.room.id, segment.date)
+        var selectReferer: String? = null
+        val visitedPaths = mutableSetOf(SELECT_PATH)
+        // Only GET navigation to the observed official select path may redirect.
+        // Actual reserve/cancel/attendance responses never use this loop.
+        while (true) {
+            val pageResponse = http.execute(
+                SeatHttpRequest(
+                    method = "GET",
+                    url = selectUrl,
+                    headers = commonHeaders(referer = selectReferer),
+                ),
+            )
+            log("seat select status=${pageResponse.statusCode}")
+            if (pageResponse.statusCode in SELECT_REDIRECT_CODES) {
+                val target = safeSelectRedirect(selectUrl, pageResponse.location, segment)
+                if (target != null) {
+                    if (!visitedPaths.add(target.rawPath)) {
+                        return SeatWriteResult.BusinessError(null, "官方选座页导航发生循环，未发送预约请求")
+                    }
+                    selectReferer = selectUrl
+                    selectUrl = target.toString()
+                    continue
+                }
+            }
+            val pageFailure = pageSelectFailure(pageResponse)
+            if (pageFailure != null) return pageFailure
+            if (ChaoxingRiskPageCheck.reason(pageResponse.body) != null) {
+                // A template may contain security strings even before verification is requested.
+                // That is not proof of a real challenge, nor proof that it may be skipped.
+                return SeatWriteResult.NeedsHuman(
+                    null, "官方选座页面的安全状态需要人工确认，请进入官方页面继续预约（未发送预约请求）",
+                )
+            }
 
-        return when (val format = ChaoxingSeatPageParser.parse(pageResponse.body)) {
-            is SeatSubmitPageFormat.Unrecognized ->
-                SeatWriteResult.BusinessError(null, "选座页无法识别提交格式：" + format.reason)
-            is SeatSubmitPageFormat.Legacy -> submitLegacy(segment, format, selectUrl)
-            is SeatSubmitPageFormat.Signed -> submitSigned(segment, format, selectUrl)
+            return when (val format = ChaoxingSeatPageParser.parse(pageResponse.body)) {
+                is SeatSubmitPageFormat.RequiresOfficialInteraction -> SeatWriteResult.NeedsHuman(null, format.reason)
+                is SeatSubmitPageFormat.Unrecognized ->
+                    SeatWriteResult.BusinessError(null, "选座页无法识别提交格式：" + format.reason)
+                is SeatSubmitPageFormat.Legacy -> submitLegacy(segment, format, selectUrl)
+                is SeatSubmitPageFormat.Signed -> submitSigned(segment, format, selectUrl)
+            }
         }
     }
 
@@ -338,6 +368,31 @@ class ChaoxingSeatWriteAdapter(
         return classifyWriteResponse(response)
     }
 
+    /** Validate the actual observed HTTPS navigation to the third-app select page.
+     * Both paths have exactly the same confirmed room/date/backLevel values. No
+     * write endpoint, extra query, cross-origin Cookie transfer, or loop is allowed.
+     */
+    private fun safeSelectRedirect(current: String, location: String?, segment: ReservationSegment): URI? {
+        val raw = location?.takeIf { it.isNotBlank() } ?: return null
+        val target = runCatching { URI(current).resolve(URI(raw)) }.getOrNull() ?: return null
+        if (!target.scheme.equals("https", ignoreCase = true) ||
+            !target.host.equals("office.chaoxing.com", ignoreCase = true) ||
+            target.port !in setOf(-1, 443) ||
+            target.rawUserInfo != null || target.rawFragment != null ||
+            target.rawPath !in SELECT_PATHS
+        ) return null
+        val fields = target.rawQuery?.split('&') ?: return null
+        val expected = mapOf("id" to segment.room.id.toString(), "day" to segment.date.toString(), "backLevel" to "2")
+        if (fields.size != expected.size) return null
+        val params = linkedMapOf<String, String>()
+        for (field in fields) {
+            val pair = field.split('=', limit = 2)
+            if (pair.size != 2 || params.put(pair[0], pair[1]) != null) return null
+        }
+        if (params != expected) return null
+        return target
+    }
+
     private fun pageSelectFailure(response: SeatHttpResponse): SeatWriteResult? {
         if (response.statusCode == 0) {
             return SeatWriteResult.TransportFailed("网络连接失败，请检查网络后重试")
@@ -445,6 +500,9 @@ class ChaoxingSeatWriteAdapter(
 
     companion object {
         private const val BASE = "https://office.chaoxing.com"
+        private const val SELECT_PATH = "/front/apps/seat/select"
+        private val SELECT_PATHS = setOf(SELECT_PATH, "/front/third/apps/seat/select")
+        private val SELECT_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val SIGN_PATH = "/data/apps/seat/sign?id="
         private const val SIGNBACK_PATH = "/data/apps/seat/signback?id="
         private const val USER_AGENT =

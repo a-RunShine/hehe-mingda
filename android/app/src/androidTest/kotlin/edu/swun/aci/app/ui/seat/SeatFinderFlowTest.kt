@@ -11,6 +11,8 @@ import android.graphics.Bitmap
 import java.io.File
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import kotlinx.coroutines.CompletableDeferred
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import edu.swun.aci.app.parity.ParityAppFrame
@@ -27,8 +29,11 @@ import org.junit.runner.RunWith
 class SeatFinderFlowTest {
     @get:Rule val compose = createComposeRule()
     private val fixed = LocalDateTime.of(2027, 1, 7, 10, 0)
-    private class Desk(val unknown: Boolean = false, val many: Boolean = false, val failWrite: Boolean = false) : SeatDesk {
+    private class Desk(val unknown: Boolean = false, val many: Boolean = false, val failWrite: Boolean = false,
+        val waitForWrite: CompletableDeferred<Unit>? = null, val confirmWrite: Boolean = false) : SeatDesk {
         var writes = 0
+        var confirmations = 0
+        var records: SeatTodayResult = SeatTodayResult.Missing
         var query: TodayQueryRequest? = null
         override suspend fun loadPreferences() = SeatPreferencesLoad.Missing
         override suspend fun savePreferences(preferences: SeatPreferences) = SeatPreferencesSaveResult.Saved
@@ -39,13 +44,20 @@ class SeatFinderFlowTest {
         override suspend fun planReservation(date: LocalDate, studyPeriod: StudyPeriod, candidates: List<SeatKey>) = error("unexpected preview")
         override suspend fun submitConfirmedPlan(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
             writes++
+            waitForWrite?.await()
+            if (confirmWrite) {
+                val reserved = plan.copy(segments = plan.segments.map { it.copy(status = SegmentStatus.RESERVED) })
+                records = SeatTodayResult.Present(SeatLedgerRecord(plan.date, plan.room, plan.seat, plan.studyPeriod,
+                    segments = reserved.segments, status = SeatLedgerRunStatus.SUCCESS, updatedAt = now))
+                return BookingRunOutcome.Planned(plan.date, reserved)
+            }
             return if (failWrite) BookingRunOutcome.Planned(plan.date, plan.copy(
                 segments = plan.segments.map { it.copy(status = SegmentStatus.FAILED, failureReason = "模拟：选座页发生了意外跳转") }))
             else BookingRunOutcome.NeedsHuman("测试模拟：没有提交")
         }
         override fun nextOpeningHint() = "今晚 18:00"
         override fun loginEntryUrl() = error("a fixture must never open the network")
-        override suspend fun loadTodayResult() = SeatTodayResult.Missing
+        override suspend fun loadTodayResult() = records
         override suspend fun loadAttendanceStatus() = SeatAttendanceStatus.Missing
         override suspend fun queryToday(request: TodayQueryRequest): SeatTodayQueryOutcome {
             query = request
@@ -62,10 +74,11 @@ class SeatFinderFlowTest {
                 partial,emptyList(),emptyList(),SeatAreas.ALL.map { it.id },0,4))
         }
     }
-    private fun show(desk: Desk) {
+    private fun show(desk: Desk, initialReservations: Boolean = false) {
         compose.setContent {
             ParityAppFrame { Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                SeatFinderContent(desk = desk, clock = { fixed })
+                SeatFinderContent(desk = desk, clock = { fixed }, initialReservations = initialReservations,
+                    onConfirmedBookings = { desk.confirmations++ })
             } }
         }
     }
@@ -80,7 +93,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("10:00–14:00 · 连续 4小时").assertIsDisplayed()
         compose.runOnIdle { assertEquals(SeatAreas.ALL.map { it.id }, desk.query?.areaIds); assertEquals(0, desk.writes) }
         compose.onNodeWithText("在图上看 ›").performClick()
-        compose.onNodeWithText("地图已定位").assertIsDisplayed()
+        compose.onNodeWithText("收起地图").assertIsDisplayed()
         compose.onNodeWithContentDescription("已定位 001 号。", substring = true).assertIsDisplayed()
         screenshot("map-located")
         compose.onNodeWithText("预约此座").performClick()
@@ -104,7 +117,7 @@ class SeatFinderFlowTest {
         val desk = Desk(many = true)
         show(desk)
         compose.onNodeWithText("找五区推荐座位").performClick()
-        compose.onNodeWithText("备用 ·", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("002").assertDoesNotExist()
         screenshot("today-many")
         compose.onNodeWithText("其他座位").performClick()
         compose.onNodeWithText("首推 · 同座全程").assertIsDisplayed()
@@ -131,8 +144,8 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("收起地图").performClick()
         compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
         compose.onNodeWithText("明天预约").performClick()
-        compose.onNodeWithText("每日 18:00 自动预约 · 未开启").assertIsDisplayed()
-        compose.onNodeWithText("候选顺位 · 0 席").assertIsDisplayed()
+        compose.onNodeWithText("每天 18:00 自动预约").assertIsDisplayed()
+        compose.onNodeWithText("先选一个座位", substring = true).assertExists()
         screenshot("tomorrow")
         compose.runOnIdle { assertEquals(0, desk.writes) }
     }
@@ -143,10 +156,42 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("找五区推荐座位").performClick()
         compose.onNodeWithText("预约此座").performClick()
         compose.onNodeWithText("确认预约").performClick()
-        compose.onNodeWithText("模拟：选座页发生了意外跳转", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("在学校官方页面继续").assertIsDisplayed()
+        compose.onNodeWithText("模拟：选座页发生了意外跳转", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("打开学校页面").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, desk.writes) }
         screenshot("explicit-failure")
+    }
+
+    @Test fun oneConfirmationChangesTheHomeIntoAReceiptBeforeUpdatingAttendance() {
+        val release = CompletableDeferred<Unit>()
+        val desk = Desk(waitForWrite = release, confirmWrite = true)
+        show(desk)
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("预约此座").performClick()
+        compose.onNodeWithText("确认预约").performClick()
+        compose.onNodeWithText("正在提交预约").assertIsDisplayed()
+        compose.onNodeWithText("确认预约").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, desk.writes); assertEquals(0, desk.confirmations); release.complete(Unit) }
+        compose.onNodeWithText("预约成功").assertIsDisplayed()
+        compose.onNodeWithText("找五区推荐座位").assertDoesNotExist()
+        compose.onNodeWithText("已签到").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, desk.writes); assertEquals(1, desk.confirmations) }
+        screenshot("confirmed-receipt")
+    }
+
+    @Test fun reopeningFromHomeUsesTheStoredReceiptWithNoBookingWrite() {
+        val desk = Desk()
+        val key = SeatKey(SeatAreas.ALL.last().roomId, "039")
+        val day = fixed.toLocalDate()
+        desk.records = SeatTodayResult.Present(SeatLedgerRecord(day, key.area.room, key.seatNum,
+            StudyPeriod(600, 840), segments = listOf(ReservationSegment(day, key.area.room, key.seatNum, 600, 840,
+                status = SegmentStatus.RESERVED)), status = SeatLedgerRunStatus.SUCCESS, updatedAt = fixed))
+        show(desk, initialReservations = true)
+        compose.onNodeWithText("预约详情").assertIsDisplayed()
+        compose.onNodeWithText("预约成功").assertIsDisplayed()
+        compose.onNodeWithText("明天 1/8").performClick()
+        compose.onNodeWithText("这一天没有本机预约记录", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, desk.writes); assertNull(desk.query) }
     }
 
     private fun screenshot(name: String) {

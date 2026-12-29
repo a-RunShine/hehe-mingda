@@ -496,7 +496,7 @@ internal fun SeatFinderContent(
     val sessionNeeded = todayOutcome is SeatTodayQueryOutcome.SessionRequired ||
         session?.state in setOf(SeatSessionState.EXPIRED, SeatSessionState.NOT_LOGGED_IN)
     val message = when (val q = todayOutcome) {
-        is SeatTodayQueryOutcome.Failed -> "查询失败，没有把未知座位算作空位"
+        is SeatTodayQueryOutcome.Failed -> "暂时查不到实时余座"
         is SeatTodayQueryOutcome.SessionRequired -> if (q.state == SeatSessionState.EXPIRED) "超星登录已过期" else "连接学校图书馆，即可查实时余座"
         is SeatTodayQueryOutcome.CorruptPreferences -> "座位偏好需要修复"
         is SeatTodayQueryOutcome.Evaluated -> when {
@@ -575,6 +575,7 @@ internal fun SeatFinderContent(
                         detail = when (state) {
                             FinderState.CHOSEN -> if (result?.unknownAreas?.isNotEmpty() == true) "${result.unknownAreas.size} 个区域未查到，未计入推荐" else null
                             FinderState.CONNECT -> "使用校园账号登录后，就能查实时余座。"
+                            FinderState.RETRY -> "未查到的座位不算空位。可以重查，或查看失败原因。"
                             FinderState.CLOSED -> "可以先为下次开放选好座位。"
                             FinderState.FULL -> "每人同时最多 4 笔，实际笔数以学校记录为准。"
                             FinderState.LATER -> "当前没有合适的连续空位，稍后还有 ${result?.later?.size} 席可选。"
@@ -928,26 +929,29 @@ private fun TodayDrawerContent(
 ) {
     if (focusedResult != null) {
         val result = (outcome as? SeatTodayQueryOutcome.Evaluated)?.result
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppColors.PrimarySoft)
-            .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("确认预约 · ${focusedResult.key.display}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.Ink)
-            Text("${focusedResult.timeRangeText} · ${finderDuration(focusedResult.durationMinutes)}" +
-                if (focusedResult.kind == TodayCandidateKind.LATER) "（稍后空闲）" else "",
-                color = AppColors.Ink2, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AppColors.Card)
+            .padding(horizontal = 15.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("确认预约 · ${focusedResult.key.display}", fontSize = 16.sp, lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold, color = AppColors.Ink)
+            result?.date?.let {
+                Text("今天 · ${it.monthValue}月${it.dayOfMonth}日", color = AppColors.Ink2, fontSize = 13.sp)
+            }
+            Text(focusedResult.timeRangeText, fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = AppColors.Ink)
+            Text("${finderDuration(focusedResult.durationMinutes)} · ${focusedResult.kind.label}", color = AppColors.Ink2, fontSize = 13.sp)
             if (focusedResult.segments.size > 1) {
-                Text("同一个座位，将分 ${focusedResult.segments.size} 段提交", color = AppColors.Ink2, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("同一座位，分 ${focusedResult.segments.size} 笔预约", color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 focusedResult.segments.forEachIndexed { i, segment ->
-                    Text("${i + 1}. ${segment.timeRangeText}", color = AppColors.Ink, fontSize = 13.sp)
+                    Text("第 ${i + 1} 笔   ${segment.timeRangeText}", color = AppColors.Ink2, fontSize = 14.sp)
                 }
             }
             focusedResult.uncovered.forEach { gap ->
-                Text("未覆盖 ${gap.timeRangeText}：${gap.reason.label}", color = AppColors.WarnInk, fontSize = 12.sp)
+                Text("未覆盖 ${gap.timeRangeText}：${gap.reason.label}", color = AppColors.WarnInk, fontSize = 13.sp)
             }
-            Text(result?.let { "本机估算剩余 ${it.remainingQuota} 笔；提交前核对学校已有预约、座位与时段。" }
-                ?: "提交前会复查座位、时段与冲突。", color = AppColors.Ink3, fontSize = 12.sp)
         }
+        Text("确认后向学校提交。到馆签到是另一步。", color = AppColors.Ink2, fontSize = 13.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!submitting) FinderLink("取消", onClick = onCancel)
+            if (!submitting) FinderLink("返回", onClick = onCancel)
             FinderButton(if (submitting) "正在提交…" else "确认预约", Modifier.weight(1f),
                 !submitting && focusedResult.segments.isNotEmpty()) { onSubmit(focusedResult) }
         }
@@ -963,7 +967,7 @@ private fun TodayDrawerContent(
         )
         is SeatTodayQueryOutcome.SessionRequired -> ErrorCard(
             title = if (outcome.state == SeatSessionState.EXPIRED) "超星登录已过期" else "还没有登录超星",
-            message = (outcome.detail ?: "请先完成学校统一认证") + "。请返回地图，点「用校园账号连接图书馆」。",
+            message = (outcome.detail ?: "请先完成学校统一认证") + "。返回今天找座即可重新连接。",
         )
         is SeatTodayQueryOutcome.CorruptPreferences -> ErrorCard("偏好文件损坏", outcome.reason)
         is SeatTodayQueryOutcome.Failed -> ErrorCard("查询失败", outcome.message)

@@ -12,6 +12,9 @@ import java.io.File
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import kotlinx.coroutines.CompletableDeferred
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -106,7 +109,7 @@ class SeatFinderFlowTest {
         val desk = Desk(unknown = true)
         show(desk)
         compose.onNodeWithText("找五区推荐座位").performClick()
-        compose.onNodeWithText("查询失败，没有把未知座位算作空位").assertIsDisplayed()
+        compose.onNodeWithText("暂时查不到实时余座").assertIsDisplayed()
         compose.onNodeWithText("预约此座").assertDoesNotExist()
         compose.onNodeWithText("查询详情").performClick()
         compose.onNodeWithText("离线测试").assertExists()
@@ -189,7 +192,7 @@ class SeatFinderFlowTest {
                 status = SegmentStatus.RESERVED)), status = SeatLedgerRunStatus.SUCCESS, updatedAt = fixed))
         show(desk, initialReservations = true)
         compose.onNodeWithText("预约详情").assertIsDisplayed()
-        compose.onNodeWithText("预约成功").assertIsDisplayed()
+        compose.onNode(hasText("预约成功") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("明天 1/8").performClick()
         compose.onNodeWithText("这一天没有本机预约记录", substring = true).assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, desk.writes); assertNull(desk.query) }

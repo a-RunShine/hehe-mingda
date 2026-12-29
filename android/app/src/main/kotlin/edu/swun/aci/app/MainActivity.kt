@@ -2001,9 +2001,7 @@ class MainActivity : ComponentActivity() {
             wakeLeadMinutes = configState.wakeLeadMinutes,
             unmatchedLocations = semesterUnmatchedLocations(),
             signFailures = signFailuresState, signFailuresLoaded = signFailuresLoaded,
-            seatSummaries = edu.swun.aci.app.seat.rememberSeatHomeSummaries(
-                applicationContext, active = loggedIn && lifecycleStarted, revision = seatSummaryTick,
-            ),
+            seatSummaries = edu.swun.aci.app.seat.rememberSeatHomeSummaries(applicationContext, loggedIn && lifecycleStarted, seatSummaryTick),
         )
         val ui = edu.swun.aci.app.ui.app.AppUiState(
                 onboarded = onboardedState,
@@ -2523,11 +2521,7 @@ class MainActivity : ComponentActivity() {
             NotifyScreen.SETTINGS -> {
                 mainTab = edu.swun.aci.app.ui.app.MainTab.ME
                 overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = when (target.section) {
-                    edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_RECEIPTS_SECTION -> MeSub.SEAT_RECEIPTS
-                    edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_DEEP_LINK_SECTION -> MeSub.SEAT
-                    else -> MeSub.GUARD
-                }
+                pendingMeSub = edu.swun.aci.app.ui.seat.SeatRoutes.fromNotification(target.section) ?: MeSub.GUARD
             }
             NotifyScreen.ROOMS -> {
                 mainTab = edu.swun.aci.app.ui.app.MainTab.ME
@@ -2554,11 +2548,7 @@ class MainActivity : ComponentActivity() {
         statusText = when (target.screen) {
             NotifyScreen.LOGIN -> "来自通知：请到登录页核对账号。"
             NotifyScreen.PERMISSIONS -> "来自通知：请检查权限。"
-            NotifyScreen.SETTINGS -> when (target.section) {
-                edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_RECEIPTS_SECTION -> "来自通知：我的图书馆预约。"
-                edu.swun.aci.app.seat.AndroidSeatNotifier.SEAT_DEEP_LINK_SECTION -> "来自通知：图书馆座位。"
-                else -> "来自通知：请检查自动值守。"
-            }
+            NotifyScreen.SETTINGS -> edu.swun.aci.app.ui.seat.SeatRoutes.description(target.section) ?: "来自通知：请检查自动值守。"
             NotifyScreen.ROOMS -> ServiceRuntimeLogic.roomPickerPrompt(target.roomName ?: "未知教室")
             NotifyScreen.TODAY -> "来自通知：今日值守状态已刷新。"
             NotifyScreen.SIGN_FAILURES -> "来自通知：签到失败列表。"
@@ -3161,11 +3151,7 @@ class MainActivity : ComponentActivity() {
     ) {
         when (sub) {
             MeSub.GUARD -> GuardSubContent(debugBuild = debugBuild)
-            MeSub.SEAT, MeSub.SEAT_RECEIPTS -> edu.swun.aci.app.ui.seat.SeatSubContent(
-                initialReservations = sub == MeSub.SEAT_RECEIPTS,
-                onSessionChanged = { seatStatusState = edu.swun.aci.app.seat.SeatSessionHooks.onSessionState(it) },
-                onBookingsChanged = { seatSummaryTick++ },
-            )
+            MeSub.SEAT, MeSub.SEAT_RECEIPTS -> edu.swun.aci.app.ui.seat.SeatRoutes.Page(sub, { seatStatusState = it }, { seatSummaryTick++ })
             MeSub.ACCOUNT -> AccountStatusSubContent(ui)
             MeSub.PERMS -> PermsSubContent()
             MeSub.SIM -> SimSubContent()

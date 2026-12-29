@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.seat.SeatRoutes
 import edu.swun.aci.app.seat.AndroidSeatNotifier
 import edu.swun.aci.app.seat.SeatNotificationMapping
 import edu.swun.aci.seat.CheckInStatus
@@ -99,7 +100,9 @@ class SeatHomeTicketTest {
             SeatNotificationKind.ATTENDANCE_SUCCESS, SeatNotificationKind.ATTENDANCE_MISSED).forEach {
             assertEquals(AndroidSeatNotifier.SEAT_RECEIPTS_SECTION, SeatNotificationMapping.sectionFor(it))
             assertEquals("查看我的预约", SeatNotificationMapping.actionFor(it))
+            assertEquals(MeSub.SEAT_RECEIPTS, SeatRoutes.fromNotification(SeatNotificationMapping.sectionFor(it)))
         }
+        assertNull(SeatRoutes.fromNotification("permissions"))
         assertEquals(AndroidSeatNotifier.SEAT_DEEP_LINK_SECTION,
             SeatNotificationMapping.sectionFor(SeatNotificationKind.PREFERENCES_CORRUPT))
     }

@@ -34,6 +34,8 @@ internal enum class ReceiptTone { NEUTRAL, LIVE, OK, NOTICE, ERROR }
 internal enum class ReceiptKind(val title: String, val tone: ReceiptTone, val blocksResubmit: Boolean = true) {
     SUBMITTING("正在提交预约", ReceiptTone.LIVE),
     CONFIRMED("预约成功", ReceiptTone.OK),
+    CANCELLED("预约已取消", ReceiptTone.NEUTRAL, false),
+    NO_ACTIVE("没有仍有效的预约", ReceiptTone.NEUTRAL, false),
     PARTIAL("部分预约成功", ReceiptTone.NOTICE),
     UNVERIFIED("预约结果待核验", ReceiptTone.NOTICE),
     NEEDS_HUMAN("需要人工核对", ReceiptTone.NOTICE),
@@ -97,8 +99,22 @@ internal fun bookingReceipt(
                     requested.endMinute == segment.endMinute
             } }
     }
+    val returnedPlan = (outcome as? BookingRunOutcome.Planned)?.plan
+    val persisted = record?.toPlan()
+    val sameReservation = returnedPlan != null && persisted != null &&
+        returnedPlan.date == persisted.date && returnedPlan.room.id == persisted.room.id &&
+        returnedPlan.seat == persisted.seat && returnedPlan.studyPeriod == persisted.studyPeriod &&
+        returnedPlan.segments.size == persisted.segments.size &&
+        returnedPlan.segments.zip(persisted.segments).all { (result, saved) ->
+            result.date == saved.date && result.room.id == saved.room.id && result.seat == saved.seat &&
+                result.startMinute == saved.startMinute && result.endMinute == saved.endMinute &&
+                (result.reserveId.isNullOrBlank() || result.reserveId == saved.reserveId) &&
+                (result.status != SegmentStatus.RESERVED || saved.status in setOf(SegmentStatus.RESERVED, SegmentStatus.CANCELLED))
+        } && (returnedPlan.segments.any { !it.reserveId.isNullOrBlank() } ||
+            (attemptStartedAt != null && !record.updatedAt.isBefore(attemptStartedAt)))
     val evidence = when {
         submitting -> null
+        sameReservation -> persisted
         outcome is BookingRunOutcome.Planned -> outcome.plan
         interruptedRecord != null -> interruptedRecord.toPlan()
         historical -> plan
@@ -106,6 +122,7 @@ internal fun bookingReceipt(
     }
     val segments = evidence?.segments.orEmpty()
     val confirmed = segments.count { it.status == SegmentStatus.RESERVED }
+    val cancelled = segments.count { it.status == SegmentStatus.CANCELLED }
     val unknown = segments.count { it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED }
     val allFailed = segments.isNotEmpty() && segments.all { it.status == SegmentStatus.FAILED || it.status == SegmentStatus.UNCOVERED }
     val kind = when {
@@ -120,7 +137,9 @@ internal fun bookingReceipt(
         historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN && confirmed == 0 -> ReceiptKind.NEEDS_HUMAN
         confirmed > 0 && confirmed == segments.size && evidence?.uncovered.isNullOrEmpty() -> ReceiptKind.CONFIRMED
         confirmed > 0 -> ReceiptKind.PARTIAL
+        cancelled > 0 && cancelled == segments.size -> ReceiptKind.CANCELLED
         unknown > 0 -> ReceiptKind.UNVERIFIED
+        cancelled > 0 && segments.all { it.status in setOf(SegmentStatus.CANCELLED, SegmentStatus.FAILED, SegmentStatus.UNCOVERED) } -> ReceiptKind.NO_ACTIVE
         historical && record?.status == SeatLedgerRunStatus.NO_SEAT -> ReceiptKind.NO_SEAT
         allFailed -> ReceiptKind.FAILED
         else -> ReceiptKind.UNVERIFIED
@@ -128,9 +147,13 @@ internal fun bookingReceipt(
     val summary = when (kind) {
         ReceiptKind.SUBMITTING -> "正在等待学校返回结果，请勿重复提交。"
         ReceiptKind.CONFIRMED -> ""
+        ReceiptKind.CANCELLED -> "学校记录已确认取消，无需为已取消的时段签到。"
+        ReceiptKind.NO_ACTIVE -> "部分时段已取消，其他时段未约成。"
         ReceiptKind.PARTIAL -> "${confirmed} 段已确认" + when {
             interruptedRecord != null || (historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN) ->
                 "，其余时段需到学习通核对，请勿重复预约。"
+            cancelled > 0 && unknown > 0 -> "，${cancelled} 段已取消；另有 ${unknown} 段待核对。"
+            cancelled > 0 -> "，${cancelled} 段已取消。"
             unknown > 0 -> "，${unknown} 段待核验。请先核对，不要重复预约。"
             segments.any { it.status == SegmentStatus.PLANNED } -> "，其余待确认。"
             else -> "，其余时段未约到。"
@@ -152,6 +175,7 @@ internal fun bookingReceipt(
             segments.forEach { segment ->
                 val (label, tone) = when (segment.status) {
                     SegmentStatus.RESERVED -> "已确认" to ReceiptTone.OK
+                    SegmentStatus.CANCELLED -> "已取消" to ReceiptTone.NEUTRAL
                     SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING -> "待核验" to ReceiptTone.NOTICE
                     SegmentStatus.PLANNED -> "未确认" to ReceiptTone.NEUTRAL
                     SegmentStatus.FAILED -> "失败" to ReceiptTone.ERROR
@@ -165,7 +189,7 @@ internal fun bookingReceipt(
             }
             evidence?.uncovered.orEmpty().forEach { gap ->
                 if (segments.none { it.startMinute == gap.startMinute && it.endMinute == gap.endMinute &&
-                        (it.status == SegmentStatus.FAILED || it.status == SegmentStatus.UNCOVERED) }) {
+                        it.status in setOf(SegmentStatus.FAILED, SegmentStatus.UNCOVERED, SegmentStatus.CANCELLED) }) {
                     add(gap.startMinute to ReceiptSlot(gap.timeRangeText, "未覆盖", ReceiptTone.NEUTRAL, gap.reason.label))
                 }
             }
@@ -176,10 +200,13 @@ internal fun bookingReceipt(
         confirmed == 0 -> emptyList()
         attendance is SeatAttendanceStatus.Corrupt -> listOf(ReceiptAttendanceRow("", "签到记录无法读取",
             "到馆后在学校页面核对签到状态。", ReceiptTone.NOTICE))
-        record != null && record.toPlan() == evidence ->
+        record != null && (historical || sameReservation || interruptedRecord != null) && record.toPlan() == evidence ->
             // Project this receipt's ledger, not yesterday's or another room's identically numbered seat.
             SeatAttendancePlanner.project(record.segments, record.attendance, now).map(::attendanceReceiptRow)
-        else -> listOf(ReceiptAttendanceRow("", "签到状态待核对", "只确认了预约；到馆后按校方要求签到。", ReceiptTone.NEUTRAL))
+        else -> SeatAttendancePlanner.project(segments, emptyList(), now).map { view ->
+            ReceiptAttendanceRow(view.timeRangeText, "签到状态待核对",
+                "${referenceWindow(view, checkIn = true)}。只确认了预约，到馆后按校方提示办理。", ReceiptTone.NEUTRAL)
+        }
     }
     return SeatBookingReceiptUi(kind, date, date?.let { dateLabel(it, now.toLocalDate()) }, plan?.room?.name,
         plan?.seat?.takeIf(String::isNotBlank), summary, rows, attendanceRows)
@@ -209,7 +236,7 @@ internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttenda
         view.checkInStatus == CheckInStatus.CHECK_IN_FAILED ->
             Triple("签到失败", "请核对学校记录；已到馆但无法办理时请联系馆员。", ReceiptTone.ERROR)
         view.checkInStatus == CheckInStatus.OFFICIAL_ACTION_REQUIRED ->
-            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.LIVE)
+            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.STATUS_UNKNOWN ->
             Triple("签到状态待核对", "尚未核实校方签到状态，请查看学习通，必要时联系馆员。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.MISSED ->
@@ -230,8 +257,7 @@ private val receiptTime = DateTimeFormatter.ofPattern("HH:mm")
 
 private fun referenceWindow(view: SeatAttendanceGroupView, checkIn: Boolean): String {
     // Ask the domain for the window; this receipt does not define the school's policy.
-    val segment = ReservationSegment(view.date, SeatRoom(0, ""), view.seat, view.startMinute, view.endMinute)
-    val window = if (checkIn) AttendanceWindows.checkInWindow(segment) else AttendanceWindows.checkOutWindow(segment)
+    val window = if (checkIn) view.checkInReferenceWindow else view.checkOutReferenceWindow
     fun wallClock(minute: Int): String {
         val at = SeatAttendancePlanner.minuteOfDay(view.date, minute)
         val prefix = if (at.toLocalDate() == view.date) "" else "${at.monthValue}月${at.dayOfMonth}日 "

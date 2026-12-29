@@ -125,4 +125,35 @@ class SeatBookingReceiptTest {
         assertEquals("已签到 · 待签退", row(CheckInStatus.CHECKED_IN, CheckOutStatus.OFFICIAL_ACTION_REQUIRED).title)
         assertEquals("预约已结束", row(CheckInStatus.STATUS_UNKNOWN, CheckOutStatus.CHECKED_OUT).title)
     }
+
+    @Test fun confirmedSchoolCancellationReplacesOldSuccessAndDoesNotPromptCheckIn() {
+        val p = plan(SegmentStatus.RESERVED)
+        val later = p.copy(segments = p.segments.map { it.copy(status = SegmentStatus.CANCELLED) })
+        val refreshed = immediate(p, ledger(later))
+        assertEquals(ReceiptKind.CANCELLED, refreshed.kind)
+        assertEquals("已取消", refreshed.slots.single().label)
+        assertFalse(refreshed.blocksResubmit)
+        assertTrue(refreshed.attendanceRows.isEmpty())
+        assertEquals(refreshed.kind, bookingReceipt(ledger = ledger(later), now = now)?.kind)
+        val unrelated = later.copy(segments = later.segments.map { it.copy(reserveId = "other-confirmation") })
+        assertEquals(ReceiptKind.CONFIRMED, immediate(p, ledger(unrelated)).kind)
+    }
+
+    @Test fun cancelledSegmentCannotEndOrRequestCheckInForTheOtherSegment() {
+        val p = plan(SegmentStatus.CANCELLED, SegmentStatus.RESERVED)
+        val receipt = bookingReceipt(ledger = ledger(p), now = now)!!
+        assertEquals(ReceiptKind.PARTIAL, receipt.kind)
+        assertEquals(listOf("已取消", "已确认"), receipt.slots.map { it.label })
+        assertEquals("11:00–12:00", receipt.attendanceRows.single().range)
+        assertTrue(receipt.summary.contains("1 段已取消"))
+    }
+
+    @Test fun withoutMatchingIdOrFreshTimestampDoNotAttachHistoricalCheckInToNewRequest() {
+        val original = plan(SegmentStatus.RESERVED)
+        val p = original.copy(segments = original.segments.map { it.copy(reserveId = null) })
+        val checked = SeatAttendanceRecord(date, p.seat, 600, 660, checkInStatus = CheckInStatus.CHECKED_IN)
+        val row = immediate(p, ledger(p, listOf(checked))).attendanceRows.single()
+        assertEquals("签到状态待核对", row.title)
+        assertTrue(row.detail.contains("09:40–10:20"))
+    }
 }

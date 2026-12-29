@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -144,6 +145,7 @@ internal fun SeatFinderContent(
     var mode by remember { mutableStateOf(SeatMode.TODAY) }
     var activeAreaId by remember { mutableStateOf("south-2f-b") }
     var focusedKey by remember { mutableStateOf<SeatKey?>(null) }
+    var mapExpanded by remember { mutableStateOf(false) }
     var focusTick by remember { mutableIntStateOf(0) }
     var searchText by remember { mutableStateOf("") }
 
@@ -171,6 +173,7 @@ internal fun SeatFinderContent(
     var selectedResult by remember { mutableStateOf<TodaySeatCandidate?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var lastSubmitMessage by remember { mutableStateOf<String?>(null) }
+    var officialFallback by remember { mutableStateOf<OfficialSeatTarget?>(null) }
 
     // 明天预约状态
     var pendingEnableConfirm by remember { mutableStateOf(false) }
@@ -275,6 +278,29 @@ internal fun SeatFinderContent(
         )
     }
 
+    fun openOfficial(target: OfficialSeatTarget) {
+        if (submitting) return
+        panel = null
+        mapExpanded = false
+        val id = "seat.official"
+        fun refreshAfterOfficial() {
+            sessionTick++
+            officialFallback = null
+            notice = "请以学校预约记录为准，返回后重新查座。"
+            scope.launch {
+                todayResult = desk.loadTodayResult()
+                attendanceStatus = desk.loadAttendanceStatus()
+                onBookingsChanged()
+            }
+        }
+        popups.show(FullScreenRequest(objectId = id, title = "学校官方选座",
+            onClose = ::refreshAfterOfficial,
+            content = { SeatOfficialBookingPage(target) {
+                popups.dismiss(id)
+                refreshAfterOfficial()
+            } }))
+    }
+
     fun logoutChaoxing() {
         scope.launch {
             when (val outcome = desk.signOutChaoxing()) {
@@ -319,6 +345,7 @@ internal fun SeatFinderContent(
         selectedResult = null
         todayOutcome = null
         notice = null
+        officialFallback = null
         scope.launch {
             val now = clock()
             val currentMinute = now.hour * 60 + now.minute
@@ -406,6 +433,12 @@ internal fun SeatFinderContent(
         searchText = ""
         panel = null
     }
+    val mapCaption = when {
+        result == null -> "灰点为座位位置 · 未查余座"
+        result.unknownAreas.any { it.areaId == activeArea.id } -> "本区状态未知 · 灰点不代表已占"
+        activeArea.id !in result.knownAreas -> "仅看位置 · 本次未查此区"
+        else -> "绿 全程  ·  橙 连续  ·  蓝 稍后"
+    }
     val sessionNeeded = todayOutcome is SeatTodayQueryOutcome.SessionRequired
     val message = when (val q = todayOutcome) {
         is SeatTodayQueryOutcome.Failed -> "查询失败，没有把未知座位算作空位"
@@ -425,57 +458,24 @@ internal fun SeatFinderContent(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SeatMode.entries.forEach { item ->
                 FinderPill(item.label, item == mode) {
-                    mode = item; selectedResult = null; focusedKey = null; notice = null
+                    mode = item; selectedResult = null; focusedKey = null; notice = null; mapExpanded = false
                 }
                 Spacer(Modifier.width(4.dp))
             }
             Spacer(Modifier.weight(1f))
             FinderLink("更多") { panel = FinderPanel.SETTINGS }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { panel = FinderPanel.AREA }
-                .padding(vertical = 6.dp, horizontal = 4.dp)) {
-                Text("当前地图 · ${activeArea.floor}", fontSize = 10.sp, color = AppColors.Ink3)
-                Text("${activeArea.shortName}  ▾", color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (mode == SeatMode.TODAY && !mapExpanded) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("从${if (useNow) "现在" else SeatRules.formatMinute(todayStartMinute)}坐到 ${SeatRules.formatMinute(todayEndMinute)}",
+                    fontSize = 14.sp, fontWeight = FontWeight.Medium, color = AppColors.Ink, modifier = Modifier.weight(1f))
+                FinderLink("改时段") { panel = FinderPanel.TIME }
             }
-            FinderLink("找座号") { panel = FinderPanel.SEARCH }
-            FinderLink("时段") { panel = FinderPanel.TIME }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp))
-            .background(AppColors.Raised).border(1.dp, AppColors.Line, RoundedCornerShape(16.dp))) {
-            SeatMapView(
-                area = activeArea,
-                mode = if (mode == SeatMode.TODAY) SeatMapMode.TODAY else SeatMapMode.TOMORROW,
-                preferredRanks = preferredRanks, todayKinds = todayKinds, focusedKey = focusedKey, focusTick = focusTick,
-                todayMapCaption = when {
-                    result == null -> "灰点为座位位置 · 未查余座"
-                    result.unknownAreas.any { it.areaId == activeArea.id } -> "本区状态未知 · 灰点不代表已占"
-                    activeArea.id !in result.knownAreas -> "仅看位置 · 本次未查此区"
-                    else -> "绿 全程  ·  橙 连续  ·  蓝 稍后"
-                },
-                onSeatTap = { key ->
-                    focusedKey = key
-                    focusTick++
-                    if (mode == SeatMode.TODAY) {
-                        val hit = result?.all?.firstOrNull { it.key == key }
-                        selectedResult = hit
-                        notice = if (hit == null) "${key.display} · " +
-                            (if (result == null) "尚未查询实时状态" else "此时段无可推荐结果") else null
-                    } else if (loaded && corrupt == null) {
-                        val next = if (key in candidates) candidates - key else candidates + key
-                        if (updateCandidateList(next)) notice = if (key in next) "已加入第 ${next.indexOf(key) + 1} 顺位 · ${key.display}" else "已移除 ${key.display}"
-                    }
-                },
-                modifier = Modifier.fillMaxSize(), topInset = 24.dp, bottomInset = 46.dp,
-            )
-        }
-        Spacer(Modifier.height(7.dp))
-        if (mode == SeatMode.TODAY) {
             val located = presented != null && focusedKey == presented.key
             if (presented != null && result != null && result.remainingQuota > 0) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppColors.PrimarySoft)
                     .clickable { locate(presented) }.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(if (selectedResult != null) "已定位 · ${presented.kind.label}" else "推荐座位 · ${presented.kind.label}",
+                    Text(if (selectedResult != null && located) "已定位 · ${presented.kind.label}" else "推荐座位 · ${presented.kind.label}",
                         color = AppColors.PrimaryInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(presented.key.display, Modifier.weight(1f), color = AppColors.Ink,
@@ -488,20 +488,38 @@ internal fun SeatFinderContent(
                         color = AppColors.Ink2, fontSize = 12.sp)
                 }
             } else {
-                Text(if (todayLoading) "正在查${scopeLabel}实时余座…" else message ?: if (!validWindow) "当前没有可用的查询时段" else "从${if (useNow) "现在" else SeatRules.formatMinute(todayStartMinute)}坐到 ${SeatRules.formatMinute(todayEndMinute)}",
+                Text(if (todayLoading) "正在查${scopeLabel}实时余座…" else message ?: if (!validWindow) "当前没有可用的查询时段" else "今天坐哪儿？",
                     color = AppColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(if (result?.unknownAreas?.isNotEmpty() == true) "未查到的区域不计入空位" else
                     if (result == null) "不必先挑区域，先找能一直坐的座位。" else "可以改时段，或查看各区结果。",
                     color = AppColors.Ink3, fontSize = 12.sp)
             }
-            if (notice != null) Text(notice.orEmpty(), color = AppColors.Ink2, fontSize = 12.sp)
+            if (notice != null) {
+                val bookingNotice = notice == lastSubmitMessage
+                val tone = when {
+                    bookingNotice && notice.orEmpty().startsWith("预约失败") -> AppColors.BadInk
+                    bookingNotice && notice.orEmpty().startsWith("预约成功") -> AppColors.OkInk
+                    bookingNotice -> AppColors.WarnInk
+                    else -> AppColors.Ink2
+                }
+                Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    if (bookingNotice && notice.orEmpty().startsWith("预约失败")) {
+                        FailureIcon()
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(notice.orEmpty(), color = tone, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                }
+            }
+            if (notice == lastSubmitMessage) officialFallback?.let { target ->
+                FinderLink("在学校官方页面继续") { openOfficial(target) }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (todayOutcome != null && !sessionNeeded) {
-                    FinderLink("全部结果") { panel = FinderPanel.RESULTS }
+                    FinderLink(if (result != null) "其他座位" else "查询详情") { panel = FinderPanel.RESULTS }
+                    if (result != null) FinderLink("重查") { runTodayQuery() }
                 }
                 if (presented != null && result != null && result.remainingQuota > 0 && validWindow) {
-                    FinderLink("重查") { runTodayQuery() }
-                    FinderButton("查看预约方案", Modifier.weight(1f)) { selectedResult = presented; panel = FinderPanel.REVIEW }
+                    FinderButton("预约此座", Modifier.weight(1f)) { selectedResult = presented; panel = FinderPanel.REVIEW }
                 } else {
                     FinderButton(when {
                         todayLoading -> "查询中…"
@@ -513,15 +531,87 @@ internal fun SeatFinderContent(
                     }
                 }
             }
-        } else {
+            val backup = (result?.full.orEmpty() + result?.partial.orEmpty()).firstOrNull { candidate ->
+                presented != null && candidate.key != presented.key && candidate.segments.isNotEmpty()
+            }
+            if (backup != null && presented != null && result != null && result.remainingQuota > 0 && validWindow) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                    selectedResult = backup; selectCandidate(backup.key); panel = FinderPanel.REVIEW
+                }.heightIn(min = 44.dp).padding(horizontal = 4.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("备用 · ${backup.key.display}" + if (backup.timeRangeText != presented.timeRangeText) "  ${backup.timeRangeText}" else "",
+                        Modifier.weight(1f), fontSize = 12.sp, color = AppColors.Ink2)
+                    Text("查看 ›", color = AppColors.PrimaryInk, fontSize = 12.sp)
+                }
+            }
+        }
+        if (mode == SeatMode.TOMORROW && !mapExpanded) {
             Text("候选顺位 · ${candidates.size} 席", color = AppColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(notice ?: "${targetDate.monthValue}月${targetDate.dayOfMonth}日 ${period.startText}–${period.endText} · 自动预约${if (enabled) "已开" else "未开"}",
-                color = AppColors.Ink2, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("${targetDate.monthValue}月${targetDate.dayOfMonth}日 ${period.startText}–${period.endText}",
+                    color = AppColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                FinderLink("改时段") { panel = FinderPanel.TIME }
+            }
+            Text("每日 18:00 自动预约 · ${if (enabled) "已开启" else "未开启"}",
+                color = if (enabled) AppColors.OkInk else AppColors.Ink2, fontSize = 12.sp)
+            if (notice != null) Text(notice.orEmpty(), color = AppColors.Ink2, fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FinderLink("18:00 设置") { panel = FinderPanel.SETTINGS }
                 FinderButton(if (candidates.isEmpty()) "输入座号选座" else "管理全局顺位", Modifier.weight(1f)) {
                     panel = if (candidates.isEmpty()) FinderPanel.SEARCH else FinderPanel.RANK
                 }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { panel = FinderPanel.AREA }
+                .padding(vertical = 6.dp, horizontal = 4.dp)) {
+                Text("当前地图 · ${activeArea.floor}", fontSize = 10.sp, color = AppColors.Ink3)
+                Text("${activeArea.shortName}  ▾", color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+            FinderLink("找座号") { panel = FinderPanel.SEARCH }
+            FinderLink(if (mapExpanded) "收起地图" else "展开地图") { mapExpanded = !mapExpanded }
+        }
+        if (!mapExpanded) Text(if (mode == SeatMode.TODAY) mapCaption else "展开地图或输入座号选座",
+            color = AppColors.Ink3, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+        Box(Modifier.fillMaxWidth().weight(1f, fill = mapExpanded)
+            .then(if (!mapExpanded) Modifier.heightIn(max = 440.dp) else Modifier)
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.Raised).border(1.dp, AppColors.Line, RoundedCornerShape(16.dp))) {
+            SeatMapView(
+                area = activeArea,
+                mode = if (mode == SeatMode.TODAY) SeatMapMode.TODAY else SeatMapMode.TOMORROW,
+                preferredRanks = preferredRanks, todayKinds = todayKinds, focusedKey = focusedKey, focusTick = focusTick,
+                todayMapCaption = mapCaption,
+                onSeatTap = { key ->
+                    focusedKey = key
+                    if (mode == SeatMode.TODAY) {
+                        val hit = result?.all?.firstOrNull { it.key == key }
+                        selectedResult = hit
+                        notice = if (hit == null) "${key.display} · " +
+                            (if (result == null) "尚未查询实时状态" else "此时段无可推荐结果") else null
+                    } else if (loaded && corrupt == null) {
+                        val next = if (key in candidates) candidates - key else candidates + key
+                        if (updateCandidateList(next)) notice = if (key in next) "已加入第 ${next.indexOf(key) + 1} 顺位 · ${key.display}" else "已移除 ${key.display}"
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                topInset = if (mapExpanded) 40.dp else 6.dp,
+                bottomInset = if (mapExpanded) 50.dp else 6.dp,
+                showControls = mapExpanded,
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        if (mapExpanded) {
+            if (mode == SeatMode.TODAY) {
+                val candidate = selectedResult
+                if (candidate != null && result != null && result.remainingQuota > 0 && validWindow) {
+                    Text(candidate.key.display + " · " + candidate.timeRangeText, color = AppColors.Ink, fontSize = 13.sp)
+                    FinderButton("预约此座") { panel = FinderPanel.REVIEW }
+                } else {
+                    Text(notice ?: "点图放大，选择座位；也可收起地图找推荐。",
+                        color = AppColors.Ink2, fontSize = 12.sp)
+                }
+            } else {
+                FinderButton("查看候选顺位（${candidates.size} 席）") { panel = FinderPanel.RANK }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -643,7 +733,13 @@ internal fun SeatFinderContent(
                                         catch (_: Exception) { BookingRunOutcome.NeedsHuman("提交结果未核实，请先核对学校预约记录，不要重复提交") }
                                     lastSubmitMessage = describeBookingOutcome(outcome)
                                     notice = lastSubmitMessage
+                                    // Never prompt another booking when a write may have succeeded.
+                                    officialFallback = (outcome as? BookingRunOutcome.Planned)?.plan?.takeIf { booked ->
+                                        booked.segments.any { it.status == SegmentStatus.FAILED } &&
+                                            booked.segments.none { it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED }
+                                    }?.let { OfficialSeatTarget(candidate.key, result.date) }
                                     submitting = false
+                                    mapExpanded = false
                                     selectedResult = null
                                     todayOutcome = null
                                     panel = null
@@ -654,6 +750,14 @@ internal fun SeatFinderContent(
                             },
                             onCancel = { panel = null },
                             onLocate = ::locate,
+                            onReview = { candidate ->
+                                selectedResult = candidate
+                                selectCandidate(candidate.key)
+                                panel = FinderPanel.REVIEW
+                            },
+                            onOfficial = { candidate ->
+                                todayResultValue?.let { openOfficial(OfficialSeatTarget(candidate.key, it.date)) }
+                            },
                         )
 
                 }
@@ -819,47 +923,35 @@ private fun TodayDrawerContent(
     onSubmit: (TodaySeatCandidate) -> Unit,
     onCancel: () -> Unit,
     onLocate: (TodaySeatCandidate) -> Unit,
+    onReview: (TodaySeatCandidate) -> Unit,
+    onOfficial: (TodaySeatCandidate) -> Unit,
 ) {
     if (focusedResult != null) {
         val result = (outcome as? SeatTodayQueryOutcome.Evaluated)?.result
-        SubCard {
-            SubRow(
-                title = "确认预约 · ${focusedResult.key.display}",
-                subtitle = "${focusedResult.timeRangeText} · ${focusedResult.durationMinutes / 60} 小时 ${focusedResult.durationMinutes % 60} 分钟" +
-                    if (focusedResult.kind == TodayCandidateKind.LATER) "（稍后空闲，断档不拼接）" else "",
-            )
-            focusedResult.segments.forEachIndexed { index, segment ->
-                SubRow(
-                    title = "第 ${index + 1} 段 · ${segment.timeRangeText}",
-                    subtitle = "${segment.durationHoursText} · ${segment.room.name} ${segment.seat} 号",
-                    divider = true,
-                )
-            }
-            if (focusedResult.uncovered.isNotEmpty()) {
-                focusedResult.uncovered.take(4).forEach { gap ->
-                    SubRow(
-                        title = "未覆盖 ${gap.timeRangeText}",
-                        subtitle = gap.reason.label,
-                        subtitleColor = AppColors.WarnInk,
-                        divider = true,
-                    )
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppColors.PrimarySoft)
+            .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("确认预约 · ${focusedResult.key.display}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.Ink)
+            Text("${focusedResult.timeRangeText} · ${finderDuration(focusedResult.durationMinutes)}" +
+                if (focusedResult.kind == TodayCandidateKind.LATER) "（稍后空闲）" else "",
+                color = AppColors.Ink2, fontSize = 13.sp)
+            if (focusedResult.segments.size > 1) {
+                Text("同一个座位，将分 ${focusedResult.segments.size} 段提交", color = AppColors.Ink2, fontSize = 12.sp)
+                focusedResult.segments.forEachIndexed { i, segment ->
+                    Text("${i + 1}. ${segment.timeRangeText}", color = AppColors.Ink, fontSize = 13.sp)
                 }
             }
-            val quotaText = result?.let {
-                "本机记录 ${it.existingReservedCount} 笔，估算剩余 ${it.remainingQuota} 笔；提交前再核对学习通已有预约、座位与时段。"
-            } ?: "提交前会复查座位、时段与冲突。"
-            SubRow(title = "额度与复查", subtitle = quotaText, divider = true)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    enabled = !submitting && focusedResult.segments.isNotEmpty(),
-                    onClick = { onSubmit(focusedResult) },
-                ) { Text(if (submitting) "正在提交…" else "确认预约") }
-                TextButton(enabled = !submitting, onClick = onCancel) { Text("取消") }
+            focusedResult.uncovered.forEach { gap ->
+                Text("未覆盖 ${gap.timeRangeText}：${gap.reason.label}", color = AppColors.WarnInk, fontSize = 12.sp)
             }
+            Text(result?.let { "本机估算剩余 ${it.remainingQuota} 笔；提交前核对学校已有预约、座位与时段。" }
+                ?: "提交前会复查座位、时段与冲突。", color = AppColors.Ink3, fontSize = 12.sp)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!submitting) FinderLink("取消", onClick = onCancel)
+            FinderButton(if (submitting) "正在提交…" else "确认预约", Modifier.weight(1f),
+                !submitting && focusedResult.segments.isNotEmpty()) { onSubmit(focusedResult) }
+        }
+        if (!submitting) FinderLink("在学校官方页面继续") { onOfficial(focusedResult) }
     }
     if (focusedResult != null) return
     when (outcome) {
@@ -882,96 +974,19 @@ private fun TodayDrawerContent(
                 ErrorCard("当前半小时不可预约", nowReason, AppColors.WarnInk)
             }
             if (result.unknownAreas.isNotEmpty()) {
-                SubRow(
-                    title = "未查到的区域（状态未知，不计入空位）",
-                    subtitle = result.unknownAreas.joinToString("、") {
-                        (SeatAreas.byIdOrNull(it.areaId)?.shortName ?: it.areaId) +
-                            "（${it.reason.label}${it.detail?.let { d -> "：$d" } ?: ""}）"
-                    },
-                    subtitleColor = AppColors.WarnInk,
-                )
+                var showUnknown by remember(result) { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("${result.unknownAreas.size} 区状态未知，不计入空位", color = AppColors.WarnInk,
+                        fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    FinderLink(if (showUnknown) "收起" else "详情") { showUnknown = !showUnknown }
+                }
+                if (showUnknown) Text(result.unknownAreas.joinToString("\n") {
+                    (SeatAreas.byIdOrNull(it.areaId)?.shortName ?: it.areaId) +
+                        "（${it.reason.label}${it.detail?.let { d -> "：$d" } ?: ""}）"
+                }, color = AppColors.WarnInk, fontSize = 12.sp)
             }
-            val quotaText = buildString {
-                append("本机估算：已用 ${result.existingReservedCount} 笔，剩余 ${result.remainingQuota} 笔；")
-                append("窗口 ${result.window.startText}–${result.window.endText}")
-                if (result.remainingQuota == 0) append("；本机记录已达上限，请核对学校预约记录")
-            }
-            Text(quotaText, color = AppColors.Ink3, fontSize = 11.5.sp, modifier = Modifier.padding(6.dp))
-            if (result.full.isEmpty() && result.partial.isEmpty() && result.later.isEmpty() && result.unknownAreas.isEmpty()) {
-                Text("该时段没有可用座位。", color = AppColors.Ink3, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
-            }
-            TodayGroup("同座全程", result.full, onLocate, focusedResult)
-            TodayGroup("从起点连续可坐", result.partial, onLocate, focusedResult)
-            TodayGroup("稍后空闲 · 另列（断档不拼接）", result.later, onLocate, focusedResult)
+            TodayRecommendations(result, onLocate = onLocate, onReview = onReview)
         }
-    }
-}
-
-@Composable
-private fun TodayGroup(
-    title: String,
-    list: List<TodaySeatCandidate>,
-    onLocate: (TodaySeatCandidate) -> Unit,
-    focused: TodaySeatCandidate?,
-) {
-    if (list.isEmpty()) return
-    Text(
-        "$title · ${list.size}",
-        color = AppColors.Ink3,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp),
-    )
-    list.take(30).forEach { candidate ->
-        val selected = focused == candidate
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (selected) AppColors.PrimarySoft else Color.Transparent)
-                .clickable { onLocate(candidate) }
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        when (candidate.kind) {
-                            TodayCandidateKind.FULL -> AppColors.Ok
-                            TodayCandidateKind.PARTIAL -> AppColors.Warn
-                            TodayCandidateKind.LATER -> AppColors.Ink4
-                        },
-                    ),
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    candidate.key.display,
-                    color = AppColors.Ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    "${candidate.timeRangeText} · ${candidate.durationMinutes / 60}小时${candidate.durationMinutes % 60}分" +
-                        (if (candidate.segments.size > 1) " · ${candidate.segments.size} 段同座" else "") +
-                        (if (candidate.favorite) " · 已收藏" else "") +
-                        (if (candidate.quotaLimited) " · 额度不足" else ""),
-                    color = AppColors.Ink3,
-                    fontSize = 11.sp,
-                )
-            }
-            Text("定位", color = AppColors.PrimaryInk, fontSize = 11.5.sp)
-        }
-    }
-    if (list.size > 30) {
-        Text(
-            "还有 ${list.size - 30} 个结果，缩小区域或缩短时段可看更多。",
-            color = AppColors.Ink4,
-            fontSize = 11.sp,
-            modifier = Modifier.padding(8.dp),
-        )
     }
 }
 
@@ -1134,18 +1149,24 @@ private fun alignStart(nowMinute: Int): Int {
     return ceil.coerceIn(SeatRules.DEFAULT_OPEN_MINUTE, SeatRules.DEFAULT_CLOSE_MINUTE - SeatRules.SLOT_MINUTES)
 }
 
-private fun describeBookingOutcome(outcome: BookingRunOutcome): String = when (outcome) {
+internal fun describeBookingOutcome(outcome: BookingRunOutcome): String = when (outcome) {
     BookingRunOutcome.AlreadyRunning -> "已有预约提交正在进行，本次未重复提交。"
     is BookingRunOutcome.Planned -> {
-        val reserved = outcome.plan.segments.count { it.status == SegmentStatus.RESERVED }
-        val pending = outcome.plan.segments.count { it.status == SegmentStatus.RESERVED_UNVERIFIED }
-        when {
-            reserved == outcome.plan.segments.size && outcome.plan.uncovered.isEmpty() ->
+        val segments = outcome.plan.segments
+        val reserved = segments.count { it.status == SegmentStatus.RESERVED }
+        val pending = segments.count { it.status == SegmentStatus.RESERVED_UNVERIFIED || it.status == SegmentStatus.SUBMITTING }
+        val failures = segments.filter { it.status == SegmentStatus.FAILED }
+        val details = failures.map { "${it.timeRangeText}：${it.failureReason?.takeIf(String::isNotBlank) ?: "学校未提供失败原因"}" }
+            .joinToString("\n")
+        val summary = when {
+            segments.isNotEmpty() && reserved == segments.size && outcome.plan.uncovered.isEmpty() ->
                 "预约成功：${outcome.plan.room.name} ${outcome.plan.seat} 号共 ${reserved} 段。"
-            pending > 0 -> "已提交 ${reserved + pending} 段：其中 $reserved 段已确认、$pending 段待核验；不会重复提交。"
-            reserved > 0 -> "部分成功：已保留 $reserved 段，其余时段未覆盖（未显示全程成功）。"
-            else -> "没有预约成功，请稍后重新查询。"
+            pending > 0 -> "结果待核验：$reserved 段已确认、$pending 段待核验；请先核对学校预约记录，不要重复提交。"
+            reserved > 0 -> "部分成功：已保留 $reserved 段，其余时段未覆盖。"
+            failures.isNotEmpty() -> "预约失败：${failures.size} 段未成功。"
+            else -> "没有已确认的预约，请先核对学校预约记录。"
         }
+        listOf(summary, details).filter(String::isNotBlank).joinToString("\n")
     }
     is BookingRunOutcome.Disabled -> "自动预约未开启。"
     is BookingRunOutcome.NoSeat -> "没有可用座位：${outcome.reason.message}"

@@ -75,6 +75,7 @@ fun SeatMapView(
     modifier: Modifier = Modifier,
     topInset: Dp = 0.dp,
     bottomInset: Dp = 0.dp,
+    showControls: Boolean = true,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val tapSeat by rememberUpdatedState(onSeatTap)
@@ -89,7 +90,7 @@ fun SeatMapView(
     var cy by remember(area.id) { mutableFloatStateOf((area.minY + area.maxY) / 2f) }
 
     fun usableWidth(): Float = max(120f, size.width - 24f)
-    fun usableHeight(): Float = max(160f, size.height - topInsetPx - bottomInsetPx)
+    fun usableHeight(): Float = max(1f, size.height - topInsetPx - bottomInsetPx)
     fun anchorX(): Float = size.width / 2f
     fun anchorY(): Float = topInsetPx + usableHeight() / 2f
 
@@ -98,7 +99,7 @@ fun SeatMapView(
         val pad = area.seatSize * 2.4f
         val worldW = (area.maxX - area.minX) + pad * 2
         val worldH = (area.maxY - area.minY) + pad * 2
-        return min(usableWidth() / worldW, usableHeight() / worldH).coerceAtLeast(0.05f)
+        return min(usableWidth() / worldW, usableHeight() / worldH).coerceAtLeast(0.001f)
     }
 
     fun minScale(): Float = fitScale() * 0.85f
@@ -130,18 +131,15 @@ fun SeatMapView(
     }
 
     LaunchedEffect(area.id, size) {
-        if (size.width > 0 && size.height > 0 && scale <= 0f) resetView()
+        if (size.width > 0 && size.height > 0) resetView()
     }
     LaunchedEffect(focusTick, area.id, size) {
         val key = focusedKey ?: return@LaunchedEffect
         if (key.roomId != area.roomId || size.width <= 0) return@LaunchedEffect
-        val point = area.pointsBySeat[key.seatNum] ?: return@LaunchedEffect
-        if (scale <= 0f) resetView()
-        val targetScale = max(scale, focusSizePx / area.seatSize).coerceAtMost(maxScale())
-        scale = targetScale
-        cx = point.x
-        cy = point.y
-        clampCamera()
+        if (area.pointsBySeat[key.seatNum] == null) return@LaunchedEffect
+        // Search and recommendation locate a seat in its room, not in an isolated close-up.
+        // The enlarged pin keeps the exact point identifiable even when the full map is visible.
+        resetView()
     }
 
     Box(modifier.onSizeChanged { size = it }) {
@@ -150,7 +148,8 @@ fun SeatMapView(
                 .fillMaxSize()
                 .semantics {
                     contentDescription = "${area.shortName}座位图，${area.capacity}席。" +
-                        if (mode == SeatMapMode.TODAY) todayMapCaption else "可通过找座号添加候选。"
+                        (if (mode == SeatMapMode.TODAY) todayMapCaption else "可通过找座号添加候选。") +
+                        (focusedKey?.takeIf { it.roomId == area.roomId }?.let { " 已定位 ${it.seatNum} 号。" } ?: "")
                 }
                 .background(AppColors.Card)
                 .pointerInput(area.id) {
@@ -165,11 +164,21 @@ fun SeatMapView(
                         clampCamera()
                     }
                 }
-                .pointerInput(area.id, scale, mode) {
+                .pointerInput(area.id, scale, mode, focusedKey) {
                     detectTapGestures { tap ->
                         if (scale <= 0f) return@detectTapGestures
                         val seatPx = area.seatSize * scale
                         if (seatPx < pickSizePx) {
+                            // An explicitly located seat has its own touch target in overview.
+                            val key = focusedKey?.takeIf { it.roomId == area.roomId }
+                            val selected = key?.let { area.pointsBySeat[it.seatNum] }
+                            if (key != null && selected != null) {
+                                val at = Offset((selected.x - cx) * scale + anchorX(), (selected.y - cy) * scale + anchorY())
+                                if ((tap - at).getDistance() <= 16.dp.toPx()) {
+                                    tapSeat(key)
+                                    return@detectTapGestures
+                                }
+                            }
                             zoomAt(tap, 2.2f)
                             return@detectTapGestures
                         }
@@ -265,14 +274,6 @@ fun SeatMapView(
                     size = Size(side, side),
                     cornerRadius = CornerRadius(corner, corner),
                 )
-                if (focused) {
-                    drawCircle(
-                        color = AppColors.Live,
-                        radius = side * 1.05f,
-                        center = Offset(sx, sy),
-                        style = Stroke(width = 2.2f),
-                    )
-                }
                 if (showLabel) {
                     val text = point.seatNum
                     val highlighted = focused ||
@@ -300,8 +301,37 @@ fun SeatMapView(
                     )
                 }
             }
+            // Draw the selected pin on top of all neighbors; its label does not depend on map zoom.
+            val selected = focusedKey?.takeIf { it.roomId == area.roomId }
+                ?.let { area.pointsBySeat[it.seatNum] }
+            if (selected != null) {
+                val at = toScreen(selected.x, selected.y)
+                if (at.x in 0f..size.width.toFloat() && at.y in topInsetPx..(size.height - bottomInsetPx)) {
+                    val radius = max(9.dp.toPx(), side * 0.73f)
+                    drawCircle(AppColors.Card, radius + 2.dp.toPx(), at)
+                    drawCircle(AppColors.Live, radius, at, style = Stroke(width = 2.dp.toPx()))
+                    drawCircle(AppColors.Live, max(3.dp.toPx(), side * 0.40f), at)
+                    if (!showLabel) {
+                        val label = textMeasurer.measure(selected.seatNum, TextStyle(
+                            color = AppColors.OnPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                        val padX = 7.dp.toPx()
+                        val padY = 3.dp.toPx()
+                        val w = label.size.width + 2 * padX
+                        val h = label.size.height + 2 * padY
+                        val x = (at.x - w / 2f).coerceIn(2.dp.toPx(), (size.width - w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                        val y = if (at.y - radius - h - 4.dp.toPx() >= topInsetPx) at.y - radius - h - 4.dp.toPx()
+                            else at.y + radius + 4.dp.toPx()
+                        drawRoundRect(AppColors.Live, Offset(x, y), Size(w, h), CornerRadius(6.dp.toPx()))
+                        drawText(label, topLeft = Offset(x + padX, y + padY))
+                    } else {
+                        val label = textMeasurer.measure(selected.seatNum, activeLabelStyle)
+                        drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f))
+                    }
+                }
+            }
         }
 
+        if (showControls) {
         // 缩放与回全图控件
         Column(
             modifier = Modifier
@@ -326,6 +356,7 @@ fun SeatMapView(
             text = when {
                 mode == SeatMapMode.TODAY -> todayMapCaption
                 pickable -> "可点选 · 点击座号加入或移除全局顺位"
+                focusedKey?.roomId == area.roomId -> "点高亮座位，或放大地图选座"
                 else -> "点图放大，再点座号加入候选"
             },
             color = AppColors.Ink3,
@@ -338,6 +369,7 @@ fun SeatMapView(
                 .border(1.dp, AppColors.Line, RoundedCornerShape(999.dp))
                 .padding(horizontal = 10.dp, vertical = 5.dp),
         )
+        }
     }
 }
 

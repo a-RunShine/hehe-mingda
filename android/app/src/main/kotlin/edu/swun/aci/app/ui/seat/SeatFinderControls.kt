@@ -33,7 +33,7 @@ internal fun finderDuration(minutes: Int): String = listOfNotNull(
 ).joinToString("")
 
 internal enum class FinderPanel(val title: String) {
-    AREA("切换地图"), SEARCH("找座号"), TIME("学习时段"), RESULTS("所有查座结果"),
+    AREA("切换地图"), SEARCH("找座号"), TIME("学习时段"), RESULTS("推荐与其他座位"),
     REVIEW("预约前确认"), RANK("跨区候选顺位"), SETTINGS("预约与账户"),
 }
 

@@ -554,8 +554,8 @@ internal fun SeatFinderContent(
                 if (currentReceipt != null && (!receiptHidden || submitting)) {
                     SeatBookingReceipt(receipt = currentReceipt, onOfficial = officialFallback?.let { target ->
                         { openOfficial(target) }
-                    }, refreshing = checkingSchool, onRefresh = if (!submitting && (todayResult.hasConfirmedSegment() ||
-                        (writeOutcome as? BookingRunOutcome.Planned)?.plan?.segments?.any { it.status == SegmentStatus.RESERVED } == true)) ({ refreshSchool(schoolDate) }) else null)
+                    }, refreshing = checkingSchool, onRefresh = if (!submitting && currentReceipt.kind in
+                        setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL)) ({ refreshSchool(schoolDate) }) else null)
                     if (!submitting && !currentReceipt.blocksResubmit) {
                         FinderLink("重新找座") { receiptHidden = true; notice = null; todayOutcome = null }
                     }
@@ -814,7 +814,15 @@ internal fun SeatFinderContent(
                                     selectedResult = null
                                     todayOutcome = null
                                     onBookingsChanged()
-                                    if (returned?.segments?.any { it.status == SegmentStatus.RESERVED } == true) {
+                                    val confirmed = returned?.segments?.any { it.status == SegmentStatus.RESERVED } == true ||
+                                        (outcome is BookingRunOutcome.NeedsHuman && run {
+                                            // An interrupted multi-segment booking may retain a verified first segment.
+                                            // Only use fresh, same-attempt evidence accepted by the receipt projection.
+                                            loadRecords()
+                                            bookingReceipt(attempt = plan, outcome = outcome, ledger = todayResult,
+                                                now = clock(), attemptStartedAt = fresh)?.kind == ReceiptKind.PARTIAL
+                                        })
+                                    if (confirmed) {
                                         try { onConfirmedBookings() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (_: Exception) { notice = "暂时无法更新签到状态，请核对学校记录。" }
                                     }

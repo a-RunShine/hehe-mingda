@@ -161,22 +161,71 @@ class ChaoxingSeatWriteAdapterTest {
 
     private val thirdPage = "https://office.chaoxing.com/front/third/apps/seat/select?id=12611&day=2026-12-29&backLevel=2"
 
-    @Test
-    fun `官方选座302同站跳转第三方页面后使用最终Referer与已确认提交参数`() = runTest {
-        val transport = Recorder { request ->
-            when {
-                request.url == selectUrl -> SeatHttpResponse(302, location = thirdPage)
-                request.url == thirdPage -> SeatHttpResponse(200, signedPage)
-                request.method == "POST" && request.url == "https://office.chaoxing.com/data/apps/seat/submit" ->
-                    SeatHttpResponse(200, """{"success":true,"id":"R-test"}""")
-                else -> SeatHttpResponse(404)
-            }
+    private val thirdRoomUrl = "https://office.chaoxing.com/data/apps/seat/room/info"
+    private val riskConfigUrl = "https://office.chaoxing.com/data/apps/seat/risk/check/config"
+    private val submitUrl = "https://office.chaoxing.com/data/apps/seat/submit"
+    private val officialThirdPage = """
+        <html><body>
+        <input name="submit_enc" value="synthetic-page-salt">
+        <script>
+        var deptIdEnc = '';
+        var fidEnc = '';
+        // 正常模板包含安全验证和风控配置文案
+        </script>
+        <!-- 风控配置的静态说明 -->
+        <script src="https://office-static.chaoxing.com/r/staticreserve/js/src/front/apps/seat/submit/third/seat_select_third.js"></script>
+        </body></html>
+    """.trimIndent()
+
+    private fun officialRoomBody(security: String = "0", dept: String = "123", roomId: Int = 12611) = """
+        {"success":true,"data":{
+          "seatRoom":{"id":$roomId,"capacity":540,"day":"2026-12-29","isOpen":0,
+             "startTime":0,"endTime":50400000,"seatPauseDate":{"dateJson":"[]"}},
+          "seatConfig":{"timeType":0,"timeUnit":30,"securityVerify":$security,"deptId":$dept},
+          "seatAttributes":[],"commonPauseTimes":[],"seatIntervalMap":{},"groupedReservesMap":{}
+        }}
+    """.trimIndent()
+
+    private fun riskBody(flag: String = "false") = """{"success":true,"data":{"riskCheckOpen":$flag}}"""
+    private val thirdSuccess = """{"success":true,"data":{"payUrl":"","seatReserve":{"id":"R-test"}}}"""
+
+    private fun thirdFlow(
+        html: String = officialThirdPage,
+        room: SeatHttpResponse = SeatHttpResponse(200, officialRoomBody()),
+        risk: SeatHttpResponse = SeatHttpResponse(200, riskBody()),
+        submitted: SeatHttpResponse = SeatHttpResponse(200, thirdSuccess),
+    ) = Recorder { request ->
+        when (request.url) {
+            selectUrl -> SeatHttpResponse(302, location = thirdPage)
+            thirdPage -> SeatHttpResponse(200, html)
+            thirdRoomUrl -> room
+            riskConfigUrl -> risk
+            submitUrl -> submitted
+            else -> error("unexpected request")
         }
+    }
+
+    @Test
+    fun `官方第三方页面明确无验证码与无风控才按官方空字段提交一次`() = runTest {
+        val transport = thirdFlow()
         assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
-        assertEquals(listOf("GET", "GET", "POST"), transport.requests.map { it.method })
-        assertEquals(thirdPage, transport.requests.last().headers["Referer"])
-        assertTrue(transport.requests.last().body.orEmpty().contains("roomId=12611"))
-        assertTrue(transport.requests.last().body.orEmpty().contains("day=2026-12-29"))
+        assertEquals(listOf("GET", "GET", "POST", "POST", "POST"), transport.requests.map { it.method })
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl, submitUrl), transport.requests.map { it.url })
+        assertTrue(transport.requests[2].body.orEmpty().contains("id=12611"))
+        assertTrue(transport.requests[2].body.orEmpty().contains("toDay=2026-12-29"))
+        assertTrue(transport.requests[2].body.orEmpty().contains("fidEnc="))
+        assertEquals("appType=0&appId=123", transport.requests[3].body)
+        val submit = transport.requests.last()
+        assertEquals(thirdPage, submit.headers["Referer"])
+        val fields = mapOf(
+            "deptIdEnc" to "", "roomId" to "12611", "day" to "2026-12-29", "startTime" to "08:00",
+            "endTime" to "14:00", "seatNum" to "001", "captcha" to "", "wyToken" to "",
+        )
+        val data = submit.body.orEmpty().split('&').associate {
+            val pair = it.split('=', limit = 2)
+            java.net.URLDecoder.decode(pair[0], "UTF-8") to java.net.URLDecoder.decode(pair[1], "UTF-8")
+        }
+        assertEquals(fields + ("enc" to ChaoxingSeatSignature.enc(fields, "synthetic-page-salt")), data)
     }
 
     @Test
@@ -185,14 +234,74 @@ class ChaoxingSeatWriteAdapterTest {
             when (request.url) {
                 selectUrl -> SeatHttpResponse(302, location = "/front/third/apps/seat/select?day=2026-12-29&backLevel=2&id=12611")
                 "https://office.chaoxing.com/front/third/apps/seat/select?day=2026-12-29&backLevel=2&id=12611" ->
-                    SeatHttpResponse(200, """<html><body><input name="submit_enc" value="synthetic"><script>var deptIdEnc = '';</script></body></html>""")
-                else -> error("不应发预约请求")
+                    SeatHttpResponse(200, """<html><body><input name="submit_enc" value="synthetic"></body></html>""")
+                else -> error("未核实的页面不应继续请求")
             }
         }
         val result = adapter(transport).reserve(segment)
         assertTrue(result is SeatWriteResult.NeedsHuman)
         assertTrue((result as SeatWriteResult.NeedsHuman).message.contains("官方页面"))
         assertEquals(listOf("GET", "GET"), transport.requests.map { it.method })
+    }
+
+    @Test
+    fun `官方风险配置启用缺失类型不符或查询失败都必须停在提交之前`() = runTest {
+        val risks = listOf(
+            SeatHttpResponse(200, riskBody("true")),
+            SeatHttpResponse(200, riskBody("\"false\"")),
+            SeatHttpResponse(200, riskBody("null")),
+            SeatHttpResponse(200, """{"success":true,"data":{}}"""),
+            SeatHttpResponse(200, """{"success":false,"data":{"riskCheckOpen":false}}"""),
+            SeatHttpResponse(503),
+        )
+        for (response in risks) {
+            val transport = thirdFlow(risk = response)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl), transport.requests.map { it.url })
+        }
+    }
+
+    @Test
+    fun `房间安全验证启用或房间身份配置不完整禁止直接预约`() = runTest {
+        val rooms = listOf(
+            SeatHttpResponse(200, officialRoomBody(security = "1")),
+            SeatHttpResponse(200, officialRoomBody(security = "\"0\"")),
+            SeatHttpResponse(200, officialRoomBody(security = "null")),
+            SeatHttpResponse(200, officialRoomBody(dept = "null")),
+            SeatHttpResponse(200, officialRoomBody(roomId = 11107)),
+            SeatHttpResponse(200, officialRoomBody().replace("\"securityVerify\":0,", "")),
+            SeatHttpResponse(500),
+        )
+        for (response in rooms) {
+            val transport = thirdFlow(room = response)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl), transport.requests.map { it.url })
+        }
+    }
+
+    @Test
+    fun `官方页面含明确挑战或签名上下文缺失必须停止而不是推测空字段`() = runTest {
+        val pages = listOf(
+            officialThirdPage + "<div>请完成安全验证</div>",
+            officialThirdPage.replace("var deptIdEnc = '';", ""),
+            officialThirdPage.replace("name=\"submit_enc\"", "name=\"not_submit_enc\""),
+            officialThirdPage.replace("seat_select_third.js", "other.js"),
+            officialThirdPage.replace("var deptIdEnc = '';", "var deptIdEnc = ''; var deptIdEnc = 'conflict';"),
+            officialThirdPage.replace("var fidEnc = '';", "var fidEnc = ''; var fidEnc = 'conflict';"),
+            officialThirdPage.replace("var fidEnc = '';", "var fidEnc = ''; var wyToken = 'challenge';"),
+        )
+        for (page in pages) {
+            val transport = thirdFlow(html = page)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+        }
+    }
+
+    @Test
+    fun `官方返回支付跳转不能被当作已经预约成功`() = runTest {
+        val transport = thirdFlow(submitted = SeatHttpResponse(200, """{"success":true,"data":{"payUrl":"https://example.invalid/pay","seatReserve":{}}}"""))
+        assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+        assertEquals(1, transport.requests.count { it.url == submitUrl })
     }
 
     @Test

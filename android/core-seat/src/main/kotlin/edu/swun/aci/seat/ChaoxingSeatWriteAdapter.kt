@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /** 写适配器使用的一次 HTTP 请求（GET 选座页 / GET 旧版提交 / POST 新版签名提交）。 */
@@ -52,6 +53,9 @@ sealed interface SeatSubmitPageFormat {
  */
 internal object ChaoxingSeatPageParser {
 
+    /** Public third select page supplies an explicit department context and signature salt. */
+    data class ThirdContext(val salt: String, val deptIdEnc: String, val fidEnc: String)
+
     private val inputTag = Regex("""(?is)<input\b[^>]*>""")
     private val attribute = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
@@ -90,6 +94,43 @@ internal object ChaoxingSeatPageParser {
         }
         return SeatSubmitPageFormat.Unrecognized("页面里没有可识别的 token 或签名盐 submit_enc")
     }
+
+    /**
+     * The official third-page client reads dynamic verification configuration before
+     * posting. Only recognise its actual page and exact explicit context.
+     * Missing deptIdEnc is distinct from the officially declared empty value.
+     */
+    fun parseThirdContext(html: String): ThirdContext? {
+        val scripts = Regex("""(?is)<script\b[^>]*>.*?</script\s*>""").findAll(html)
+        val officialScript = Regex(
+            """(?is)\bsrc\s*=\s*['"](?:https://office-static\.chaoxing\.com|//office-static\.chaoxing\.com)?/r/staticreserve/js/src/front/apps/seat/submit/third/seat_select_third\.js(?:\?[^'"]*)?['"]""",
+        )
+        val officialModule = Regex("""(?is)\brequire\s*\(\s*\[[^\]]*['"]submit/third/seat_select_third(?:\.js)?['"]""")
+        if (scripts.none { officialScript.containsMatchIn(it.value) || officialModule.containsMatchIn(it.value) }) return null
+        val inputs = hiddenInputs(html)
+        val salt = inputs["submit_enc"]?.takeIf { it.isNotBlank() } ?: return null
+        fun declared(name: String): List<String> {
+            val literals = Regex("""\b(?:var|let|const)\s+${Regex.escape(name)}\s*=\s*(['"])([^'"]*)\1""")
+                .findAll(html).map { it.groupValues[2] }.toList()
+            return (literals + listOfNotNull(inputs[name])).distinct()
+        }
+        val dept = declared("deptIdEnc").singleOrNull() ?: return null
+        if (declared("captcha").any { it.isNotEmpty() } || declared("wyToken").any { it.isNotEmpty() }) return null
+        // The same blank fidEnc ordinary room/info read was confirmed for these rooms.
+        // If the page actually declares a context, pass that value rather than guessing.
+        val fids = declared("fidEnc")
+        if (fids.size > 1) return null
+        val fid = fids.singleOrNull() ?: ""
+        return ThirdContext(salt, dept, fid)
+    }
+
+    /** Ignore only non-rendered scripts, styles and comments of the verified official template.
+     * Any challenge wording in the remaining actual page still requires human interaction.
+     */
+    fun visiblePageMarkup(html: String): String = html
+        .replace(Regex("""(?is)<!--.*?-->"""), "")
+        .replace(Regex("""(?is)<script\b[^>]*>.*?</script\s*>"""), "")
+        .replace(Regex("""(?is)<style\b[^>]*>.*?</style\s*>"""), "")
 
     private fun hiddenInputs(html: String): Map<String, String> {
         val map = linkedMapOf<String, String>()
@@ -221,6 +262,17 @@ class ChaoxingSeatWriteAdapter(
             }
             val pageFailure = pageSelectFailure(pageResponse)
             if (pageFailure != null) return pageFailure
+            if (URI(selectUrl).rawPath == THIRD_SELECT_PATH) {
+                // This is the school-confirmed third-page client. Do not guess its
+                // dynamic verification parameters or mistake non-rendered template scripts
+                // for a challenge. Check official configuration before any submission.
+                if (ChaoxingRiskPageCheck.reason(ChaoxingSeatPageParser.visiblePageMarkup(pageResponse.body)) != null) {
+                    return needsOfficialPage("官方选座页显示安全验证提示")
+                }
+                val context = ChaoxingSeatPageParser.parseThirdContext(pageResponse.body)
+                    ?: return needsOfficialPage("官方第三方选座页的提交上下文无法核实")
+                return submitOfficialThird(segment, context, selectUrl)
+            }
             if (ChaoxingRiskPageCheck.reason(pageResponse.body) != null) {
                 // A template may contain security strings even before verification is requested.
                 // That is not proof of a real challenge, nor proof that it may be skipped.
@@ -321,10 +373,97 @@ class ChaoxingSeatWriteAdapter(
         return classifyWriteResponse(response)
     }
 
+    /**
+     * The third-page client first reads room/info and risk/check/config. Empty
+     * captcha and wyToken are the official values ONLY when both independently
+     * successful configuration responses explicitly establish no verification.
+     * No challenge is solved, suppressed, retried, or inferred from a template.
+     */
+    private suspend fun submitOfficialThird(
+        segment: ReservationSegment,
+        context: ChaoxingSeatPageParser.ThirdContext,
+        selectUrl: String,
+    ): SeatWriteResult {
+        val roomResponse = http.execute(
+            SeatHttpRequest(
+                method = "POST",
+                url = ChaoxingSeatEndpoints.ROOM_INFO,
+                headers = commonHeaders(referer = selectUrl),
+                body = "id=${segment.room.id}&toDay=${segment.date}&fidEnc=${encode(context.fidEnc)}&queryReserve=true",
+                contentType = FORM_TYPE,
+            ),
+        )
+        log("seat room security config status=${roomResponse.statusCode}")
+        val roomData = verifiedData(roomResponse)
+            ?: return needsOfficialPage("官方阅览室安全配置查询失败")
+        val seatRoom = roomData["seatRoom"] as? JsonObject
+            ?: return needsOfficialPage("官方阅览室身份无法核实")
+        if ((seatRoom["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() != segment.room.id) {
+            return needsOfficialPage("官方阅览室身份与确认方案不一致")
+        }
+        val config = roomData["seatConfig"] as? JsonObject
+            ?: return needsOfficialPage("官方阅览室安全配置缺失")
+        val security = config["securityVerify"] as? JsonPrimitive
+        if (security == null || security.isString || security.contentOrNull != "0") {
+            return needsOfficialPage("官方阅览室需人工验证或验证码状态无法核实")
+        }
+        val deptId = (config["deptId"] as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { Regex("""[1-9]\d{0,15}""").matches(it) }
+            ?: return needsOfficialPage("官方阅览室所属机构无法核实")
+        // The official room read also prevents submitting a newly occupied slot.
+        when (val parsed = SeatJsonParser.parseRoomInfo(roomResponse.body, segment.room.id, segment.date)) {
+            is SeatJsonParser.RoomInfoParse.Ok -> if (!parsed.availability.isFree(
+                    segment.seat, segment.startMinute, segment.endMinute,
+                )
+            ) return SeatWriteResult.BusinessError(null, "提交前复查发现该时段不可用")
+            else -> return needsOfficialPage("官方阅览室本次可预约状态无法核实")
+        }
+
+        val riskResponse = http.execute(
+            SeatHttpRequest(
+                method = "POST",
+                url = "$BASE/data/apps/seat/risk/check/config",
+                headers = commonHeaders(referer = selectUrl),
+                body = "appType=0&appId=${encode(deptId)}",
+                contentType = FORM_TYPE,
+            ),
+        )
+        log("seat risk configuration status=${riskResponse.statusCode}")
+        val riskOpen = verifiedData(riskResponse)?.get("riskCheckOpen") as? JsonPrimitive
+        if (riskOpen == null || riskOpen.isString || riskOpen.booleanOrNull != false) {
+            return needsOfficialPage("官方风险验证已启用或配置状态无法核实")
+        }
+        return submitSigned(
+            segment,
+            SeatSubmitPageFormat.Signed(
+                salt = context.salt,
+                deptIdEnc = context.deptIdEnc,
+                // Explicit securityVerify=0 and riskCheckOpen=false above establish
+                // the ordinary official client sends both as empty values.
+                wyToken = "",
+                captcha = "",
+            ),
+            selectUrl,
+            officialThird = true,
+        )
+    }
+
+    private fun verifiedData(response: SeatHttpResponse): JsonObject? {
+        if (response.statusCode != 200) return null
+        val root = runCatching { Json.parseToJsonElement(response.body) }.getOrNull() as? JsonObject ?: return null
+        val success = root["success"] as? JsonPrimitive ?: return null
+        if (success.isString || success.booleanOrNull != true) return null
+        return root["data"] as? JsonObject
+    }
+
+    private fun needsOfficialPage(reason: String): SeatWriteResult.NeedsHuman =
+        SeatWriteResult.NeedsHuman(null, "$reason，请进入官方页面继续预约（未发送预约请求）")
+
     private suspend fun submitSigned(
         segment: ReservationSegment,
         format: SeatSubmitPageFormat.Signed,
         selectUrl: String,
+        officialThird: Boolean = false,
     ): SeatWriteResult {
         val startText = SeatRules.formatMinute(segment.startMinute)
         val endText = SeatRules.formatMinute(segment.endMinute)
@@ -365,7 +504,16 @@ class ChaoxingSeatWriteAdapter(
             ),
         )
         log("seat submit(signed) status=${response.statusCode}")
-        return classifyWriteResponse(response)
+        val result = classifyWriteResponse(response)
+        if (!officialThird || result !is SeatWriteResult.Ok) return result
+        val data = verifiedData(response)
+        val payUrl = data?.get("payUrl") as? JsonPrimitive
+        if (payUrl == null || !payUrl.isString || payUrl.contentOrNull != "" || data["seatReserve"] !is JsonObject) {
+            // The official client has a separate payment navigation. Neither it nor
+            // an incomplete positive envelope proves a reservation is confirmed.
+            return SeatWriteResult.NeedsHuman(null, "官方预约可能需支付或人工核实，未确认已成功，请在官方页面查看")
+        }
+        return result
     }
 
     /** Validate the actual observed HTTPS navigation to the third-app select page.
@@ -501,7 +649,9 @@ class ChaoxingSeatWriteAdapter(
     companion object {
         private const val BASE = "https://office.chaoxing.com"
         private const val SELECT_PATH = "/front/apps/seat/select"
-        private val SELECT_PATHS = setOf(SELECT_PATH, "/front/third/apps/seat/select")
+        private const val THIRD_SELECT_PATH = "/front/third/apps/seat/select"
+        private val SELECT_PATHS = setOf(SELECT_PATH, THIRD_SELECT_PATH)
+        private const val FORM_TYPE = "application/x-www-form-urlencoded; charset=UTF-8"
         private val SELECT_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val SIGN_PATH = "/data/apps/seat/sign?id="
         private const val SIGNBACK_PATH = "/data/apps/seat/signback?id="

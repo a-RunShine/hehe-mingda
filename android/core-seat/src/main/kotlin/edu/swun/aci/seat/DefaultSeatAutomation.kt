@@ -1494,10 +1494,11 @@ class DefaultSeatAutomation(
             is SeatReservationsResult.BusinessError -> stopPendingVerify(current, pendingIndices, targetDate, list.message)
             is SeatReservationsResult.TransportFailed -> stopPendingVerify(current, pendingIndices, targetDate, list.message)
             is SeatReservationsResult.Success -> {
-                val unknown = list.reservations.any { !it.isUsableForMatch }
+                val unknown = !list.completePage || list.date != targetDate ||
+                    list.reservations.any { !it.isUsableForMatch }
                 for (index in pendingIndices) {
                     val segment = current.segments[index]
-                    val found = list.reservations.firstOrNull { it.matches(segment) }
+                    val found = list.reservations.takeIf { list.date == targetDate }?.firstOrNull { it.matches(segment) }
                     if (found != null) {
                         val reserveId = found.reserveId ?: segment.reserveId
                         current = current.appendAttempt(
@@ -1520,7 +1521,7 @@ class DefaultSeatAutomation(
                             current,
                             pendingIndices,
                             targetDate,
-                            "预约列表含无法解析的条目，无法确认预约状态",
+                            "预约列表不完整或含无法解析的条目，无法确认预约状态",
                         )
                     }
                     current = current.appendAttempt(
@@ -1679,7 +1680,8 @@ class DefaultSeatAutomation(
      * 用户在「今天找座」里确认方案后的唯一提交入口。
      *
      * 与 18:00 自动预约共用同一把并发锁、同一账本与同一逐段提交状态机：
-     * 已收口账本直接返回原结果、不重复提交；部分成功保留已订段；提交前整房复查。
+     * 已成功账本或未核验提交不重复下单；明确未预约成功的记录可在用户重新确认后重试，
+     * 已确认失败的旧计划不会被拼入新计划；提交前仍核对额度及整房可用性。
      */
     private suspend fun submitConfirmedPlanLocked(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
         val date = plan.date
@@ -1694,8 +1696,39 @@ class DefaultSeatAutomation(
             SeatLedgerLoad.Missing -> null
             is SeatLedgerLoad.Loaded -> load.record
         }
-        if (existing != null && existing.completed) return outcomeFromRecord(existing)
-        var record = existing ?: SeatLedgerRecord(
+        if (existing != null && existing.segments.any {
+                it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED
+            }
+        ) {
+            return BookingRunOutcome.NeedsHuman("原预约结果仍待核验，请先在学习通确认；未提交新方案")
+        }
+        // A school security challenge is not a normal business rejection.
+        if (existing?.attempts?.any { it.outcome == SeatAttemptOutcome.RISK_BLOCKED } == true) {
+            return BookingRunOutcome.NeedsHuman("原预约需要安全验证，请先在学习通完成验证；未提交新方案")
+        }
+        val replaceUnbooked = existing != null &&
+            existing.segments.none { it.status == SegmentStatus.RESERVED || it.reserveId != null } &&
+            existing.attendance.isEmpty() &&
+            existing.attempts.none {
+                it.outcome == SeatAttemptOutcome.SUBMITTED ||
+                    it.outcome == SeatAttemptOutcome.TRANSPORT_FAILED ||
+                    it.outcome == SeatAttemptOutcome.VERIFIED_FOUND ||
+                    it.outcome == SeatAttemptOutcome.VERIFY_FAILED
+            }
+        if (existing != null) {
+            if (!replaceUnbooked && existing.completed) {
+                return when (existing.status) {
+                    SeatLedgerRunStatus.SUCCESS, SeatLedgerRunStatus.PARTIAL -> outcomeFromRecord(existing)
+                    else -> BookingRunOutcome.NeedsHuman("旧预约有未能独立确认的提交结果，请先核实；未提交新方案")
+                }
+            }
+            if (!replaceUnbooked && existing.segments.map(::segmentKey).toSet() != plan.segments.map(::segmentKey).toSet()) {
+                return BookingRunOutcome.NeedsHuman("已有未完成的预约方案，请先核实原预约；未提交新方案")
+            }
+        }
+        var record = existing?.let {
+            if (replaceUnbooked) it.copy(segments = emptyList(), uncovered = emptyList()) else it
+        } ?: SeatLedgerRecord(
             date = date,
             room = plan.room,
             seat = plan.seat,
@@ -1708,12 +1741,8 @@ class DefaultSeatAutomation(
             completed = false,
             updatedAt = now,
         )
-        val existingKeys = record.segments.map {
-            Triple(it.room.id, it.seat, it.startMinute to it.endMinute)
-        }.toSet()
-        val newSegments = plan.segments.filter {
-            Triple(it.room.id, it.seat, it.startMinute to it.endMinute) !in existingKeys
-        }
+        val existingKeys = record.segments.map(::segmentKey).toSet()
+        val newSegments = plan.segments.filter { segmentKey(it) !in existingKeys }
         if (newSegments.isNotEmpty()) {
             val quota = quotaFor(date, record.segments)
             quotaProblem(quota)?.let { return BookingRunOutcome.NeedsHuman(it) }
@@ -1755,6 +1784,9 @@ class DefaultSeatAutomation(
             }
         }
     }
+
+    private fun segmentKey(segment: ReservationSegment): Triple<Int, String, Pair<Int, Int>> =
+        Triple(segment.room.id, segment.seat, segment.startMinute to segment.endMinute)
 
     // ------------------------------------------------------------------
     // 逐段提交
@@ -2186,8 +2218,9 @@ class DefaultSeatAutomation(
         val segment = record.segments[index]
         return when (val list = readPort.myReservations(targetDate)) {
             is SeatReservationsResult.Success -> {
-                val match = list.reservations.firstOrNull { it.matches(segment) }
-                val unknown = list.reservations.any { !it.isUsableForMatch }
+                val match = list.reservations.takeIf { list.date == targetDate }?.firstOrNull { it.matches(segment) }
+                val unknown = !list.completePage || list.date != targetDate ||
+                    list.reservations.any { !it.isUsableForMatch }
                 when {
                     match != null -> {
                         val reserveId = match.reserveId ?: segment.reserveId
@@ -2206,7 +2239,7 @@ class DefaultSeatAutomation(
                         AmbiguousVerify.Found(updated)
                     }
                     unknown -> {
-                        val detail = "预约列表含无法解析的条目，无法确认是否已预约"
+                        val detail = "预约列表不完整或含无法解析的条目，无法确认是否已预约"
                         val updated = record.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,

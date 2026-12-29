@@ -236,13 +236,13 @@ internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttenda
         view.checkInStatus == CheckInStatus.CHECK_IN_FAILED ->
             Triple("签到失败", "请核对学校记录；已到馆但无法办理时请联系馆员。", ReceiptTone.ERROR)
         view.checkInStatus == CheckInStatus.OFFICIAL_ACTION_REQUIRED ->
-            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.NOTICE)
+            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去请尽早尝试正常取消；如被拒，请联系图书馆老师。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.STATUS_UNKNOWN ->
             Triple("签到状态待核对", "尚未核实校方签到状态，请查看学习通，必要时联系馆员。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.MISSED ->
             Triple("签到状态待核对", "参考窗口已过，本机没有签到成功记录。请核对学习通。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.WINDOW_OPEN ->
-            Triple("到馆后签到", "请到馆按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.LIVE)
+            Triple("到馆后签到", "请到馆按现场提示签到；不去请尽早尝试正常取消；如被拒，请联系图书馆老师。", ReceiptTone.LIVE)
         else -> Triple("等待签到", "尚未到签到参考窗口。到馆后按学校要求办理。", ReceiptTone.NEUTRAL)
     }
     val window = when {
@@ -368,5 +368,15 @@ internal fun SeatBookingReceipt(
                 } }
             }
         }
+    }
+}
+
+@Composable
+internal fun OfficialAppAction(unavailable: Boolean, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FinderLink("打开学习通办理") { onOpen() }
+        Text(if (unavailable) "未检测到学习通或暂时无法打开，请手动进入学校预约平台。"
+            else "打开后进入图书馆座位预约 → 我的预约，按校方规则办理。",
+            modifier = Modifier.padding(horizontal = 4.dp), color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }

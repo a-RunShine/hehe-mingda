@@ -106,6 +106,12 @@ fun SeatSubContent(
     val desk = remember(context) { SeatRuntime.desk(context) }
     SeatFinderContent(desk = desk, onSessionChanged = onSessionChanged, onBookingsChanged = onBookingsChanged,
         initialReservations = initialReservations,
+        onOpenSchoolApp = {
+            runCatching {
+                val intent = context.packageManager.getLaunchIntentForPackage("com.chaoxing.mobile")
+                if (intent == null) false else { context.startActivity(intent); true }
+            }.getOrDefault(false)
+        },
         onConfirmedBookings = { SeatRuntime.reconcileAttendanceOnForeground(context.applicationContext) },
         exactAlarm = { SeatRuntime.exactAlarmGranted(context) },
         onEnter = { SeatRuntime.reconcileAttendanceOnForeground(context.applicationContext) },
@@ -125,6 +131,7 @@ internal fun SeatFinderContent(
     syncAuto: suspend () -> Unit = {},
     initialReservations: Boolean = false,
     onConfirmedBookings: suspend () -> Unit = {},
+    onOpenSchoolApp: () -> Boolean = { false },
 ) {
     val popups = LocalPopupController.current
     val scope = rememberCoroutineScope()
@@ -136,6 +143,7 @@ internal fun SeatFinderContent(
     var candidates by remember { mutableStateOf<List<SeatKey>>(emptyList()) }
     var period by remember { mutableStateOf(StudyPeriod.DEFAULT) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var schoolAppUnavailable by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf<SeatSessionCheck?>(null) }
     var sessionTick by remember { mutableIntStateOf(0) }
     var todayResult by remember { mutableStateOf<SeatTodayResult?>(null) }
@@ -554,6 +562,9 @@ internal fun SeatFinderContent(
                         { openOfficial(target) }
                     }, refreshing = checkingSchool, onRefresh = if (!submitting && currentReceipt.kind in
                         setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL)) ({ refreshSchool(schoolDate) }) else null)
+                    if (!submitting && currentReceipt.kind in setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL, ReceiptKind.UNVERIFIED, ReceiptKind.NEEDS_HUMAN)) {
+                        OfficialAppAction(schoolAppUnavailable) { schoolAppUnavailable = !onOpenSchoolApp() }
+                    }
                     if (!submitting && !currentReceipt.blocksResubmit) {
                         FinderLink("重新找座") { receiptHidden = true; notice = null; todayOutcome = null }
                     }
@@ -858,6 +869,7 @@ internal fun SeatFinderContent(
                     SubNote(if (data == null) "正在读取预约…" else "这一天没有本机预约记录。学校页面提交的预约，请到学习通「我的预约」核对。")
                 } else SeatBookingReceipt(receipt = entry, refreshing = checkingSchool, onRefresh = if (data.hasConfirmedSegment())
                     ({ refreshSchool(date) }) else null)
+                if (!submitting) OfficialAppAction(schoolAppUnavailable) { schoolAppUnavailable = !onOpenSchoolApp() }
                 notice?.let { SubNote(it) }
             }
             FinderPanel.SETTINGS -> {

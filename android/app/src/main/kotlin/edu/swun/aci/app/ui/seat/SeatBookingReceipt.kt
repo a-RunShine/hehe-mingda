@@ -39,6 +39,7 @@ internal enum class ReceiptTone { NEUTRAL, LIVE, OK, NOTICE, ERROR }
 internal enum class ReceiptKind(val title: String, val tone: ReceiptTone, val blocksResubmit: Boolean = true) {
     SUBMITTING("正在提交预约", ReceiptTone.LIVE),
     CONFIRMED("预约成功", ReceiptTone.OK),
+    EXPIRED("预约时段已结束", ReceiptTone.NEUTRAL, false),
     CANCELLED("预约已取消", ReceiptTone.NEUTRAL, false),
     NO_ACTIVE("没有仍有效的预约", ReceiptTone.NEUTRAL, false),
     PARTIAL("部分预约成功", ReceiptTone.NOTICE),
@@ -65,6 +66,7 @@ internal data class SeatBookingReceiptUi(
 ) {
     val title: String get() = kind.title
     val blocksResubmit: Boolean get() = kind.blocksResubmit
+    val showOnFinder: Boolean get() = kind != ReceiptKind.EXPIRED
 }
 
 private fun dateLabel(date: LocalDate, today: LocalDate): String {
@@ -130,9 +132,14 @@ internal fun bookingReceipt(
     val cancelled = segments.count { it.status == SegmentStatus.CANCELLED }
     val unknown = segments.count { it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED }
     val allFailed = segments.isNotEmpty() && segments.all { it.status == SegmentStatus.FAILED || it.status == SegmentStatus.UNCOVERED }
+    fun elapsed(segment: ReservationSegment): Boolean =
+        !now.isBefore(segment.date.atStartOfDay().plusMinutes(segment.endMinute.toLong()))
+    // Expiration is only a presentation fact. It is not a school checkout, cancellation or no-show result.
+    val hasElapsedBooking = segments.isNotEmpty() && (confirmed > 0 || unknown > 0) && segments.all(::elapsed)
     val kind = when {
         submitting -> ReceiptKind.SUBMITTING
         outcome == BookingRunOutcome.AlreadyRunning -> ReceiptKind.ALREADY_RUNNING
+        hasElapsedBooking -> ReceiptKind.EXPIRED
         outcome is BookingRunOutcome.NeedsHuman && confirmed > 0 -> ReceiptKind.PARTIAL
         outcome is BookingRunOutcome.NeedsHuman -> ReceiptKind.NEEDS_HUMAN
         outcome is BookingRunOutcome.Disabled -> ReceiptKind.DISABLED
@@ -152,6 +159,7 @@ internal fun bookingReceipt(
     val summary = when (kind) {
         ReceiptKind.SUBMITTING -> "正在等待学校返回结果，请勿重复提交。"
         ReceiptKind.CONFIRMED -> ""
+        ReceiptKind.EXPIRED -> "这是历史预约，原预约时段已过。实际签到、签退或违约结果以学习通预约记录为准。"
         ReceiptKind.CANCELLED -> "学校记录已确认取消，无需为已取消的时段签到。"
         ReceiptKind.NO_ACTIVE -> "部分时段已取消，其他时段未约成。"
         ReceiptKind.PARTIAL -> "${confirmed} 段已确认" + when {
@@ -179,9 +187,9 @@ internal fun bookingReceipt(
         } else {
             segments.forEach { segment ->
                 val (label, tone) = when (segment.status) {
-                    SegmentStatus.RESERVED -> "已确认" to ReceiptTone.OK
+                    SegmentStatus.RESERVED -> if (elapsed(segment)) "时段已过" to ReceiptTone.NEUTRAL else "已确认" to ReceiptTone.OK
                     SegmentStatus.CANCELLED -> "已取消" to ReceiptTone.NEUTRAL
-                    SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING -> "待核验" to ReceiptTone.NOTICE
+                    SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING -> if (elapsed(segment)) "时段已过 · 待核验" to ReceiptTone.NOTICE else "待核验" to ReceiptTone.NOTICE
                     SegmentStatus.PLANNED -> "未确认" to ReceiptTone.NEUTRAL
                     SegmentStatus.FAILED -> "失败" to ReceiptTone.ERROR
                     SegmentStatus.UNCOVERED -> "未覆盖" to ReceiptTone.NEUTRAL
@@ -202,7 +210,7 @@ internal fun bookingReceipt(
     }.sortedBy { it.first }.map { it.second }
 
     val attendanceRows = when {
-        confirmed == 0 -> emptyList()
+        kind == ReceiptKind.EXPIRED || confirmed == 0 -> emptyList()
         attendance is SeatAttendanceStatus.Corrupt -> listOf(ReceiptAttendanceRow("", "签到记录无法读取",
             "到馆后在学校页面核对签到状态。", ReceiptTone.NOTICE))
         record != null && (historical || sameReservation || interruptedRecord != null) && record.toPlan() == evidence ->

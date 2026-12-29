@@ -518,6 +518,7 @@ internal fun SeatFinderContent(
 
     val currentReceipt = bookingReceipt(attempt = attemptedPlan, outcome = writeOutcome, ledger = todayResult,
         attendance = attendanceStatus, submitting = submitting, now = liveNow, attemptStartedAt = attemptStartedAt)
+    val homeReceipt = currentReceipt?.takeIf { it.showOnFinder }
     val schoolDate = liveNow.toLocalDate()
     val canReview = presented != null && result != null && result.remainingQuota > 0 &&
         presented.segments.isNotEmpty() && validWindow
@@ -554,18 +555,18 @@ internal fun SeatFinderContent(
         if (!submitting && !mapExpanded) SeatModeTabs(mode, NextSeatPlan.at(liveNow).target == schoolDate.plusDays(1), ::goMode) { panel = FinderPanel.SETTINGS }
         if (!mapExpanded && mode == SeatMode.TODAY) {
             val scroll = rememberScrollState()
-            LaunchedEffect(submitting, writeOutcome, currentReceipt != null && !receiptHidden) { scroll.scrollTo(0) }
+            LaunchedEffect(submitting, writeOutcome, homeReceipt != null && !receiptHidden) { scroll.scrollTo(0) }
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (currentReceipt != null && (!receiptHidden || submitting)) {
-                    SeatBookingReceipt(receipt = currentReceipt, onOfficial = officialFallback?.let { target ->
+                if (homeReceipt != null && (!receiptHidden || submitting)) {
+                    SeatBookingReceipt(receipt = homeReceipt, onOfficial = officialFallback?.let { target ->
                         { openOfficial(target) }
-                    }, refreshing = checkingSchool, onRefresh = if (!submitting && currentReceipt.kind in
+                    }, refreshing = checkingSchool, onRefresh = if (!submitting && homeReceipt.kind in
                         setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL)) ({ refreshSchool(schoolDate) }) else null)
-                    if (!submitting && currentReceipt.kind in setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL, ReceiptKind.UNVERIFIED, ReceiptKind.NEEDS_HUMAN)) {
+                    if (!submitting && homeReceipt.kind in setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL, ReceiptKind.UNVERIFIED, ReceiptKind.NEEDS_HUMAN)) {
                         OfficialAppAction(schoolAppUnavailable) { schoolAppUnavailable = !onOpenSchoolApp() }
                     }
-                    if (!submitting && !currentReceipt.blocksResubmit) {
+                    if (!submitting && !homeReceipt.blocksResubmit) {
                         FinderLink("重新找座") { receiptHidden = true; notice = null; todayOutcome = null }
                     }
                 } else {
@@ -629,7 +630,7 @@ internal fun SeatFinderContent(
                     MapPortal(activeArea) { mapExpanded = true; notice = null }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         FinderLink("我的预约") { openRecords() }
-                        if ((currentReceipt == null || receiptHidden) && state != FinderState.READY)
+                        if ((homeReceipt == null || receiptHidden) && state != FinderState.READY)
                             FinderLink("时段与范围") { panel = FinderPanel.TIME }
                     }
                 }

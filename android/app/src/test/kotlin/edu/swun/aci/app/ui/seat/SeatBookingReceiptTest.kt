@@ -156,4 +156,30 @@ class SeatBookingReceiptTest {
         assertEquals("签到状态待核对", row.title)
         assertTrue(row.detail.contains("09:40–10:20"))
     }
+    @Test fun elapsedConfirmedReceiptIsHistoryNotAnActiveReservation() {
+        val p = plan(SegmentStatus.RESERVED).copy(seat = "072", segments = listOf(
+            ReservationSegment(date, room, "072", 840, 1080, status = SegmentStatus.RESERVED, reserveId = "fixture-072")))
+            .copy(studyPeriod = StudyPeriod(840, 1080))
+        val at = date.atTime(18, 56)
+        val history = bookingReceipt(ledger = ledger(p), now = at)!!
+        assertEquals("预约时段已结束", history.title)
+        assertFalse(history.blocksResubmit)
+        assertFalse(history.showOnFinder)
+        assertTrue(history.attendanceRows.isEmpty())
+        assertNotEquals("已确认", history.slots.single().label)
+        val current = bookingReceipt(p, BookingRunOutcome.Planned(date, p), ledger(p), now = at)!!
+        assertEquals(history.kind, current.kind)
+        assertEquals(ReceiptKind.CONFIRMED, bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59))!!.kind)
+        assertTrue(bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59))!!.showOnFinder)
+        assertFalse(bookingReceipt(ledger = ledger(p), now = date.atTime(18, 0))!!.showOnFinder)
+    }
+
+    @Test fun earlierSegmentDoesNotHideLaterStillValidBooking() {
+        val p = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED)
+        val ui = bookingReceipt(ledger = ledger(p), now = date.atTime(11, 15))!!
+        assertTrue(ui.showOnFinder)
+        assertEquals(listOf("时段已过", "已确认"), ui.slots.map { it.label })
+        assertFalse(bookingReceipt(ledger = ledger(p), now = date.plusDays(1).atTime(9, 0))!!.showOnFinder)
+    }
+
 }

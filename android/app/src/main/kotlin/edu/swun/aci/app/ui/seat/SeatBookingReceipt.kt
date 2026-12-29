@@ -73,6 +73,7 @@ internal fun bookingReceipt(
     attendance: SeatAttendanceStatus? = null,
     submitting: Boolean = false,
     now: LocalDateTime,
+    attemptStartedAt: LocalDateTime? = null,
 ): SeatBookingReceiptUi? {
     val record = (ledger as? SeatTodayResult.Present)?.record
     val historical = !submitting && outcome == null && attempt == null
@@ -85,9 +86,21 @@ internal fun bookingReceipt(
         else -> null
     }
     // A ledger read runs independently of submission. Never graft its old successes onto a new attempt.
+    val interruptedRecord = record?.takeIf {
+        outcome is BookingRunOutcome.NeedsHuman && attempt != null && attemptStartedAt != null &&
+            !it.updatedAt.isBefore(attemptStartedAt) && it.status == SeatLedgerRunStatus.NEEDS_HUMAN &&
+            it.date == attempt.date && it.room.id == attempt.room.id && it.seat == attempt.seat &&
+            it.studyPeriod == attempt.studyPeriod && it.segments.isNotEmpty() &&
+            it.segments.all { segment -> attempt.segments.any { requested ->
+                requested.date == segment.date && requested.room.id == segment.room.id &&
+                    requested.seat == segment.seat && requested.startMinute == segment.startMinute &&
+                    requested.endMinute == segment.endMinute
+            } }
+    }
     val evidence = when {
         submitting -> null
         outcome is BookingRunOutcome.Planned -> outcome.plan
+        interruptedRecord != null -> interruptedRecord.toPlan()
         historical -> plan
         else -> null
     }
@@ -98,6 +111,7 @@ internal fun bookingReceipt(
     val kind = when {
         submitting -> ReceiptKind.SUBMITTING
         outcome == BookingRunOutcome.AlreadyRunning -> ReceiptKind.ALREADY_RUNNING
+        outcome is BookingRunOutcome.NeedsHuman && confirmed > 0 -> ReceiptKind.PARTIAL
         outcome is BookingRunOutcome.NeedsHuman -> ReceiptKind.NEEDS_HUMAN
         outcome is BookingRunOutcome.Disabled -> ReceiptKind.DISABLED
         outcome is BookingRunOutcome.NoSeat -> ReceiptKind.NO_SEAT
@@ -114,7 +128,13 @@ internal fun bookingReceipt(
     val summary = when (kind) {
         ReceiptKind.SUBMITTING -> "正在等待学校返回结果，请勿重复提交。"
         ReceiptKind.CONFIRMED -> ""
-        ReceiptKind.PARTIAL -> "${confirmed} 段已确认" + if (unknown > 0) "，${unknown} 段待核验。请先核对，不要重复预约。" else "，其余时段未约到。"
+        ReceiptKind.PARTIAL -> "${confirmed} 段已确认" + when {
+            interruptedRecord != null || (historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN) ->
+                "，其余时段需到学习通核对，请勿重复预约。"
+            unknown > 0 -> "，${unknown} 段待核验。请先核对，不要重复预约。"
+            segments.any { it.status == SegmentStatus.PLANNED } -> "，其余待确认。"
+            else -> "，其余时段未约到。"
+        }
         ReceiptKind.UNVERIFIED -> "请先在学习通「我的预约」核对，不要重复提交。"
         ReceiptKind.UNREADABLE -> "请在学习通「我的预约」核对后再安排座位。"
         ReceiptKind.ALREADY_RUNNING -> "此次没有重复提交。请稍后刷新记录。"
@@ -169,9 +189,15 @@ internal fun bookingReceipt(
 internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttendanceRow {
     val (title, detail, tone) = when {
         view.checkOutStatus == CheckOutStatus.CHECKED_OUT ->
-            Triple("已签退", "此时段已有签退记录。", ReceiptTone.OK)
+            Triple("预约已结束", "校方记录显示此时段已结束。", ReceiptTone.OK)
         view.checkOutStatus == CheckOutStatus.CHECKED_OUT_UNVERIFIED ->
             Triple("签退待核验", "尚未确认签退成功，请核对学校记录。", ReceiptTone.NOTICE)
+        view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.OFFICIAL_ACTION_REQUIRED ->
+            Triple("已签到 · 待签退", "离馆时请按校方提示办理签退。", ReceiptTone.LIVE)
+        view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.STATUS_UNKNOWN ->
+            Triple("已签到 · 签退待核对", "请在学习通查看签退状态。", ReceiptTone.NOTICE)
+        view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.WINDOW_OPEN ->
+            Triple("已签到 · 签退提醒", "离馆时按学校现场要求办理。", ReceiptTone.LIVE)
         view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.CHECK_OUT_FAILED ->
             Triple("已签到 · 签退失败", "请在学校页面核对签退状态。", ReceiptTone.ERROR)
         view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.MISSED ->
@@ -181,11 +207,15 @@ internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttenda
         view.checkInStatus == CheckInStatus.CHECKED_IN_UNVERIFIED ->
             Triple("签到待核验", "尚未确认签到成功，请核对学校记录。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.CHECK_IN_FAILED ->
-            Triple("签到失败", "预约仍有记录；请到馆按校方要求办理签到。", ReceiptTone.ERROR)
+            Triple("签到失败", "请核对学校记录；已到馆但无法办理时请联系馆员。", ReceiptTone.ERROR)
+        view.checkInStatus == CheckInStatus.OFFICIAL_ACTION_REQUIRED ->
+            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.LIVE)
+        view.checkInStatus == CheckInStatus.STATUS_UNKNOWN ->
+            Triple("签到状态待核对", "尚未核实校方签到状态，请查看学习通，必要时联系馆员。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.MISSED ->
             Triple("签到状态待核对", "参考窗口已过，本机没有签到成功记录。请核对学习通。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.WINDOW_OPEN ->
-            Triple("到馆后签到", "已进入签到参考窗口，请按学校现场要求办理。", ReceiptTone.LIVE)
+            Triple("到馆后签到", "请到馆按现场提示签到；不去可在学习通「我的预约」查看能否取消。", ReceiptTone.LIVE)
         else -> Triple("等待签到", "尚未到签到参考窗口。到馆后按学校要求办理。", ReceiptTone.NEUTRAL)
     }
     val window = when {
@@ -238,6 +268,7 @@ internal fun SeatBookingReceipt(
     onRefresh: (() -> Unit)? = null,
     onOfficial: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    refreshing: Boolean = false,
 ) {
     val tone = receipt.kind.tone
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AppColors.Card)) {
@@ -302,8 +333,9 @@ internal fun SeatBookingReceipt(
             }
             if (onDismiss != null || onRefresh != null) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                onRefresh?.let { TextButton({ it() }, Modifier.heightIn(min = 48.dp)) {
-                    Text("刷新本机记录", color = AppColors.PrimaryInk, fontSize = 13.sp)
+                onRefresh?.let { TextButton({ it() }, Modifier.heightIn(min = 48.dp), enabled = !refreshing) {
+                    Text(if (refreshing) "正在核对…" else "核对学校签到状态",
+                        color = if (refreshing) AppColors.Ink3 else AppColors.PrimaryInk, fontSize = 13.sp)
                 } }
                 onDismiss?.let { TextButton({ it() }, Modifier.heightIn(min = 48.dp)) {
                     Text("收起回执", color = AppColors.Ink2, fontSize = 13.sp)

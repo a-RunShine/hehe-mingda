@@ -96,4 +96,33 @@ class SeatBookingReceiptTest {
         assertTrue(immediate(plan(SegmentStatus.SUBMITTING)).blocksResubmit)
         assertTrue(bookingReceipt(plan(SegmentStatus.PLANNED), BookingRunOutcome.AlreadyRunning, now = now)!!.blocksResubmit)
     }
+
+    @Test fun interruptedSubmitShowsOnlyFreshAndMatchingPartialEvidence() {
+        val chosen = plan(SegmentStatus.PLANNED, SegmentStatus.PLANNED)
+        val p = plan(SegmentStatus.RESERVED, SegmentStatus.PLANNED)
+        val returned = BookingRunOutcome.NeedsHuman("需要前往学校核对")
+        val saved = ledger(p, status = SeatLedgerRunStatus.NEEDS_HUMAN)
+        fun run(result: SeatTodayResult, start: LocalDateTime) =
+            bookingReceipt(chosen, returned, result, now = now, attemptStartedAt = start)!!
+        val fresh = run(saved, now.minusSeconds(1))
+        assertEquals(ReceiptKind.PARTIAL, fresh.kind)
+        assertEquals(listOf("已确认", "未确认"), fresh.slots.map { it.label })
+        assertTrue(fresh.blocksResubmit)
+        assertEquals(ReceiptKind.NEEDS_HUMAN, run(saved, now.plusSeconds(1)).kind)
+        assertEquals(ReceiptKind.NEEDS_HUMAN, run(ledger(p.copy(seat = "099"),
+            status = SeatLedgerRunStatus.NEEDS_HUMAN), now.minusSeconds(1)).kind)
+    }
+
+    @Test fun officialPendingAndUnknownAreNotTimerBasedCompletions() {
+        fun row(i: CheckInStatus, o: CheckOutStatus = CheckOutStatus.NOT_DUE): ReceiptAttendanceRow {
+            val p = plan(SegmentStatus.RESERVED)
+            val log = SeatAttendanceRecord(date, p.seat, 600, 660, checkInStatus = i, checkOutStatus = o, roomId = room.id)
+            return bookingReceipt(ledger = ledger(p, listOf(log)), now = now)!!.attendanceRows.single()
+        }
+        assertEquals("签到状态待核对", row(CheckInStatus.STATUS_UNKNOWN).title)
+        assertTrue(row(CheckInStatus.OFFICIAL_ACTION_REQUIRED).detail.contains("校方记录仍待履约"))
+        assertEquals("签到待核验", row(CheckInStatus.CHECKED_IN_UNVERIFIED).title)
+        assertEquals("已签到 · 待签退", row(CheckInStatus.CHECKED_IN, CheckOutStatus.OFFICIAL_ACTION_REQUIRED).title)
+        assertEquals("预约已结束", row(CheckInStatus.STATUS_UNKNOWN, CheckOutStatus.CHECKED_OUT).title)
+    }
 }

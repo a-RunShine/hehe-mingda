@@ -68,7 +68,7 @@ class SeatReceiptComposeTest {
         compose.onNodeWithText("到馆后签到").assertIsDisplayed()
         compose.onNodeWithText("已签到").assertDoesNotExist()
         capture("receipt-confirmed")
-        compose.onNodeWithText("刷新本机记录").performClick()
+        compose.onNodeWithText("核对学校签到状态").performClick()
         compose.runOnIdle { assertEquals(1, refreshes) }
     }
     @Test fun partialReceiptIdentifiesEachTimeAndReasonOnTheReceipt() {

@@ -1,0 +1,105 @@
+package edu.swun.aci.app.ui.seat
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import edu.swun.aci.app.parity.ParityAppFrame
+import edu.swun.aci.seat.*
+import java.time.LocalDateTime
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Tests the presentation and caller intents only, with no desk, alarm, network, or OS permissions. */
+@RunWith(AndroidJUnit4::class)
+class TomorrowPlanExperienceTest {
+    @get:Rule val compose = createComposeRule()
+    private val primary = SeatKey(SeatAreas.ALL.last().roomId, "399")
+    private val backup = SeatKey(SeatAreas.ALL.first().roomId, "001")
+    private val clock = LocalDateTime.of(2027, 1, 7, 10, 0)
+    private val period = StudyPeriod(480, 960)
+    private val toggles = mutableListOf<Boolean>()
+    private var previewReads = 0
+    private var maps = 0
+    private var logins = 0
+    private var records = 0
+    private var located: SeatKey? = null
+
+    private fun show(keys: List<SeatKey> = listOf(primary, backup), login: SeatSessionState = SeatSessionState.CONNECTED,
+        at: LocalDateTime = clock, exact: Boolean = true, armed: Boolean = false) {
+        compose.setContent {
+            var list by remember { mutableStateOf(keys) }
+            var enabled by remember { mutableStateOf(armed) }
+            var result by remember { mutableStateOf<SeatReservationQueryOutcome?>(null) }
+            ParityAppFrame { Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                TomorrowPlanExperience(now=at, period=period, candidates=list, enabled=enabled, ready=true,
+                    session=login, exactAlarmGranted=exact, preview=result, previewLoading=false,
+                    onEditTime={}, onPickSeats={maps++}, onLocate={located=it},
+                    onMove={from,to -> list=list.toMutableList().apply { add(to,removeAt(from)) }; result=null},
+                    onRemove={list=list-it; result=null}, onSetEnabled={toggles += it; enabled=it}, onConnect={logins++},
+                    onRecheck={}, onRecords={records++}, onPreview={
+                        previewReads++
+                        val day=NextSeatPlan.at(at).target
+                        val key=list.first()
+                        val plan=DayPlan(day,key.area.room,key.seatNum,period,
+                            listOf(ReservationSegment(day,key.area.room,key.seatNum,480,840)),
+                            listOf(UncoveredInterval(840,960,UncoveredReason.OVER_SEGMENT_LIMIT)))
+                        result=SeatReservationQueryOutcome.Planned(plan,key,false,480,960,emptyList(),3,1)
+                    })
+            } }
+        }
+    }
+
+    private fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+
+    @Test fun armRequiresExplicitConfirmationAndPauseDoesNotClaimCancellationOfExistingSeats() {
+        show(exact = false)
+        compose.onNodeWithText("未开启精确闹钟权限", substring=true).assertExists()
+        tap("每天 18:00 自动预约")
+        compose.onNodeWithText("开启每日自动预约？").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(toggles.isEmpty()) }
+        compose.onNodeWithText("暂不开启").performClick()
+        compose.waitForIdle()
+        tap("每天 18:00 自动预约")
+        compose.onNodeWithText("确认开启").performClick()
+        compose.onNodeWithText("已开启 · 今天 18:00 尝试预约").assertExists()
+        compose.runOnIdle { assertEquals(listOf(true),toggles) }
+        tap("每天 18:00 自动预约")
+        compose.runOnIdle { assertEquals(listOf(true,false),toggles); assertEquals(0,previewReads) }
+    }
+
+    @Test fun emptyDoesNotArmAndLateEveningExplainsTargetDate() {
+        show(keys=emptyList(), at=clock.withHour(19))
+        compose.onNodeWithText("后天 · 1月9日 周六").assertIsDisplayed()
+        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
+        tap("去地图选座")
+        compose.runOnIdle { assertEquals(1,maps); assertTrue(toggles.isEmpty()) }
+    }
+
+    @Test fun expiredSessionBlocksStartingButNotPausing() {
+        show(login=SeatSessionState.EXPIRED, armed=true)
+        tap("连接校园账号")
+        tap("每天 18:00 自动预约")
+        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(1,logins); assertEquals(listOf(false),toggles) }
+    }
+
+    @Test fun mixedAreaRankingAndPreviewDoNotArmOrBook() {
+        show()
+        tap("编辑顺位")
+        compose.onNodeWithContentDescription("上移 ${backup.display}").performScrollTo().performClick()
+        tap("完成编辑")
+        tap(backup.display)
+        compose.runOnIdle { assertEquals(backup,located) }
+        tap("只读预览")
+        compose.onNodeWithText("只能覆盖部分时段").assertExists()
+        compose.onNodeWithText("${backup.display} · 08:00–14:00 · 1 段").assertExists()
+        compose.onNodeWithText("未覆盖 14:00–16:00",substring=true).assertExists()
+        tap("查看实际预约记录")
+        compose.runOnIdle { assertEquals(1,previewReads); assertEquals(1,records); assertTrue(toggles.isEmpty()) }
+    }
+}

@@ -68,9 +68,9 @@ class SeatAttendancePlannerTest {
     }
 
     @Test
-    fun `连续相邻同座段合并成一个签到组_只在组首签一次并取组尾签退`() {
+    fun `同一校方预约号的相邻段按单一校方预约核验`() {
         val first = segment(startMinute = 8 * 60, endMinute = 14 * 60, reserveId = "R-1")
-        val second = segment(startMinute = 14 * 60, endMinute = 18 * 60, reserveId = "R-2")
+        val second = segment(startMinute = 14 * 60, endMinute = 18 * 60, reserveId = "R-1")
         val groups = SeatAttendancePlanner.groups(listOf(first, second))
         assertEquals(1, groups.size)
         assertEquals(8 * 60, groups.single().startMinute)
@@ -89,7 +89,7 @@ class SeatAttendancePlannerTest {
         assertEquals(at(17, 40), checkOut.windowStart)
         assertEquals(at(18, 20), checkOut.windowEnd)
         assertEquals(second, checkOut.anchorSegment)
-        assertEquals("R-2", checkOut.reserveId)
+        assertEquals("R-1", checkOut.reserveId)
     }
 
     @Test

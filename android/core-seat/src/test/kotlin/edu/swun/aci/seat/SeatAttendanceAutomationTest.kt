@@ -335,6 +335,28 @@ class SeatAttendanceAutomationTest {
     }
 
     @Test
+    fun adjacentIndependentOrdersDoNotInheritFirstCheckIn() = runTest {
+        val second = segment(startMinute=12*60, endMinute=16*60, reserveId="R-2")
+        val k = kit(segments=listOf(segment(), second))
+        k.read.reservationResults += reservations(reservation(1),reservation(0, startMinute=12*60, endMinute=16*60, id="R-2"))
+        k.advance(at(8,1))
+        val rec = k.record()!!
+        val views = SeatAttendancePlanner.project(rec.segments, rec.attendance, at(8,1))
+        assertEquals(listOf(CheckInStatus.CHECKED_IN,CheckInStatus.NOT_YET_WINDOW),views.map { it.checkInStatus })
+        noRemoteWrite(k)
+    }
+
+    @Test
+    fun explicitOfficialRefreshCanDiscoverEarlySchoolChangeButNeverChecksIn() = runTest {
+        val k = kit()
+        k.read.reservationResults += reservations(reservation(7))
+        OfficialSeatAttendance(k.read, SeatLedgerStore(k.ledger)) { }.refresh(at(7,0),date)
+        assertEquals(SegmentStatus.CANCELLED,k.record()!!.segments.single().status)
+        assertTrue(k.notifier.notifications.isEmpty())
+        noRemoteWrite(k)
+    }
+
+    @Test
     fun targetDateLookupIgnoresNewerTomorrowRecord() = runTest {
         val k = kit()
         val tomorrow = k.record()!!.copy(date = dayAfter, segments = listOf(segment(day = dayAfter)), updatedAt = dayAfter.atStartOfDay())

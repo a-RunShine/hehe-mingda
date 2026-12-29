@@ -46,14 +46,17 @@ internal class OfficialSeatAttendance(
                         val range = attendanceReferenceWindow(if (inAction) group.startMinute else group.endMinute)
                         val open = group.date.atStartOfDay().plusMinutes(range.startMinute.toLong())
                         val close = group.date.atStartOfDay().plusMinutes(range.endMinute.toLong())
-                        if (now < open) continue
+                        if (now < open && requested == null) continue
                         val terminal = if (inAction) entry.checkInStatus.isAttendanceTerminal else entry.checkOutStatus.isAttendanceTerminal
                         val retry = if (inAction) entry.checkInRetryAt else entry.checkOutRetryAt
                         if (requested == null && terminal && (retry == null || retry > now)) continue
                         if (requested == null && retry != null && retry > now) continue
                         if (list == null) list = read.myReservations(record.date)
                         val observation = observe(list, anchor, kind)
-                        if (observation.state == State.CANCELLED) cancellations += anchor
+                        // A manual refresh may discover a genuine official change even before our estimated window.
+                        // A pending/unknown observation before that reminder does not make a future check-out due.
+                        if (now < open && observation.state !in setOf(State.CANCELLED, State.DONE)) continue
+                        if (observation.state == State.CANCELLED) cancellations += group.segments
                         val retryAt = if (observation.recheck && now < close) minOf(now.plusMinutes(5), close) else null
                         val alerted = if (inAction) entry.checkInAlerted else entry.checkOutAlerted
                         val wasConfirmed = if (inAction) entry.checkInStatus == CheckInStatus.CHECKED_IN

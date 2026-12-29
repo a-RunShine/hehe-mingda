@@ -171,6 +171,8 @@ object SeatAttendancePlanner {
                 last.date == segment.date &&
                 last.room == segment.room &&
                 last.seat == segment.seat &&
+                !segment.reserveId.isNullOrBlank() &&
+                last.segments.last().reserveId == segment.reserveId &&
                 last.endMinute == segment.startMinute
             ) {
                 merged[merged.lastIndex] = last.copy(

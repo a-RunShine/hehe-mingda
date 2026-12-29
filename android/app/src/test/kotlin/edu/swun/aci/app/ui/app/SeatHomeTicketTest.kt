@@ -74,6 +74,21 @@ class SeatHomeTicketTest {
         assertTrue(unknownOnly.issue!!.contains("请先别重复提交"))
     }
 
+    @Test fun cancellationRefusedByTheSchoolDoesNotRemoveTheReservationOrClaimAttendance() {
+        val r = ledger(segment(600, 660)).copy(
+            message = "取消失败：取消次数已达上限",
+            attendance = listOf(SeatAttendanceRecord(date, "007", 600, 660,
+                checkInStatus = CheckInStatus.OFFICIAL_ACTION_REQUIRED, roomId = room.id)),
+        )
+        val summary = project(r, hour = 10)!!
+        val ticket = summary.items.single()
+        assertEquals("10:00–11:00", ticket.timeRange)
+        assertNotEquals(SeatHomeTone.DONE, ticket.tone)
+        assertNotEquals("已签到", ticket.attendance)
+        assertTrue(ticket.instruction.contains("待履约"))
+        assertFalse(summary.issue.orEmpty().contains("已取消"))
+    }
+
     @Test fun schoolCancelledOnlyRemovesThatSegmentNotItsNeighbour() {
         val r = ledger(segment(600, 660, SegmentStatus.CANCELLED), segment(660, 720))
         val result = project(r)!!

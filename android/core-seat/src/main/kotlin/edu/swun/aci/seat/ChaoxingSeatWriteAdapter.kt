@@ -239,7 +239,10 @@ internal object ChaoxingSeatPageParser {
                 after.isEmpty() -> before
                 else -> return@filter false
             }
-            val staticText = content == "安全验证" ||
+            // The inspected official title includes three literal Chinese
+            // characters before its translated label, in this exact inert template.
+            val observedTitle = Regex("""\{\{\s*\${'$'}t\s*\(\s*(['"])[\u4e00-\u9fff]{3}安全验证\1\s*\)\s*\}\}""")
+            val staticText = content == "安全验证" || observedTitle.matches(content) ||
                 (content.startsWith("{{") && content.endsWith("}}") &&
                     Regex("""(['"])安全验证\1""").containsMatchIn(content))
             staticText && match.value.split("安全验证").size == 2

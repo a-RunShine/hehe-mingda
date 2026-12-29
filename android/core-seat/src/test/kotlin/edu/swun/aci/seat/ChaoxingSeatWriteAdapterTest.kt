@@ -300,7 +300,7 @@ class ChaoxingSeatWriteAdapterTest {
 
     private val inertValidatorTitle =
         """<div class="number_validator_pop" v-show="captchaShow">
-            <div class="number_validator_top">{{ ${'$'}t('安全验证') }}<span class="close" @click="captchaShow = false"></span></div>
+            <div class="number_validator_top">{{ ${'$'}t('预约前安全验证') }}<span class="close" @click="captchaShow = false"></span></div>
             <img v-bind:src="captchaUrl">
             </div>"""
 
@@ -342,7 +342,9 @@ class ChaoxingSeatWriteAdapterTest {
             inertValidatorTitle.replace("class=\"close\" @click=\"captchaShow = false\"", "class=\"close\""),
             inertValidatorTitle.replace("</span>", "actual challenge</span>"),
             inertValidatorTitle.replace("class=\"number_validator_top\"", "class=\"number_validator_top\" title=\"extra\""),
-            inertValidatorTitle.replace("安全验证", "请完成安全验证"),
+            inertValidatorTitle.replace("预约前安全验证", "请安全验证"),
+            inertValidatorTitle.replace("预约前安全验证", "请立即完成安全验证"),
+            inertValidatorTitle + "<div>{{ ${'$'}t('预约前安全验证') }}</div>",
             inertValidatorTitle + "<div>请完成验证</div>",
             inertValidatorTitle.replace("<img v-bind:src=\"captchaUrl\">", "<img v-bind:src=\"captchaUrl\"><div>安全验证失败</div>"),
         )

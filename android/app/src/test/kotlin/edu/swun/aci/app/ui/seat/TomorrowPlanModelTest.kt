@@ -26,6 +26,17 @@ class TomorrowPlanModelTest {
         assertEquals("后天 · 1月2日 周六",second.studyDay)
     }
 
+    @Test fun exactOpeningInstantShowsTheNextSchedulableAlarmNotTheOneAlreadyDue() {
+        val at = LocalDateTime.of(2027, 1, 7, 18, 0)
+        val justBefore = NextSeatPlan.at(at.minusNanos(1))
+        val exact = NextSeatPlan.at(at)
+        assertEquals(date, justBefore.target)
+        assertEquals("今天", justBefore.runDay)
+        assertEquals(date.plusDays(1), exact.target)
+        assertEquals("明天", exact.runDay)
+        assertEquals(exact, NextSeatPlan.at(at.plusNanos(1)))
+    }
+
     @Test fun aSeatAndVerifiedSessionAreRequiredToArm() {
         assertEquals(PlanGate.WAIT, planGate(false, 1, SeatSessionState.CONNECTED))
         assertEquals(PlanGate.WAIT, planGate(true, 1, null))

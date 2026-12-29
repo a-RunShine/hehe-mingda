@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.seat
 
+import edu.swun.aci.app.seat.SeatAlarmPlanner
 import edu.swun.aci.seat.AreaDayAvailability
 import edu.swun.aci.seat.SeatAreas
 import edu.swun.aci.seat.SeatReservationQueryOutcome
@@ -15,7 +16,8 @@ internal data class NextSeatPlan(val target: LocalDate, val studyDay: String, va
         private val dayFormat = DateTimeFormatter.ofPattern("M月d日 E", Locale.SIMPLIFIED_CHINESE)
         fun at(now: LocalDateTime): NextSeatPlan {
             val today = now.toLocalDate()
-            val next = SeatRules.nextOpeningAt(now).toLocalDate()
+            // A newly configured alarm cannot run retroactively at the already-reached 18:00 instant.
+            val next = SeatAlarmPlanner.nextOpenAt(now).toLocalDate()
             val target = SeatRules.bookingDateForOpening(next)
             val relative = if (target == today.plusDays(1)) "明天" else "后天"
             return NextSeatPlan(target, "$relative · ${target.format(dayFormat)}", if (next == today) "今天" else "明天")

@@ -65,9 +65,11 @@ internal fun projectSeatHomeSummary(
     }
     val unknown = record.segments.filter { it.status in setOf(SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING) }
         .map { it.timeRangeText }.distinct()
+    val cancelled = record.segments.filter { it.status == SegmentStatus.CANCELLED }.map { it.timeRangeText }.distinct()
     val notBooked = (record.uncovered.map { it.timeRangeText } + record.segments
-        .filter { it.status in setOf(SegmentStatus.FAILED, SegmentStatus.UNCOVERED) }.map { it.timeRangeText }).distinct()
+        .filter { it.status in setOf(SegmentStatus.FAILED, SegmentStatus.UNCOVERED) }.map { it.timeRangeText }).distinct().filterNot { it in cancelled || it in unknown }
     val issue = buildList {
+        if (cancelled.isNotEmpty()) add("${cancelled.joinToString("、")} 校方已取消")
         if (unknown.isNotEmpty()) add("${unknown.joinToString("、")} 预约结果待核对，请先别重复提交")
         if (notBooked.isNotEmpty()) add("${notBooked.joinToString("、")} 未订到")
         if (isEmpty()) when (record.status) {

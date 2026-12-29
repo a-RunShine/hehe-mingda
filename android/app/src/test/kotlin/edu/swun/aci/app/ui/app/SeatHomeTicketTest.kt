@@ -73,6 +73,16 @@ class SeatHomeTicketTest {
         assertTrue(unknownOnly.issue!!.contains("请先别重复提交"))
     }
 
+    @Test fun schoolCancelledOnlyRemovesThatSegmentNotItsNeighbour() {
+        val r = ledger(segment(600, 660, SegmentStatus.CANCELLED), segment(660, 720))
+        val result = project(r)!!
+        assertEquals("11:00–12:00", result.items.single().timeRange)
+        assertEquals("10:00–11:00 校方已取消", result.issue)
+        val onlyCancelled = project(ledger(segment(600, 660, SegmentStatus.CANCELLED)))!!
+        assertTrue(onlyCancelled.items.isEmpty())
+        assertEquals("10:00–11:00 校方已取消", onlyCancelled.issue)
+    }
+
     @Test fun sameNumberInTwoRoomsDoesNotShareCheckedInEvidence() {
         val a = segment(600, 660)
         val b = a.copy(room = SeatRooms.CORRIDOR_2F)

@@ -51,7 +51,7 @@ internal object SeatJsonParser {
     }
 
     sealed interface ReservationsParse {
-        data class Ok(val reservations: List<SeatReservationRecord>) : ReservationsParse
+        data class Ok(val reservations: List<SeatReservationRecord>, val completePage: Boolean) : ReservationsParse
         data class SessionExpired(val message: String) : ReservationsParse
         data class BusinessError(val code: String?, val message: String) : ReservationsParse
     }
@@ -343,7 +343,9 @@ internal object SeatJsonParser {
             val obj = element as? JsonObject ?: return@mapNotNull null
             parseReservationEntry(obj, date, zone)
         }
-        return ReservationsParse.Ok(records)
+        // The documented request asks for 100 records. A full page or a skipped row
+        // is not complete evidence for quota; leave matching/verification semantics unchanged.
+        return ReservationsParse.Ok(records, completePage = list.size < 100 && records.size == list.size)
     }
 
     private fun reserveListArray(data: JsonElement): JsonArray? {
@@ -366,11 +368,17 @@ internal object SeatJsonParser {
         val rawSeat = firstString(obj, SEAT_KEYS)
         val seat = rawSeat?.let { SeatNumbers.normalizeOrNull(it) ?: it.trim() }?.takeIf { it.isNotEmpty() }
         val dayText = firstString(obj, listOf("day", "date", "reserveDate", "reserve_day", "startDay"))
-        val entryDate = dayText?.let { text ->
+        val explicitDate = dayText?.let { text ->
             runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
         }
         val startRaw = firstString(obj, START_KEYS)
         val endRaw = firstString(obj, END_KEYS)
+        val dateFromStart = reservationDateFromStart(startRaw, zone)
+        val entryDate = when {
+            dayText != null && explicitDate == null -> null
+            explicitDate != null && dateFromStart != null && explicitDate != dateFromStart -> null
+            else -> explicitDate ?: dateFromStart
+        }
         val startMinute = parseReservationMinute(startRaw, entryDate ?: date, zone, isEnd = false)
         val endMinute = parseReservationMinute(endRaw, entryDate ?: date, zone, isEnd = true)
         val status = parseReservationStatus(
@@ -386,6 +394,17 @@ internal object SeatJsonParser {
             date = entryDate,
             status = status,
         )
+    }
+
+    private fun reservationDateFromStart(raw: String?, zone: ZoneId): LocalDate? {
+        val text = raw?.trim() ?: return null
+        val epoch = text.toLongOrNull()
+        if (epoch != null && epoch >= EPOCH_MS_THRESHOLD) {
+            return runCatching { java.time.Instant.ofEpochMilli(epoch).atZone(zone).toLocalDate() }.getOrNull()
+        }
+        // A full timestamp in the existing fixture contains its own date; HH:mm does not.
+        if (text.length <= 10) return null
+        return runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
     }
 
     /** 宽松解析服务端预约状态：数字码与中文标签都接受，未知值返回 null。 */

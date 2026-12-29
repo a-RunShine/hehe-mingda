@@ -35,6 +35,7 @@
 - 成功响应真实形状为 `{"success":true,"data":{"seatReserve":{"id":...}}}`，`reserveId` 优先取 `data.seatReserve.id`（保留旧兼容路径）；`success:true` 但没有 id 时仍返回 `Ok(null)`，交给预约列表核验补全，不误判失败。
 - 响应按传输失败 / 会话过期 / 验证码风控 / 业务拒绝显式分类；样本单测使用脱敏 fixture。
 - 预约列表查询在只读适配器：GET `/data/apps/seat/reservelist?indexId=0&pageSize=100&type=-1`，解析 `data.reserveList`（宽松解析，缺字段条目归为无法确认）。
+- 预约额度：自动规划和用户确认实际提交使用同一个只读预约列表，按目标日有效状态（0/1/3/5）及本地已订/待核验/提交中的账本去重；明确结束或取消且 ID 相同的已预约段不再占额度。只在缺失 ID 时以精确区域、座号、首尾时间匹配，不能只按时间重叠匹配额度。自动规划按剩余额度截断，手动确认超额则先请用户调整，逐段写之前再次核对。列表失败、非对象条目、满 100 项可能分页、日期或状态不明等停在提交前并提示；不会把未知算作零。地图预览的本地额度仅作估计。当前列表路径及字段来自既有契约和脱敏测试；真实会话中的字段完整性、分页及状态码仍需只读验收，不能把离线测试当学校服务保证。
 - 取消先实现（GET `/data/apps/seat/cancel?id=<reserveId>`，不在 UI 暴露）。
 - 签到 / 签退（阶段 3）：签到（含暂离后回座）走 `GET https://office.chaoxing.com/data/apps/seat/sign?id=<reserveId>`；签退走 `GET https://office.chaoxing.com/data/apps/seat/signback?id=<reserveId>`。两者只带当前超星 Cookie 与座位操作页 Referer `https://office.chaoxing.com/front/apps/seat/code?id=<roomId>&seatNum=<seatNum>`，不发任何页面 token / 签名；缺少 Cookie 返回 `SessionExpired`，缺少预约编号返回 `BusinessError` 且不发请求；响应分类复用 `classifyWriteResponse`（不回填预约编号），业务拒绝保留原始 msg 供「未到时间 / 已签到 / 已签退 / 预约不存在」判断，解析失败不编造成功。
 

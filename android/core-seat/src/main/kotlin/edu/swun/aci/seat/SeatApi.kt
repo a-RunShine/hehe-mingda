@@ -101,6 +101,8 @@ sealed interface SeatReservationsResult {
     data class Success(
         val date: LocalDate,
         val reservations: List<SeatReservationRecord>,
+        /** False when the existing list request may be truncated or malformed. */
+        val completePage: Boolean = true,
     ) : SeatReservationsResult
 
     data class SessionExpired(val message: String) : SeatReservationsResult
@@ -189,6 +191,9 @@ interface SeatReadPort {
 
     /** 查询某日「我的预约」列表；真实契约见 [ChaoxingSeatEndpoints.reserveListUrl]。 */
     suspend fun myReservations(date: LocalDate): SeatReservationsResult
+
+    /** The same read-only list, used before creating a new reservation (not to verify a write). */
+    suspend fun reservationsForQuota(date: LocalDate): SeatReservationsResult = myReservations(date)
 }
 
 /** 写操作结果（阶段 2 使用）。 */

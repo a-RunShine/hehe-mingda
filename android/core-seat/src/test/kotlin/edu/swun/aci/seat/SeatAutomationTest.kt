@@ -43,6 +43,10 @@ class SeatAutomationTest {
         val reservationRequests = mutableListOf<LocalDate>()
         val readResults = ArrayDeque<SeatReadResult>()
         val reservationResults = ArrayDeque<SeatReservationsResult>()
+        var quotaResult: SeatReservationsResult? = null
+        val quotaResults = ArrayDeque<SeatReservationsResult>()
+        override suspend fun reservationsForQuota(date: LocalDate): SeatReservationsResult =
+            quotaResults.removeFirstOrNull() ?: quotaResult ?: SeatReservationsResult.Success(date, emptyList())
         override suspend fun readDay(request: SeatDayRequest): SeatReadResult {
             readRequests += request
             return readResults.removeFirstOrNull() ?: SeatReadResult.TransportFailed("unexpected readDay")
@@ -146,6 +150,80 @@ class SeatAutomationTest {
 
     private fun reservation(id: String, seat: String, startMinute: Int, endMinute: Int): SeatReservationRecord =
         SeatReservationRecord(id, seat, startMinute, endMinute, targetDate)
+
+    @Test
+    fun `学习通另有3笔有效预约时只提交一段并保留额度缺口`() = runTest {
+        val k = kit(prefsRaw = prefs(candidates = listOf("002"), endMinute = 18 * 60))
+        val external = (1..3).map { n ->
+            reservation("EX-$n", "001", n * 30, (n + 1) * 30)
+                .copy(status = SeatReservationRecord.STATUS_PENDING, roomId = 12611)
+        }
+        k.read.quotaResult = SeatReservationsResult.Success(targetDate, external)
+        k.read.readResults += SeatReadResult.Success(12611, targetDate, listOf(fullDay("002")))
+        k.write.reserveResults += SeatWriteResult.Ok("R-1")
+        k.write.reserveResults += SeatWriteResult.Ok("R-2")
+        val outcome = assertInstanceOf(BookingRunOutcome.Planned::class.java, k.automation.runBooking(runNow))
+        assertEquals(listOf(480 to 840), k.write.reserveCalls.map { it.startMinute to it.endMinute })
+        assertTrue(outcome.plan.uncovered.any { it.reason == UncoveredReason.OVER_SEGMENT_LIMIT && it.startMinute == 840 })
+    }
+
+    @Test
+    fun `学习通列表缺日期状态或分页完整性和网络失败都不能继续提交`() = runTest {
+        val row = reservation("EX", "001", 480, 540)
+        val unknowns = listOf(
+            SeatReservationsResult.Success(targetDate, listOf(row)),
+            SeatReservationsResult.Success(targetDate, listOf(row.copy(date = null, status = SeatReservationRecord.STATUS_PENDING))),
+            SeatReservationsResult.Success(targetDate, emptyList(), completePage = false),
+            SeatReservationsResult.TransportFailed("network"),
+        )
+        for (unknown in unknowns) {
+            val k = kit()
+            k.read.quotaResult = unknown
+            val outcome = assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, k.automation.runBooking(runNow))
+            assertTrue(outcome.reason.contains("额度未核实"))
+            assertTrue(k.write.reserveCalls.isEmpty())
+            assertEquals(SeatNotificationPriority.HIGH_ALERT, k.notifier.notifications.single().priority)
+        }
+    }
+
+    @Test
+    fun `第一段成功后外部新增订单耗尽额度时停止后续写且保留首段`() = runTest {
+        val k = kit(prefsRaw = prefs(candidates = listOf("002"), endMinute = 18 * 60))
+        val external = (1..3).map { n ->
+            reservation("EX-$n", "001", n * 30, (n + 1) * 30)
+                .copy(status = SeatReservationRecord.STATUS_PENDING, roomId = 12611)
+        }
+        k.read.quotaResults += SeatReservationsResult.Success(targetDate, external.take(2))
+        k.read.quotaResults += SeatReservationsResult.Success(targetDate, external.take(2))
+        k.read.quotaResult = SeatReservationsResult.Success(targetDate, external)
+        k.read.readResults += SeatReadResult.Success(12611, targetDate, listOf(fullDay("002")))
+        k.write.reserveResults += SeatWriteResult.Ok("R-1")
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, k.automation.runBooking(runNow))
+        assertEquals(1, k.write.reserveCalls.size)
+        val recorded = k.ledger.load(targetDate)!!
+        assertEquals("R-1", recorded.segments.first().reserveId)
+        assertEquals(SegmentStatus.RESERVED, recorded.segments.first().status)
+        assertEquals(listOf("08:00–14:00"), k.notifier.notifications.last().reservedTimes)
+    }
+
+    @Test
+    fun `手动确认前已被学习通占用额度时拒绝整份超额计划`() = runTest {
+        val k = kit()
+        val row = (1..3).map { n ->
+            reservation("EX-$n", "001", n * 30, (n + 1) * 30)
+                .copy(status = SeatReservationRecord.STATUS_PENDING, roomId = 12611)
+        }
+        k.read.quotaResult = SeatReservationsResult.Success(targetDate, row)
+        val room = SeatRooms.NAN_GUAN_2F_B
+        val plan = DayPlan(targetDate, room, "002", StudyPeriod(480, 960), listOf(
+            ReservationSegment(targetDate, room, "002", 480, 840),
+            ReservationSegment(targetDate, room, "002", 840, 960),
+        ), emptyList())
+        val result = assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, k.automation.submitConfirmedPlan(plan, runNow))
+        assertTrue(result.reason.contains("额度"))
+        assertTrue(k.write.reserveCalls.isEmpty())
+        assertTrue(k.ledger.map.isEmpty())
+    }
 
     @Test
     fun `开关关闭时不查询不提交不通知`() = runTest {

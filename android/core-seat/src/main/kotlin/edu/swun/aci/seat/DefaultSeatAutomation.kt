@@ -113,6 +113,13 @@ class DefaultSeatAutomation(
 
         while (true) {
             if (record.segments.isEmpty()) {
+                val quota = quotaFor(targetDate, record.segments)
+                val problem = quotaProblem(quota)
+                if (problem != null) {
+                    notify(quotaNotification(targetDate, record, problem))
+                    return BookingRunOutcome.NeedsHuman(problem)
+                }
+                val knownQuota = quota as SeatQuota.Known
                 if (globalMode) {
                     when (val read = readAreasWithRetry(candidateKeys.map { it.roomId }.distinct(), targetDate)) {
                         is AreaReadOutcome.SessionExpired -> {
@@ -130,7 +137,7 @@ class DefaultSeatAutomation(
                                     studyPeriod = period,
                                     candidates = candidateKeys,
                                     availabilities = read.availabilities,
-                                    existingReservedCount = 0,
+                                    existingReservedCount = knownQuota.used,
                                 )
                             ) {
                                 is ReservationPlanOutcome.Invalid -> {
@@ -212,8 +219,10 @@ class DefaultSeatAutomation(
                         is SeatPlanOutcome.Planned -> {
                             record = record.copy(
                                 seat = planned.plan.seat,
-                                segments = planned.plan.segments,
-                                uncovered = planned.plan.uncovered,
+                                segments = planned.plan.segments.take(knownQuota.remaining),
+                                uncovered = planned.plan.uncovered + planned.plan.segments.drop(knownQuota.remaining).map {
+                                    UncoveredInterval(it.startMinute, it.endMinute, UncoveredReason.OVER_SEGMENT_LIMIT)
+                                },
                                 status = null,
                                 message = null,
                                 completed = false,
@@ -1699,20 +1708,18 @@ class DefaultSeatAutomation(
             completed = false,
             updatedAt = now,
         )
-        val existingReserved = record.segments.count {
-            it.status == SegmentStatus.RESERVED ||
-                it.status == SegmentStatus.RESERVED_UNVERIFIED ||
-                it.status == SegmentStatus.SUBMITTING
-        }
-        if (existingReserved + plan.segments.size > SeatRules.MAX_SIMULTANEOUS_RESERVATIONS) {
-            val gap = existingReserved + plan.segments.size - SeatRules.MAX_SIMULTANEOUS_RESERVATIONS
-            return BookingRunOutcome.NeedsHuman("可预约笔数不足：还缺 $gap 笔额度，请减少时段后重新查询")
-        }
         val existingKeys = record.segments.map {
             Triple(it.room.id, it.seat, it.startMinute to it.endMinute)
         }.toSet()
         val newSegments = plan.segments.filter {
             Triple(it.room.id, it.seat, it.startMinute to it.endMinute) !in existingKeys
+        }
+        if (newSegments.isNotEmpty()) {
+            val quota = quotaFor(date, record.segments)
+            quotaProblem(quota)?.let { return BookingRunOutcome.NeedsHuman(it) }
+            if (newSegments.size > (quota as SeatQuota.Known).remaining) {
+                return BookingRunOutcome.NeedsHuman("学习通已有预约，剩余额度不足；请减少时段后重新确认")
+            }
         }
         record = record.copy(
             room = plan.room,
@@ -1752,6 +1759,29 @@ class DefaultSeatAutomation(
     // ------------------------------------------------------------------
     // 逐段提交
     // ------------------------------------------------------------------
+
+    private suspend fun quotaFor(date: LocalDate, segments: List<ReservationSegment>): SeatQuota =
+        SeatQuota.from(date, readPort.reservationsForQuota(date), segments)
+
+    private fun quotaProblem(quota: SeatQuota): String? = when (quota) {
+        is SeatQuota.Unknown -> "预约额度未核实：${quota.reason}，已停止提交"
+        is SeatQuota.Known -> if (quota.remaining == 0) "学习通已用满 4 笔预约额度，已停止提交" else null
+    }
+
+    private fun quotaNotification(date: LocalDate, record: SeatLedgerRecord, problem: String): SeatNotification {
+        val kept = SeatNotificationComposer.reservedTimes(record)
+        val action = "请先在学习通查看有效预约，再回到图书馆座位处理。"
+        return SeatNotification(
+            kind = SeatNotificationKind.QUERY_FAILED,
+            priority = SeatNotificationPriority.HIGH_ALERT,
+            date = date,
+            seat = record.seat,
+            title = "图书馆预约额度需确认",
+            body = problem + (if (kept.isNotEmpty()) "；已确认：" + kept.joinToString("、") else "") + "。" + action,
+            reservedTimes = kept,
+            nextAction = action,
+        )
+    }
 
     private sealed interface SubmitPhase {
         data class Finished(val record: SeatLedgerRecord) : SubmitPhase
@@ -1840,6 +1870,22 @@ class DefaultSeatAutomation(
                             break@inner
                         }
                     }
+                }
+                // The current plan is not proof of today's server-side quota. Recheck each
+                // new write (including a manual confirmation and a verified-absent retry).
+                val quota = quotaFor(targetDate, current.segments)
+                val problem = quotaProblem(quota)
+                if (problem != null) {
+                    val stopped = current.copy(
+                        status = SeatLedgerRunStatus.NEEDS_HUMAN,
+                        message = problem,
+                        updatedAt = clock(),
+                    )
+                    return SubmitPhase.Stop(
+                        record = stopped,
+                        outcome = BookingRunOutcome.NeedsHuman(problem),
+                        notification = quotaNotification(targetDate, stopped, problem),
+                    )
                 }
                 val submittingAt = clock()
                 current = current.updateSegment(index) {

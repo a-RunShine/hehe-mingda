@@ -8,6 +8,11 @@
     <!-- 通知（Android 13+ 运行时权限）：三档通知都要它 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 到馆提醒：明确开启后仅在预约提醒窗口内使用设备定位，不作为签到证明。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
     <!-- 精确闹钟：Android 13+ 默认不授予，必须引导用户到系统设置里打开 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
@@ -83,6 +88,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="按课表精确闹钟唤醒后，在锁屏状态下用离屏 WebView 做限时签到探活" />
         </service>
+
+        <receiver android:name=".seat.SeatArrivalReceiver" android:exported="false" />
 
         <!-- 精确闹钟到点 -> 拉起前台服务。不 exported：只有 AlarmManager 会投递。 -->
         <receiver

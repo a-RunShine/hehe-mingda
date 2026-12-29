@@ -257,6 +257,8 @@ object SeatRuntime {
     ): SeatAttendanceScheduleSync {
         val appContext = context.applicationContext
         val snapshot = attendanceSnapshot(appContext, now)
+        SeatArrivalAssistant.sync(appContext, if (snapshot.corrupted) emptyList() else
+            SeatAttendancePlanner.groups(snapshot.segments, snapshot.attendance), now)
         if (snapshot.corrupted) {
             cancelAttendanceScheduling(appContext)
             RecentRunLogStore.append(appContext, "座位账本损坏，已取消全部到点任务闹钟")

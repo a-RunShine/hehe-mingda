@@ -101,7 +101,7 @@ internal object ChaoxingSeatPageParser {
      * Missing deptIdEnc is distinct from the officially declared empty value.
      */
     fun parseThirdContext(html: String): ThirdContext? {
-        val scripts = Regex("""(?is)<script\b[^>]*>.*?</script\s*>""").findAll(html)
+        val scripts = Regex("""(?is)<script\b[^>]*>(.*?)</script\s*>""").findAll(html).toList()
         val officialScript = Regex(
             """(?is)\bsrc\s*=\s*['"](?:https://office-static\.chaoxing\.com|//office-static\.chaoxing\.com)?/r/staticreserve/js/src/front/apps/seat/submit/third/seat_select_third\.js(?:\?[^'"]*)?['"]""",
         )
@@ -109,28 +109,149 @@ internal object ChaoxingSeatPageParser {
         if (scripts.none { officialScript.containsMatchIn(it.value) || officialModule.containsMatchIn(it.value) }) return null
         val inputs = hiddenInputs(html)
         val salt = inputs["submit_enc"]?.takeIf { it.isNotBlank() } ?: return null
-        fun declared(name: String): List<String> {
-            val literals = Regex("""\b(?:var|let|const)\s+${Regex.escape(name)}\s*=\s*(['"])([^'"]*)\1""")
-                .findAll(html).map { it.groupValues[2] }.toList()
+        fun declared(name: String): List<String>? {
+            val literals = scriptLiteralAssignments(scripts.map { it.groupValues[1] }, name) ?: return null
             return (literals + listOfNotNull(inputs[name])).distinct()
         }
-        val dept = declared("deptIdEnc").singleOrNull() ?: return null
-        if (declared("captcha").any { it.isNotEmpty() } || declared("wyToken").any { it.isNotEmpty() }) return null
+        val dept = declared("deptIdEnc")?.singleOrNull() ?: return null
+        val captcha = declared("captcha") ?: return null
+        val wyToken = declared("wyToken") ?: return null
+        if (captcha.any { it.isNotEmpty() } || wyToken.any { it.isNotEmpty() }) return null
         // The same blank fidEnc ordinary room/info read was confirmed for these rooms.
         // If the page actually declares a context, pass that value rather than guessing.
-        val fids = declared("fidEnc")
+        val fids = declared("fidEnc") ?: return null
         if (fids.size > 1) return null
         val fid = fids.singleOrNull() ?: ""
         return ThirdContext(salt, dept, fid)
     }
 
-    /** Ignore only non-rendered scripts, styles and comments of the verified official template.
-     * Any challenge wording in the remaining actual page still requires human interaction.
+    /**
+     * Recognise the page's real comma-delimited variable declarations and standalone
+     * literal assignments, not mentions in comments, strings, or object properties.
+     * A dynamic/conflicting direct assignment is uncertainty, not an empty value.
      */
-    fun visiblePageMarkup(html: String): String = html
-        .replace(Regex("""(?is)<!--.*?-->"""), "")
-        .replace(Regex("""(?is)<script\b[^>]*>.*?</script\s*>"""), "")
-        .replace(Regex("""(?is)<style\b[^>]*>.*?</style\s*>"""), "")
+    private fun scriptLiteralAssignments(scripts: List<String>, name: String): List<String>? {
+        val assignment = Regex("""(?m)(?:^|[;,]|\b(?:var|let|const)\s+)\s*${Regex.escape(name)}\s*=(?!=|>)""")
+        val mutation = Regex("""\b${Regex.escape(name)}\s*(?:\+=|-=|\*=|/=|%=|\+\+|--)""")
+        val results = mutableListOf<String>()
+        for (source in scripts) {
+            val masked = maskJsStringsAndComments(source)
+            if (mutation.containsMatchIn(masked)) return null
+            for (match in assignment.findAll(masked)) {
+                var i = match.range.last + 1
+                while (i < source.length && source[i].isWhitespace()) i++
+                val quote = source.getOrNull(i)?.takeIf { it == '\'' || it == '"' } ?: return null
+                val start = ++i
+                while (i < source.length && source[i] != quote) {
+                    if (source[i] == '\\' || source[i] == '\n' || source[i] == '\r') return null
+                    i++
+                }
+                if (i >= source.length) return null
+                val value = source.substring(start, i++)
+                var newline = false
+                while (i < source.length && source[i].isWhitespace()) {
+                    if (source[i] == '\n' || source[i] == '\r') newline = true
+                    i++
+                }
+                if (i != source.length && source[i] !in setOf(',', ';') &&
+                    !(newline && Regex("""(?:var|let|const)\s+""").find(source, i)?.range?.first == i)
+                ) return null
+                results += value
+            }
+        }
+        return results
+    }
+
+    private fun maskJsStringsAndComments(source: String): String {
+        val masked = source.toCharArray()
+        fun erase(i: Int) {
+            if (masked[i] != '\n' && masked[i] != '\r') masked[i] = ' '
+        }
+        var i = 0
+        while (i < source.length) {
+            when {
+                source.startsWith("//", i) -> {
+                    while (i < source.length && source[i] != '\n' && source[i] != '\r') erase(i++)
+                }
+                source.startsWith("/*", i) -> {
+                    erase(i++)
+                    erase(i++)
+                    while (i < source.length && !source.startsWith("*/", i)) erase(i++)
+                    if (i < source.length) {
+                        erase(i++)
+                        erase(i++)
+                    }
+                }
+                source[i] in setOf('\'', '"', '`') -> {
+                    val quote = source[i]
+                    erase(i++)
+                    while (i < source.length) {
+                        val current = source[i]
+                        erase(i++)
+                        if (current == '\\' && i < source.length) {
+                            erase(i++)
+                        } else if (current == quote) break
+                    }
+                }
+                else -> i++
+            }
+        }
+        return String(masked)
+    }
+
+    /**
+     * The ordinary third-page Vue client has one initially hidden static title:
+     * number_validator_pop v-show=captchaShow > number_validator_top > span.
+     * Public script initialises captchaShow=false and only changes it after the
+     * official loadCaptcha call; rendered real page independently confirmed this
+     * exact label is not visible. Only remove its single inert title from the
+     * diagnostic scan, never the actual page or challenge contents.
+     *
+     * Both current official security flags are still required before submission.
+     * Every other security marker retains the original stop behavior.
+     */
+    fun visiblePageMarkup(html: String): String {
+        val markup = html
+            .replace(Regex("""(?is)<!--.*?-->"""), "")
+            .replace(Regex("""(?is)<script\b[^>]*>.*?</script\s*>"""), "")
+            .replace(Regex("""(?is)<style\b[^>]*>.*?</style\s*>"""), "")
+        val div = """<div\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
+        val span = """<span\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
+        val title = Regex("""(?is)($div)(\s*)($div)(\s*)($span)([^<>]*)(</span\s*>)(\s*)(</div\s*>)""")
+        val matches = title.findAll(markup).filter { match ->
+            val parent = tagAttributes(match.groupValues[1]) ?: return@filter false
+            val child = tagAttributes(match.groupValues[3]) ?: return@filter false
+            val spanAttrs = tagAttributes(match.groupValues[5]) ?: return@filter false
+            if (parent["class"]?.trim() != "number_validator_pop" || parent["v-show"] != "captchaShow" ||
+                child["class"]?.trim() != "number_validator_top" ||
+                listOf("v-if", "v-else-if", ":class", "v-bind:class", ":style", "v-bind:style", "style")
+                    .any { it in parent || it in child } ||
+                child.containsKey("v-show") ||
+                Regex("""\bv-else(?:\s|=|>)""").containsMatchIn(match.groupValues[1] + match.groupValues[3])
+            ) return@filter false
+            val content = match.groupValues[6].trim()
+            val translated = Regex("""\${'$'}t\s*\(\s*(['"])安全验证\1\s*\)""")
+            val staticText = content == "安全验证" ||
+                (content.startsWith("{{") && content.endsWith("}}") &&
+                    translated.matches(content.removePrefix("{{").removeSuffix("}}").trim()))
+            val expression = listOfNotNull(spanAttrs["v-text"], spanAttrs["v-html"]).singleOrNull()
+            val staticAttr = content.isEmpty() && expression != null && translated.matches(expression.trim())
+            (staticText || staticAttr) && match.value.split("安全验证").size == 2
+        }.toList()
+        if (matches.size != 1) return markup
+        val match = matches.single()
+        return markup.replaceRange(match.range, match.value.replace("安全验证", ""))
+    }
+
+    private fun tagAttributes(tag: String): Map<String, String>? {
+        val attrs = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
+        val grouped = attrs.findAll(tag).groupBy { it.groupValues[1] }
+        if (grouped.values.any { it.size != 1 }) return null
+        return grouped.mapValues { (_, matches) ->
+            val value = matches.single().groupValues
+            value[2].ifEmpty { value[3].ifEmpty { value[4] } }
+        }
+    }
 
     private fun hiddenInputs(html: String): Map<String, String> {
         val map = linkedMapOf<String, String>()

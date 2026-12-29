@@ -297,6 +297,83 @@ class ChaoxingSeatWriteAdapterTest {
         }
     }
 
+
+    private val inertValidatorTitle =
+        """<div class="number_validator_pop" v-show="captchaShow">
+            <div class="number_validator_top"><span>{{ ${'$'}t('安全验证') }}</span></div>
+            <img v-bind:src="captchaUrl">
+            </div>"""
+
+    @Test
+    fun `官方初始隐藏验证码标题不是现行挑战且仍须最新两项明确关闭配置`() = runTest {
+        val page = officialThirdPage.replace("var deptIdEnc = '';\nvar fidEnc = '';", "var other = 1, deptIdEnc = '', fidEnc = 'explicit-context';") +
+            inertValidatorTitle
+        val transport = thirdFlow(html = page)
+        assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl, submitUrl), transport.requests.map { it.url })
+        assertTrue(transport.requests[2].body.orEmpty().contains("fidEnc=explicit-context"))
+        val riskEnabled = thirdFlow(html = page, risk = SeatHttpResponse(200, riskBody("true")))
+        assertTrue(adapter(riskEnabled).reserve(segment) is SeatWriteResult.NeedsHuman)
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl, riskConfigUrl), riskEnabled.requests.map { it.url })
+        val captchaEnabled = thirdFlow(html = page, room = SeatHttpResponse(200, officialRoomBody(security = "1")))
+        assertTrue(adapter(captchaEnabled).reserve(segment) is SeatWriteResult.NeedsHuman)
+        assertEquals(listOf(selectUrl, thirdPage, thirdRoomUrl), captchaEnabled.requests.map { it.url })
+    }
+
+    @Test
+    fun `只有经验证的隐藏标题例外而活动未知或其它安全提示仍拒绝提交`() = runTest {
+        val badTitles = listOf(
+            inertValidatorTitle.replace("v-show=\"captchaShow\"", ""),
+            inertValidatorTitle.replace("v-show=\"captchaShow\"", "v-show=\"true\""),
+            inertValidatorTitle.replace("v-show=\"captchaShow\"", "style=\"display:none\""),
+            inertValidatorTitle.replace("v-show=\"captchaShow\"", "v-if=\"captchaShow\""),
+            inertValidatorTitle.replace("number_validator_pop", "other_pop"),
+            inertValidatorTitle.replace("number_validator_top", "other_top"),
+            inertValidatorTitle.replace("安全验证", "请完成安全验证"),
+            inertValidatorTitle + "<div>请完成验证</div>",
+            inertValidatorTitle.replace("<img v-bind:src=\"captchaUrl\">", "<img v-bind:src=\"captchaUrl\"><div>安全验证失败</div>"),
+        )
+        for (fragment in badTitles) {
+            val transport = thirdFlow(html = officialThirdPage + fragment)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+        }
+    }
+
+    @Test
+    fun `页面逗号及独立赋值的明确空机构字段与非空fid上下文按原值使用`() = runTest {
+        val variants = listOf(
+            "var other = 1, deptIdEnc = '', fidEnc = 'explicit-context';",
+            "deptIdEnc = ''; fidEnc = 'explicit-context';",
+        )
+        for (declarations in variants) {
+            val page = officialThirdPage.replace("var deptIdEnc = '';\nvar fidEnc = '';", declarations)
+            val transport = thirdFlow(html = page)
+            assertEquals(SeatWriteResult.Ok("R-test"), adapter(transport).reserve(segment))
+            assertTrue(transport.requests[2].body.orEmpty().contains("fidEnc=explicit-context"))
+            assertTrue(transport.requests.last().body.orEmpty().contains("deptIdEnc="))
+        }
+    }
+
+    @Test
+    fun `注释字符串属性或冲突动态赋值不能当作页面明示机构字段`() = runTest {
+        val invalid = listOf(
+            "// var deptIdEnc = '';",
+            "/* var deptIdEnc = ''; */",
+            """var text = "var deptIdEnc = '';";""",
+            "other.deptIdEnc = '';",
+            "var other = 1, deptIdEnc = ''; deptIdEnc = 'conflict';",
+            "var other = 1, deptIdEnc = ''; deptIdEnc = getValue();",
+            "var other = 1, deptIdEnc = ''; fidEnc = 'one'; fidEnc = 'two';",
+        )
+        for (assignment in invalid) {
+            val page = officialThirdPage.replace("var deptIdEnc = '';\nvar fidEnc = '';", assignment)
+            val transport = thirdFlow(html = page)
+            assertTrue(adapter(transport).reserve(segment) is SeatWriteResult.NeedsHuman)
+            assertEquals(listOf(selectUrl, thirdPage), transport.requests.map { it.url })
+        }
+    }
+
     @Test
     fun `官方返回支付跳转不能被当作已经预约成功`() = runTest {
         val transport = thirdFlow(submitted = SeatHttpResponse(200, """{"success":true,"data":{"payUrl":"https://example.invalid/pay","seatReserve":{}}}"""))

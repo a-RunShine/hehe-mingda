@@ -375,7 +375,7 @@ class SeatFiveAreasTest {
             SeatJsonParser.RoomInfoParse.Unknown::class.java,
             SeatJsonParser.parseRoomInfo(missingMap, 9988, date),
         )
-        assertEquals(AreaUnknownReason.MISSING_FIELD, missing.reason)
+        assertEquals(AreaUnknownReason.OCCUPANCY_NOT_READY, missing.reason)
 
         val wrongDate = assertInstanceOf(
             SeatJsonParser.RoomInfoParse.Unknown::class.java,
@@ -541,6 +541,68 @@ class SeatFiveAreasTest {
         write to ledger,
         notifier,
     )
+
+    @Test
+    fun `18点占用表尚未返回时保持未知并在窗口内重新查询`() = runTest {
+        val start = LocalDateTime.of(2026, 12, 28, 18, 0, 0)
+        var now = start
+        var queries = 0
+        val missing = """{"success":true,"data":{"seatRoom":{"id":9988,"capacity":312,"isOpen":0},"seatConfig":{"timeUnit":30},"seatAttributes":[]}}"""
+        val actual = ChaoxingSeatReadAdapter(
+            cookieHeader = { "test-fixture" },
+            httpGet = { _, _ -> SeatHttpResponse(500) },
+            httpPost = { _, _, _ ->
+                queries++
+                SeatHttpResponse(200, if (queries == 1) missing else roomInfoJson())
+            }, clock = { now },
+        )
+        val read = object : SeatReadPort by FakeReadPort() {
+            override suspend fun readAreaDay(request: SeatAreaDayRequest) = actual.readAreaDay(request)
+        }
+        val write = FakeWritePort()
+        val notifier = RecordingNotifier()
+        val automation = DefaultSeatAutomation(
+            preferencesPort = MemoryPrefs(globalPrefs(end = 12 * 60)),
+            readPort = read, writePort = write, ledgerPort = MemoryLedger(), notifier = notifier,
+            clock = { now }, sleeper = { now = now.plusNanos(it * 1_000_000L) },
+        )
+        val outcome = automation.runBooking(start)
+        assertInstanceOf(BookingRunOutcome.Planned::class.java, outcome)
+        assertTrue(queries >= 3)
+        assertTrue(now > start)
+        assertEquals(1, write.reserveCalls.size)
+    }
+
+    @Test
+    fun `缺占用表到截止仍失败且不提交_之后手动确认可替换未预约计划`() = runTest {
+        val start = LocalDateTime.of(2026, 12, 28, 18, 2, 59)
+        var now = start
+        var missing = true
+        var queries = 0
+        val actual = ChaoxingSeatReadAdapter(cookieHeader = { "test-fixture" },
+            httpGet = { _, _ -> SeatHttpResponse(500) }, httpPost = { _, _, _ ->
+                queries++
+                SeatHttpResponse(200, roomInfoJson(usedMap = if (missing) "null" else "{}"))
+            }, clock = { now })
+        val read = object : SeatReadPort by FakeReadPort() {
+            override suspend fun readAreaDay(request: SeatAreaDayRequest) = actual.readAreaDay(request)
+        }
+        val write = FakeWritePort()
+        val ledger = MemoryLedger()
+        val notifier = RecordingNotifier()
+        val automation = DefaultSeatAutomation(preferencesPort = MemoryPrefs(globalPrefs(end = 12 * 60)), readPort = read,
+            writePort = write, ledgerPort = ledger, notifier = notifier, clock = { now }, sleeper = { now = now.plusNanos(it * 1_000_000L) })
+        assertInstanceOf(BookingRunOutcome.QueryFailed::class.java, automation.runBooking(start))
+        assertTrue(write.reserveCalls.isEmpty())
+        assertEquals(2, queries)
+        assertEquals(start.plusSeconds(1), now)
+        missing = false
+        val key = SeatKey(9988, "128")
+        val plan = DayPlan(date, key.area.room, key.seatNum, StudyPeriod(480, 720),
+            listOf(ReservationSegment(date, key.area.room, key.seatNum, 480, 720)), emptyList())
+        assertInstanceOf(BookingRunOutcome.Planned::class.java, automation.submitConfirmedPlan(plan, now))
+        assertEquals(listOf(date), write.reserveCalls.map { it.date })
+    }
 
     @Test
     fun `验收示例_第二段失败保留首段且不显示全程成功`() = runTest {

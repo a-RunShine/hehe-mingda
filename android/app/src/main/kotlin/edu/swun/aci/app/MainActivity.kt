@@ -521,7 +521,7 @@ class MainActivity : ComponentActivity() {
     private val termBrowser: edu.swun.aci.app.data.ScheduleTermBrowser by lazy {
         edu.swun.aci.app.data.ScheduleTermBrowser(
             store = browsingScheduleStore,
-            fetchSemester = { targetTerm, weeks -> fetchBrowsingSemester(targetTerm, weeks) },
+            fetchSemester = campusReadout.scheduleBrowsingSource({ termBrowserState.activeTermId }, ::fetchBrowsingSemester)::load,
             fetchTermIds = {
                 withContext(Dispatchers.IO) {
                     edu.swun.aci.app.data.GatewayScoreSource(
@@ -1716,7 +1716,7 @@ class MainActivity : ComponentActivity() {
     /**
      * 拉取一个浏览学期的整学期课表。
      *
-     * 只走 [SemesterSync.fetch] 按指定 `xnxqdm` 拉取：不写 [semesterCache]，不经过
+     * 未来学期走教务，历史学期走考勤：不写 [semesterCache]，不经过
      * `LoginTransaction` / `SemesterRefreshPolicy` / `ScheduleApply` / 小组件刷新。
      */
     private suspend fun fetchBrowsingSemester(
@@ -2294,7 +2294,7 @@ class MainActivity : ComponentActivity() {
         courseSheet?.let { course ->
             edu.swun.aci.app.ui.app.CourseArchiveSheet(
                 course = course,
-                credits = creditsByNameState[course.kcm],
+                credits = if (termBrowserState.isPreviewing) null else creditsByNameState[course.kcm],
                 onDismiss = {
                     courseSheet = null
                     courseSheetFocus = null

@@ -127,6 +127,8 @@ class ScheduleTermBrowser(
             store = store,
             fetch = fetchSemester,
             nowEpochMillis = nowEpochMillis,
+            fromAcademicSystem = ScheduleBrowsingSource.usesAcademic(term, state.activeTermId),
+            isCurrent = { myGen == generation },
             publish = { next ->
                 if (myGen == generation) {
                     update { it.copy(browsing = next) }
@@ -154,6 +156,8 @@ class ScheduleTermBrowser(
             store = store,
             fetch = fetchSemester,
             nowEpochMillis = nowEpochMillis,
+            fromAcademicSystem = ScheduleBrowsingSource.usesAcademic(previewing, state.activeTermId),
+            isCurrent = { myGen == generation },
             publish = { next ->
                 if (myGen == generation) {
                     update { it.copy(browsing = next) }

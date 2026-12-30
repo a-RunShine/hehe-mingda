@@ -47,11 +47,11 @@ internal data class SeatTimeDraft(
 }
 
 @Composable
-internal fun SeatTimeEditor(draft: SeatTimeDraft, now: Int, onChange: (SeatTimeDraft) -> Unit) {
+internal fun SeatTimeEditor(draft: SeatTimeDraft, now: Int, allowNow: Boolean = true, onChange: (SeatTimeDraft) -> Unit) {
     val today = draft.areaIds.isNotEmpty()
     var showCustomAreas by remember { mutableStateOf(today && draft.areaIds.size < SeatAreas.ALL.size) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (today) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (today && allowNow) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FinderPill("从现在开始", draft.useNow) { onChange(draft.selectNow(now)) }
             FinderPill("自定时段", !draft.useNow) { onChange(draft.selectCustom(now)) }
         }

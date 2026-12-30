@@ -194,6 +194,7 @@ fun ScheduleScreen(
     isRefreshing: Boolean = false,
     /** 用户主动下拉刷新课表；null 时不包下拉刷新容器（默认兼容旧调用）。 */
     onRefresh: (() -> Unit)? = null,
+    previewStatus: edu.swun.aci.app.data.BrowsingUiState = edu.swun.aci.app.data.BrowsingUiState.Idle,
 ) {
     val reducedMotion = rememberReducedMotion()
     val safeMaxWeek = maxOf(1, maxWeek)
@@ -342,6 +343,12 @@ fun ScheduleScreen(
         Spacer(Modifier.height(10.dp))
 
         when {
+            previewStatus is edu.swun.aci.app.data.BrowsingUiState.Loading ->
+                ScheduleEmpty("正在读取课表", "请稍候，正在查询所选学期。")
+            previewStatus is edu.swun.aci.app.data.BrowsingUiState.EmptyUnpublished ->
+                ScheduleEmpty("该学期暂无已排课程", "教务系统尚未返回课程，可在学期列表中刷新。")
+            previewStatus is edu.swun.aci.app.data.BrowsingUiState.Error ->
+                ScheduleEmpty("课表查询失败", previewStatus.message)
             syncing -> ScheduleEmpty("正在同步课表", "请稍后，同步完成后这里就是本学期课表")
             semester == null -> ScheduleEmpty("还没有你的课表", "到「我的 → 教务账号」登录并同步。")
             else -> {
@@ -843,11 +850,12 @@ private fun WeekDatesPage(
     showTodayMarks: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    // 浏览学期尚未取得该学期校历，不能拿在读学期的日期推算。
     val monday = LocalDate.ofEpochDay(mondayEpochDay)
     val isThisWeek = week == currentWeek
     Row(modifier = modifier.padding(horizontal = 2.dp)) {
         Box(Modifier.width(timeCol).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (showTodayMarks) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     "${monday.monthValue}",
                     color = AppColors.Term,
@@ -862,7 +870,7 @@ private fun WeekDatesPage(
         (0 until days).forEach { i ->
             val date = monday.plusDays(i.toLong())
             val isToday = showTodayMarks && isThisWeek && (i + 1) == todayIndex
-            val otherMonth = date.monthValue != monday.monthValue
+            val otherMonth = showTodayMarks && date.monthValue != monday.monthValue
             Box(Modifier.width(colW).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -874,7 +882,7 @@ private fun WeekDatesPage(
                         lineHeight = 13.sp,
                         letterSpacing = 0.6.sp,
                     )
-                    Text(
+                    if (showTodayMarks) Text(
                         "${date.dayOfMonth}",
                         color = if (isToday) AppColors.PrimaryDeep else AppColors.Ink4.copy(alpha = if (otherMonth) 0.4f else 1f),
                         fontSize = 9.sp,

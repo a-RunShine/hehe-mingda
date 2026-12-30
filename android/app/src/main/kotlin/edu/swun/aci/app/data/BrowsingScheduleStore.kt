@@ -38,6 +38,7 @@ class BrowsingScheduleStore internal constructor(
         val change: List<CourseScheduleItemDto>,
         /** 上次拉取里失败周的明细（周次 + 四态 + 脱敏说明），供界面如实提示。 */
         val weekFailures: List<WeekFailureDto> = emptyList(),
+        val fromAcademicSystem: Boolean = false,
     )
 
     @Serializable
@@ -56,6 +57,7 @@ class BrowsingScheduleStore internal constructor(
         maxWeek: Int,
         nowEpochMillis: Long,
         weekFailures: List<SemesterSyncWeekFailure> = emptyList(),
+        fromAcademicSystem: Boolean = false,
     ) {
         val key = safeTerm(term)
         dir.mkdirs()
@@ -66,6 +68,7 @@ class BrowsingScheduleStore internal constructor(
             syncedAtEpochMillis = nowEpochMillis,
             theory = schedule.theorySchedule.map { CourseScheduleItemDto.from(it) },
             change = schedule.changeSchedule.map { CourseScheduleItemDto.from(it) },
+            fromAcademicSystem = fromAcademicSystem,
             weekFailures = weekFailures.map {
                 WeekFailureDto(it.week, it.stateWire, it.detail)
             },
@@ -99,6 +102,7 @@ class BrowsingScheduleStore internal constructor(
                 theorySchedule = envelope.theory.map { it.toDomain() },
                 changeSchedule = envelope.change.map { it.toDomain() },
             ),
+            fromAcademicSystem = envelope.fromAcademicSystem,
             weekFailures = envelope.weekFailures.map {
                 SemesterSyncWeekFailure(it.week, it.stateWire, it.detail)
             },
@@ -133,6 +137,7 @@ class BrowsingScheduleStore internal constructor(
         val syncedAtEpochMillis: Long,
         val schedule: SemesterSchedule,
         val weekFailures: List<SemesterSyncWeekFailure> = emptyList(),
+        val fromAcademicSystem: Boolean = false,
     )
 
     companion object {

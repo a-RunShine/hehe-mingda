@@ -508,7 +508,8 @@ class DefaultSeatAutomation(
                         results += value
                         if (retryableMessage == null &&
                             (value.reason == AreaUnknownReason.TRANSPORT_FAILED ||
-                                value.reason == AreaUnknownReason.BUSINESS_ERROR)
+                                value.reason == AreaUnknownReason.BUSINESS_ERROR ||
+                                value.reason == AreaUnknownReason.OCCUPANCY_NOT_READY)
                         ) {
                             retryableMessage = value.detail ?: value.reason.label
                         }

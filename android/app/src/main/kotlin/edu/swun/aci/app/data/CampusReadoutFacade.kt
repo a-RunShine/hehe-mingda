@@ -66,6 +66,13 @@ class CampusReadoutFacade(
         )
     }
 
+    private val academicScheduleSource by lazy { JwxtScheduleSource(jwxtSession) }
+
+    fun scheduleBrowsingSource(
+        activeTerm: () -> String,
+        attendance: suspend (String, Int) -> edu.swun.aci.signer.SemesterSync.Outcome,
+    ) = ScheduleBrowsingSource(activeTerm, academicScheduleSource::load, attendance)
+
     suspend fun loadExams(termId: String): ExamFetch = examSource.loadTerm(termId)
 
     suspend fun loadCreditSummary(

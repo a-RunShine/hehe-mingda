@@ -918,6 +918,7 @@ fun AppRoot(
                                             onReturnActiveTerm = onScheduleReturnActiveTerm,
                                             isRefreshing = state.syncing || tb.isRefreshingPreview,
                                             onRefresh = onScheduleRefresh,
+                                            previewStatus = tb.browsing,
                                         )
                                     }
                                     MainTab.ME -> MeScreen(

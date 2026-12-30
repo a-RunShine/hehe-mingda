@@ -54,6 +54,8 @@ class ScheduleBrowsingCoordinator(
     private val fetch: suspend (term: String, maxWeek: Int) -> SemesterSync.Outcome,
     private val nowEpochMillis: () -> Long = { System.currentTimeMillis() },
     private val publish: (BrowsingUiState) -> Unit = {},
+    private val fromAcademicSystem: Boolean = false,
+    private val isCurrent: () -> Boolean = { true },
 ) {
 
     var state: BrowsingUiState = BrowsingUiState.Idle
@@ -76,7 +78,8 @@ class ScheduleBrowsingCoordinator(
                 )
             }
             // 空结果只是上次查询时的发布状态，不能阻止后来已发布的课表被再次查询。
-            if (cached != null && cached.schedule.items().isNotEmpty()) {
+            if (cached != null && cached.schedule.items().isNotEmpty() &&
+                (!fromAcademicSystem || cached.fromAcademicSystem)) {
                 return emit(
                     BrowsingUiState.Loaded(
                         termId = term,
@@ -117,6 +120,8 @@ class ScheduleBrowsingCoordinator(
                 ),
             )
         }
+        // 账号切换或新查询后，旧请求即使不响应取消也不能把旧账号数据写回磁盘。
+        if (!isCurrent()) return state
         val failures = outcome.weekFailures.map {
             SemesterSyncWeekFailure(it.week, it.state.wire, it.detail)
         }
@@ -126,8 +131,12 @@ class ScheduleBrowsingCoordinator(
             return emit(
                 BrowsingUiState.Error(
                     term,
-                    "拉取失败：第 " + failedWeeksText(outcome.weekFailures.map { it.week }) +
-                        " 周都没拿到教务数据。",
+                    if (outcome.weekFailures.all { it.state == HealthState.SESSION_EXPIRED }) {
+                        "教务登录已失效，请重新登录校园账号后刷新该学期课表。"
+                    } else {
+                        "拉取失败：第 " + failedWeeksText(outcome.weekFailures.map { it.week }) +
+                            " 周都没拿到教务数据。请稍后刷新。"
+                    },
                     failures,
                 ),
             )
@@ -141,6 +150,7 @@ class ScheduleBrowsingCoordinator(
                     maxWeek = maxWeek,
                     nowEpochMillis = nowEpochMillis(),
                     weekFailures = failures,
+                    fromAcademicSystem = fromAcademicSystem,
                 )
                 true
             } catch (e: Exception) {
@@ -179,6 +189,7 @@ class ScheduleBrowsingCoordinator(
                 maxWeek = maxWeek,
                 nowEpochMillis = nowEpochMillis(),
                 weekFailures = emptyList(),
+                fromAcademicSystem = fromAcademicSystem,
             )
         } catch (_: Exception) {
             // 空结果写不进去不影响本次展示；下次再选会重新拉一次。

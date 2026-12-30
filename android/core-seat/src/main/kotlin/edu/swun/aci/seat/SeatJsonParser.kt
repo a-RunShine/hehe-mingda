@@ -223,9 +223,9 @@ internal object SeatJsonParser {
         }
 
         val usedMapElement = data["groupedReservesMap"]
-            ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 groupedReservesMap")
+            ?: return RoomInfoParse.Unknown(AreaUnknownReason.OCCUPANCY_NOT_READY, "余座数据尚未返回")
         if (usedMapElement is JsonNull) {
-            return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "groupedReservesMap 为 null")
+            return RoomInfoParse.Unknown(AreaUnknownReason.OCCUPANCY_NOT_READY, "余座数据尚未返回")
         }
         val usedMapObj = usedMapElement as? JsonObject
             ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "groupedReservesMap 不是对象")

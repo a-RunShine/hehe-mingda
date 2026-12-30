@@ -7,6 +7,8 @@ import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.SemesterSchedule
 import edu.swun.aci.signer.SemesterSync
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -205,5 +207,41 @@ class ScheduleTermBrowserTest {
 
         browser.selectTerm("2025-2026-2", maxWeek = 20, activeTermLabel = "当前学期")
         assertEquals("2025-2026 第2学期", browser.state.screenTermName("当前学期"))
+    }
+    @Test
+    fun `legacy attendance cache upgrades to academic cache for future term`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("legacy"))
+        store.save(SemesterSchedule(listOf(course("Old attendance"))), "2026-2027-2", 20, 100L)
+        var calls = 0
+        val browser = ScheduleTermBrowser(
+            store, fetchSemester = { _, _ -> calls++; outcome(listOf("Official schedule")) },
+        )
+        browser.syncActiveTerm("2026-2027-1", "Current")
+        browser.selectTerm("2026-2027-2", 20, "Current")
+        assertEquals("Official schedule", browser.state.loadedPreview!!.schedule.items().single().kcm)
+        assertTrue(store.load("2026-2027-2")!!.fromAcademicSystem)
+        browser.selectTerm("2026-2027-1", 20, "Current")
+        browser.selectTerm("2026-2027-2", 20, "Current")
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `late response from previous account cannot repopulate cleared cache`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("account-race"))
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val browser = ScheduleTermBrowser(store, fetchSemester = { _, _ ->
+            started.complete(Unit)
+            finish.await()
+            outcome(listOf("Old account course"))
+        })
+        browser.syncActiveTerm("2026-2027-1", "Current")
+        val request = launch { browser.selectTerm("2026-2027-2", 20, "Current") }
+        started.await()
+        browser.clearOnAccountSwitch()
+        finish.complete(Unit)
+        request.join()
+        assertEquals(BrowsingUiState.Idle, browser.state.browsing)
+        assertTrue(store.cachedTerms().isEmpty())
     }
 }

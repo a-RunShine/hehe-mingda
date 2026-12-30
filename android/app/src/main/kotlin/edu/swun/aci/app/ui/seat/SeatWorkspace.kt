@@ -34,7 +34,7 @@ import edu.swun.aci.seat.TodaySeatCandidate
 import java.time.LocalDate
 
 @Composable
-internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onRecords: () -> Unit) {
+internal fun SeatModeTabs(mode: SeatMode, onMode: (SeatMode) -> Unit, onRecords: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f).selectableGroup().clip(RoundedCornerShape(14.dp)).background(AppColors.Raised).padding(3.dp)) {
@@ -44,7 +44,7 @@ internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (Seat
                     .background(if (active) AppColors.PrimarySoft else AppColors.Raised)
                     .selectable(selected = active, role = Role.Tab) { onMode(it) }
                     .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    Text(if (it == SeatMode.TOMORROW && !nextIsTomorrow) "下次预约" else it.label,
+                    Text(it.label,
                         fontSize = 14.sp, color = if (active) AppColors.PrimaryInk else AppColors.Ink2,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                 }
@@ -54,7 +54,7 @@ internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (Seat
     }
 }
 
-internal enum class FinderState { READY, LOOKING, CHOSEN, CONNECT, CHANGE, LATER, RETRY, FULL, REPAIR, CLOSED }
+internal enum class FinderState { READY, LOOKING, CHOSEN, CONNECT, CHANGE, LATER, RETRY, FULL, REPAIR, CLOSED, BEFORE_OPEN }
 
 @Composable
 internal fun TodayFinderTicket(
@@ -74,6 +74,7 @@ internal fun TodayFinderTicket(
     backup: TodaySeatCandidate?,
     onBackup: (TodaySeatCandidate) -> Unit,
     onOthers: (() -> Unit)?,
+    isTomorrow: Boolean = false,
 ) {
     val shape = RoundedCornerShape(18.dp)
     val selected = candidate?.takeIf { state == FinderState.CHOSEN }
@@ -101,7 +102,7 @@ internal fun TodayFinderTicket(
                     color = AppColors.Ink2, fontSize = 14.sp)
             }
             state == FinderState.READY || state == FinderState.LOOKING -> {
-                Text("今天的学习时段", color = AppColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(if (isTomorrow) "明天的学习时段" else "今天的学习时段", color = AppColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text("$from–$until", Modifier.semantics { heading() },
                     color = AppColors.Ink, fontSize = 35.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold)
                 Text("优先推荐能连续学习的座位", color = AppColors.Ink2, fontSize = 13.sp)

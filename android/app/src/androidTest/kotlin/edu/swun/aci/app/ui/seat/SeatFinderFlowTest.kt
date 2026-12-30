@@ -82,10 +82,10 @@ class SeatFinderFlowTest {
                 partial,emptyList(),emptyList(),SeatAreas.ALL.map { it.id },0,4))
         }
     }
-    private fun show(desk: Desk, initialReservations: Boolean = false) {
+    private fun show(desk: Desk, initialReservations: Boolean = false, now: LocalDateTime = fixed) {
         compose.setContent {
             ParityAppFrame { Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                SeatFinderContent(desk = desk, clock = { fixed }, initialReservations = initialReservations,
+                SeatFinderContent(desk = desk, clock = { now }, initialReservations = initialReservations,
                     onConfirmedBookings = { desk.confirmations++ })
             } }
         }
@@ -111,6 +111,51 @@ class SeatFinderFlowTest {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(),
         ).pressBack()
         compose.waitForIdle()
+    }
+
+    @Test fun manualTomorrowAfterOpeningQueriesTomorrowAndRequiresConfirmation() {
+        val desk = Desk(confirmWrite = true)
+        show(desk, now = fixed.withHour(18).withMinute(1))
+        compose.onNodeWithText("明天手选").performClick()
+        screenshot("manual-tomorrow-entry")
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(fixed.toLocalDate().plusDays(1), desk.query?.date)
+            assertEquals(null, desk.query?.nowMinute)
+            assertEquals(0, desk.writes)
+        }
+        screenshot("manual-tomorrow-recommendation")
+        compose.onNodeWithText("预约此座").performClick()
+        screenshot("manual-tomorrow-confirm")
+        compose.onNodeWithText("明天 · 1月8日").assertExists()
+        compose.onNodeWithText("确认预约").assertExists()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
+        compose.onNodeWithText("确认预约").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(1, desk.writes) }
+        compose.onNodeWithText("预约成功", substring = true).assertExists()
+    }
+
+    @Test fun manualTomorrowMapCanQueryWithoutWriting() {
+        val desk = Desk()
+        show(desk, now = fixed.withHour(18).withMinute(1))
+        compose.onNodeWithText("明天手选").performClick()
+        compose.onNodeWithText("展开地图").performScrollTo().performClick()
+        compose.onNodeWithText("查询余座").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(fixed.toLocalDate().plusDays(1), desk.query?.date); assertEquals(0, desk.writes) }
+        compose.onNodeWithText("收起地图").performClick()
+        compose.onNodeWithText("预约此座").assertExists()
+    }
+
+    @Test fun manualTomorrowBeforeOpeningDoesNotQueryOrReserve() {
+        val desk = Desk()
+        show(desk)
+        compose.onNodeWithText("明天手选").performClick()
+        compose.onNodeWithText("今晚 18:00 开放明天预约").assertExists()
+        compose.onNodeWithText("先选时段").assertExists()
+        compose.runOnIdle { assertEquals(null, desk.query); assertEquals(0, desk.writes) }
     }
 
     @Test fun systemBackClosesSheetThenMapThenSeatRoute() {
@@ -148,7 +193,7 @@ class SeatFinderFlowTest {
     @Test fun headerReturnsToTomorrowPlanWithoutGoingToMe() {
         val desk = Desk()
         showSeatRoute(desk, fromHome = false)
-        compose.onNodeWithText("明天预约").performClick()
+        compose.onNodeWithText("自动预约").performClick()
         compose.onNodeWithText("去地图选座").performScrollTo().performClick()
         compose.onNodeWithText("收起地图").assertIsDisplayed()
         compose.onNodeWithText("图书馆座位").performClick()
@@ -220,7 +265,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("收起地图").assertIsDisplayed()
         compose.onNodeWithText("收起地图").performClick()
         compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
-        compose.onNodeWithText("明天预约").performClick()
+        compose.onNodeWithText("自动预约").performClick()
         compose.onNodeWithText("每天 18:00 自动预约").assertIsDisplayed()
         compose.onNodeWithText("去地图选座").assertIsDisplayed()
         screenshot("tomorrow")

@@ -362,6 +362,7 @@ enum class AreaUnknownReason(val label: String) {
     TRANSPORT_FAILED("网络查询失败"),
     BUSINESS_ERROR("服务返回失败"),
     MISSING_FIELD("响应缺少必要字段"),
+    OCCUPANCY_NOT_READY("占用数据尚未返回"),
     DATE_MISMATCH("响应日期与请求不一致"),
     UNSUPPORTED("当前不支持批量查询"),
 }

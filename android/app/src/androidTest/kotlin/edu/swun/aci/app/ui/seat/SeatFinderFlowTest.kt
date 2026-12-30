@@ -60,6 +60,11 @@ class SeatFinderFlowTest {
         }
         override fun nextOpeningHint() = "今晚 18:00"
         override fun loginEntryUrl() = error("a fixture must never open the network")
+        var schoolRows: List<SeatReservationRecord> = emptyList()
+        override suspend fun loadReservationBook(today: LocalDate) = SeatRecordBook.of(
+            SeatReservationsResult.Success(today, schoolRows),
+            mapOf(today to loadResultFor(today), today.plusDays(1) to loadResultFor(today.plusDays(1))),
+        )
         override suspend fun loadTodayResult() = records
         override suspend fun loadAttendanceStatus() = SeatAttendanceStatus.Missing
         override suspend fun queryToday(request: TodayQueryRequest): SeatTodayQueryOutcome {
@@ -84,6 +89,72 @@ class SeatFinderFlowTest {
                     onConfirmedBookings = { desk.confirmations++ })
             } }
         }
+    }
+
+    private fun showSeatRoute(desk: Desk, fromHome: Boolean) {
+        compose.setContent {
+            ParityAppFrame {
+                val nav = edu.swun.aci.app.ui.app.rememberSecondaryNavigator()
+                androidx.compose.runtime.LaunchedEffect(Unit) { nav.openSeat(fromHome) }
+                edu.swun.aci.app.ui.app.SecondaryPageHost(nav) { page, label, pop ->
+                    val route = (page as edu.swun.aci.app.ui.app.SecondaryPage.Me).sub
+                    edu.swun.aci.app.ui.app.MeSubPage(route, pop, label) {
+                        SeatFinderContent(desk = desk, clock = { fixed })
+                    }
+                }
+            }
+        }
+    }
+
+    private fun systemBack() {
+        androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(),
+        ).pressBack()
+        compose.waitForIdle()
+    }
+
+    @Test fun systemBackClosesSheetThenMapThenSeatRoute() {
+        val desk = Desk()
+        showSeatRoute(desk, fromHome = true)
+        compose.onNodeWithText("展开地图").performScrollTo().performClick()
+        compose.onNodeWithText("找座号").performClick()
+        compose.onNodeWithText("在地图上定位").assertExists()
+        systemBack()
+        compose.onNodeWithText("收起地图").assertIsDisplayed()
+        compose.onNodeWithText("在地图上定位").assertDoesNotExist()
+        systemBack()
+        compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
+        systemBack()
+        compose.onNodeWithText("图书馆座位").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
+    }
+
+    @Test fun edgeSwipeReturnsFromMapWithoutLeavingSeatFinder() {
+        val desk = Desk()
+        showSeatRoute(desk, fromHome = true)
+        compose.onNodeWithText("展开地图").performScrollTo().performClick()
+        val device = androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val y = device.displayHeight / 2
+        assertTrue(device.swipe(12, y, device.displayWidth / 2, y, 16))
+        screenshot("edge-after")
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasText("找五区推荐座位")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
+        compose.onNodeWithText("收起地图").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
+    }
+
+    @Test fun headerReturnsToTomorrowPlanWithoutGoingToMe() {
+        val desk = Desk()
+        showSeatRoute(desk, fromHome = false)
+        compose.onNodeWithText("明天预约").performClick()
+        compose.onNodeWithText("去地图选座").performScrollTo().performClick()
+        compose.onNodeWithText("收起地图").assertIsDisplayed()
+        compose.onNodeWithText("图书馆座位").performClick()
+        compose.onNodeWithText("每天 18:00 自动预约").assertExists()
+        compose.onNodeWithText("我的").assertExists()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
     }
 
     @Test fun oneTapFindsAllAreasAndLocationOrReviewNeverReserve() {
@@ -151,7 +222,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
         compose.onNodeWithText("明天预约").performClick()
         compose.onNodeWithText("每天 18:00 自动预约").assertIsDisplayed()
-        compose.onNodeWithText("先选一个座位", substring = true).assertExists()
+        compose.onNodeWithText("去地图选座").assertIsDisplayed()
         screenshot("tomorrow")
         compose.runOnIdle { assertEquals(0, desk.writes) }
     }
@@ -193,11 +264,60 @@ class SeatFinderFlowTest {
             StudyPeriod(600, 840), segments = listOf(ReservationSegment(day, key.area.room, key.seatNum, 600, 840,
                 status = SegmentStatus.RESERVED)), status = SeatLedgerRunStatus.SUCCESS, updatedAt = fixed))
         show(desk, initialReservations = true)
-        compose.onNodeWithText("预约详情").assertIsDisplayed()
-        compose.onNode(hasText("预约成功") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.onNodeWithText("预约记录").assertIsDisplayed()
+        compose.onNodeWithText("仅在本机的回执").assertIsDisplayed()
         compose.onNodeWithText("明天 1/8").performClick()
-        compose.onNodeWithText("这一天没有本机预约记录", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("学习通返回的列表里没有这一天的预约。").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, desk.writes); assertNull(desk.query) }
+    }
+
+    @Test fun dismissingTimeSheetDiscardsUnconfirmedEdits() {
+        val desk = Desk()
+        show(desk)
+        compose.onNodeWithText("改时段").performClick()
+        compose.onNodeWithContentDescription("到推后半小时").performClick()
+        compose.onNodeWithText("14:30").assertIsDisplayed()
+        androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.runOnIdle { assertEquals(840, desk.query?.endMinute); assertEquals(0, desk.writes) }
+    }
+
+    @Test fun officialAppBookingIsVisibleWithoutAnAppLedger() {
+        val desk = Desk()
+        val day = fixed.toLocalDate()
+        desk.schoolRows = listOf(SeatReservationRecord("outside", "039", 600, 720, day.minusDays(1),
+            SeatReservationRecord.STATUS_FINISHED, SeatAreas.ALL.last().roomId))
+        show(desk, initialReservations = true)
+        compose.onNodeWithText("学习通预约").assertIsDisplayed()
+        compose.onNodeWithText("039号座", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("已履约/已结束", substring = true).assertIsDisplayed()
+        screenshot("official-records")
+        compose.runOnIdle { assertEquals(0, desk.writes) }
+    }
+
+    @Test fun applyingTimeSheetCommitsOnlyOnExplicitApply() {
+        val desk = Desk()
+        show(desk)
+        compose.onNodeWithText("改时段").performClick()
+        compose.onNodeWithContentDescription("到推后半小时").performClick()
+        compose.onNodeWithText("应用时段").assertIsDisplayed()
+        screenshot("time-edit")
+        compose.onNodeWithText("应用时段").performClick()
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.runOnIdle { assertEquals(870, desk.query?.endMinute); assertEquals(0, desk.writes) }
+    }
+
+    @Test fun areaChoicesOnlyExpandOnDemandAndApplyChosenArea() {
+        val desk = Desk()
+        val area = SeatAreas.ALL.first()
+        show(desk)
+        compose.onNodeWithText("改时段").performClick()
+        compose.onNodeWithText(area.shortName).assertDoesNotExist()
+        compose.onNodeWithText("自选区域").performClick()
+        compose.onNodeWithText(area.shortName).performScrollTo().performClick()
+        compose.onNodeWithText("应用时段").assertIsDisplayed().performClick()
+        compose.onNodeWithText("找1 区推荐座位").performClick()
+        compose.runOnIdle { assertEquals(listOf(area.id), desk.query?.areaIds); assertEquals(0, desk.writes) }
     }
 
     private fun screenshot(name: String) {

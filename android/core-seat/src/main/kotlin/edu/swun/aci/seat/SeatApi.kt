@@ -47,6 +47,9 @@ data class SeatReservationRecord(
     val status: Int? = null,
     /** 阅览室 roomId；响应缺字段为 null，匹配时仍按座位号 + 时间保守比对。 */
     val roomId: Int? = null,
+    /** Display-only metadata. Neither field is attendance or booking evidence. */
+    val roomName: String? = null,
+    val statusName: String? = null,
 ) {
     /** 这条记录是否足以与某个预约段比对（座位号与起止时间都必须可解析）。 */
     val isUsableForMatch: Boolean

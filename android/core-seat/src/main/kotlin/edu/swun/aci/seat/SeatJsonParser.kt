@@ -428,7 +428,12 @@ internal object SeatJsonParser {
         }
         // The documented request asks for 100 records. A full page or a skipped row
         // is not complete evidence for quota; leave matching/verification semantics unchanged.
-        return ReservationsParse.Ok(records, completePage = list.size < 100 && records.size == list.size)
+        val pages = listOfNotNull(root as? JsonObject, data as? JsonObject)
+        val more = pages.any { obj ->
+            listOf("hasMore", "hasNext").any { key -> isTruthy(obj[key]) } ||
+                firstString(obj, listOf("totalCount", "total"))?.toIntOrNull()?.let { it > list.size } == true
+        }
+        return ReservationsParse.Ok(records, completePage = !more && list.size < 100 && records.size == list.size)
     }
 
     private fun reserveListArray(data: JsonElement): JsonArray? {
@@ -464,9 +469,10 @@ internal object SeatJsonParser {
         }
         val startMinute = parseReservationMinute(startRaw, entryDate ?: date, zone, isEnd = false)
         val endMinute = parseReservationMinute(endRaw, entryDate ?: date, zone, isEnd = true)
-        val status = parseReservationStatus(
-            firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus")),
-        )
+        val rawStatus = firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus"))
+        val status = parseReservationStatus(rawStatus)
+        val statusName = firstString(obj, listOf("statusName", "reserveStatusName", "statusStr"))
+            ?: rawStatus?.takeIf { it.toIntOrNull() == null }
         val roomId = firstString(obj, listOf("roomId", "room_id", "roomid"))?.toIntOrNull()
         return SeatReservationRecord(
             reserveId = id,
@@ -476,6 +482,8 @@ internal object SeatJsonParser {
             endMinute = endMinute,
             date = entryDate,
             status = status,
+            roomName = firstString(obj, listOf("roomName", "roomname", "room_name"))?.take(80),
+            statusName = statusName?.take(32),
         )
     }
 

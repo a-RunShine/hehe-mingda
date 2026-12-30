@@ -34,21 +34,23 @@ import edu.swun.aci.seat.TodaySeatCandidate
 import java.time.LocalDate
 
 @Composable
-internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.selectableGroup().clip(RoundedCornerShape(14.dp)).background(AppColors.Raised).padding(3.dp)) {
+internal fun SeatModeTabs(mode: SeatMode, nextIsTomorrow: Boolean, onMode: (SeatMode) -> Unit, onRecords: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f).selectableGroup().clip(RoundedCornerShape(14.dp)).background(AppColors.Raised).padding(3.dp)) {
             SeatMode.entries.forEach {
                 val active = it == mode
-                Box(Modifier.clip(RoundedCornerShape(11.dp)).background(if (active) AppColors.Card else AppColors.Raised)
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                    .background(if (active) AppColors.PrimarySoft else AppColors.Raised)
                     .selectable(selected = active, role = Role.Tab) { onMode(it) }
-                    .heightIn(min = 44.dp).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    Text(if (it == SeatMode.TOMORROW && !nextIsTomorrow) "下次预约" else it.label, fontSize = 14.sp, color = if (active) AppColors.Ink else AppColors.Ink3,
+                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    Text(if (it == SeatMode.TOMORROW && !nextIsTomorrow) "下次预约" else it.label,
+                        fontSize = 14.sp, color = if (active) AppColors.PrimaryInk else AppColors.Ink2,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        FinderLink("更多", onSettings)
+        FinderLink("我的预约", onRecords)
     }
 }
 
@@ -73,16 +75,16 @@ internal fun TodayFinderTicket(
     onBackup: (TodaySeatCandidate) -> Unit,
     onOthers: (() -> Unit)?,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
     val selected = candidate?.takeIf { state == FinderState.CHOSEN }
     Column(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card)
-        .border(1.dp, AppColors.Line, shape).padding(horizontal = 18.dp, vertical = 15.dp)) {
+        .border(1.dp, AppColors.Line, shape).padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             LineSvgIcon(LineIcons.CAL, AppColors.Ink3, size = 15.dp)
             Spacer(Modifier.width(7.dp))
             Text("${date.monthValue}月${date.dayOfMonth}日  ·  航空港图书馆", color = AppColors.Ink2, fontSize = 12.sp)
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
         when {
             selected != null -> {
                 Text("推荐座位 · ${selected.kind.label}", color = AppColors.Ink2,
@@ -102,7 +104,7 @@ internal fun TodayFinderTicket(
                 Text("今天的学习时段", color = AppColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text("$from–$until", Modifier.semantics { heading() },
                     color = AppColors.Ink, fontSize = 35.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold)
-                Text("优先推荐能一直坐到 $until 的座位", color = AppColors.Ink2, fontSize = 13.sp)
+                Text("优先推荐能连续学习的座位", color = AppColors.Ink2, fontSize = 13.sp)
             }
             else -> {
                 if (state in setOf(FinderState.RETRY, FinderState.REPAIR)) {
@@ -117,7 +119,7 @@ internal fun TodayFinderTicket(
             Spacer(Modifier.height(6.dp))
             Text(detail, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 19.sp)
         }
-        Spacer(Modifier.height(15.dp))
+        Spacer(Modifier.height(10.dp))
         if (state == FinderState.LOOKING) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppColors.Raised)
                 .heightIn(min=48.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -144,7 +146,7 @@ internal fun TodayFinderTicket(
             }
         } else if (state == FinderState.READY) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${scopeLabel}一起找 · 确认前不预约", Modifier.weight(1f), color = AppColors.Ink3, fontSize = 11.sp)
+                Text("${scopeLabel}查询 · 不自动预约", Modifier.weight(1f), color = AppColors.Ink3, fontSize = 12.sp)
                 FinderLink("改时段", onChange)
             }
         }
@@ -169,7 +171,7 @@ internal fun MapPortal(area: SeatArea, onOpen: () -> Unit) {
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Text("展开地图", color = AppColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("在五个阅览区按座号找位置", color = AppColors.Ink2, fontSize = 12.sp)
+            Text("${area.shortName} · 可切换五区", color = AppColors.Ink2, fontSize = 12.sp)
         }
         LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 16.dp)
     }

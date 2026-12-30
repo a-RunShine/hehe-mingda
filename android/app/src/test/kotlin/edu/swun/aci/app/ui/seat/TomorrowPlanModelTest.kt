@@ -47,6 +47,18 @@ class TomorrowPlanModelTest {
         assertEquals(PlanGate.READY, planGate(true, 2, SeatSessionState.CONNECTED))
     }
 
+    @Test fun planHasOnlyOneNextActionAndItNeverEnablesBooking() {
+        assertEquals(PlanNextAction.PICK_SEAT, PlanGate.ADD_SEATS.nextAction(false, false))
+        assertEquals(PlanNextAction.CONNECT, PlanGate.CONNECT.nextAction(false, false))
+        assertEquals(PlanNextAction.RECHECK, PlanGate.RECHECK.nextAction(false, false))
+        assertEquals(PlanNextAction.READ_PREVIEW, PlanGate.READY.nextAction(false, false))
+        assertNull(PlanGate.WAIT.nextAction(false, false))
+        assertEquals(PlanNextAction.REFRESH_PREVIEW, PlanGate.READY.nextAction(false, true))
+        assertEquals(PlanNextAction.LOADING_PREVIEW, PlanGate.READY.nextAction(true, true))
+        assertFalse(PlanNextAction.LOADING_PREVIEW.actionable)
+        assertEquals(PlanNextAction.CONNECT, PlanGate.CONNECT.nextAction(true, true))
+    }
+
     @Test fun fullIsAPreviewNotAReceiptAndDistinguishesSegments() {
         val outcome = planned(listOf(segment(480,840),segment(840,960)))
         val view = previewReadout(outcome,date)!!

@@ -36,21 +36,28 @@ internal fun finderDuration(minutes: Int): String = listOfNotNull(
 
 internal enum class FinderPanel(val title: String) {
     AREA("切换地图"), SEARCH("找座号"), TIME("学习时段"), RESULTS("推荐与其他座位"),
-    REVIEW("预约前确认"), RECEIPT("预约详情"), SETTINGS("预约与账户"),
+    REVIEW("预约前确认"), RECEIPT("预约记录"), SETTINGS("预约与账户"),
 }
 
 @Composable
-internal fun FinderSheet(sheet: FinderPanel, onClose: () -> Unit, content: @Composable () -> Unit) {
+internal fun FinderSheet(
+    sheet: FinderPanel,
+    onClose: () -> Unit,
+    actions: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val controller = LocalPopupController.current
     val currentContent by rememberUpdatedState(content)
     val currentClose by rememberUpdatedState(onClose)
+    val currentActions by rememberUpdatedState(actions)
     DisposableEffect(sheet, controller) {
         val id = "library.finder.${sheet.name}"
         controller.show(BottomSheetRequest(objectId = id, title = sheet.title, content = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 currentContent()
             }
-        }, onDismiss = { currentClose() }))
+        }, actions = if (actions == null) null else ({ currentActions?.invoke() }),
+            onDismiss = { currentClose() }))
         onDispose { controller.dismiss(id) }
     }
 }

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 
 /** 预约账本的存储端口：按目标日保存原始 JSON。生产用独立 SharedPreferences 文件，测试用内存实现。 */
 interface SeatLedgerPort {
+    fun savedDates(): Set<LocalDate> = emptySet()
     /** 返回该目标日的原始 JSON；null 表示从未写入（缺失），空串表示存在但为空（损坏）。 */
     fun readRaw(date: LocalDate): String?
     fun writeRaw(date: LocalDate, raw: String)

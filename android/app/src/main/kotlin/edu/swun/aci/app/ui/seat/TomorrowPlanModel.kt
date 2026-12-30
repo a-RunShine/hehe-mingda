@@ -36,6 +36,24 @@ internal fun planGate(loaded: Boolean, size: Int, session: SeatSessionState?) = 
     else -> PlanGate.READY
 }
 
+/** The prominent button can only set up or read a plan. Starting the daily alarm is a separate, confirmed intent. */
+internal enum class PlanNextAction(val label: String, val actionable: Boolean = true) {
+    PICK_SEAT("去地图选座"), CONNECT("连接校园账号"), RECHECK("重新检查登录"),
+    READ_PREVIEW("预览可用时段"), REFRESH_PREVIEW("重新预览"), LOADING_PREVIEW("查询中…", false)
+}
+
+internal fun PlanGate.nextAction(querying: Boolean, hasPreview: Boolean): PlanNextAction? = when (this) {
+    PlanGate.ADD_SEATS -> PlanNextAction.PICK_SEAT
+    PlanGate.CONNECT -> PlanNextAction.CONNECT
+    PlanGate.RECHECK -> PlanNextAction.RECHECK
+    PlanGate.READY -> when {
+        querying -> PlanNextAction.LOADING_PREVIEW
+        hasPreview -> PlanNextAction.REFRESH_PREVIEW
+        else -> PlanNextAction.READ_PREVIEW
+    }
+    PlanGate.WAIT -> null
+}
+
 internal enum class PlanTone { NORMAL, CAUTION, PROBLEM }
 internal data class PlanReadout(val title: String, val detail: String, val rows: List<String>, val tone: PlanTone)
 

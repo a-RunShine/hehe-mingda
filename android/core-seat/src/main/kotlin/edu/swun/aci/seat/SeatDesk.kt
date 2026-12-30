@@ -133,6 +133,9 @@ interface SeatDesk {
      */
     suspend fun loadTodayResult(): SeatTodayResult
 
+    /** Official account history plus separate local receipts. No writes, including attendance. */
+    suspend fun loadReservationBook(today: LocalDate): SeatRecordBook
+
     suspend fun loadResultFor(date: LocalDate): SeatTodayResult = when (val latest = loadTodayResult()) {
         is SeatTodayResult.Present -> if (latest.record.date == date) latest else SeatTodayResult.Missing
         else -> latest
@@ -194,6 +197,15 @@ class DefaultSeatDesk(
         is SeatLedgerLoad.Loaded -> SeatTodayResult.Present(load.record)
         is SeatLedgerLoad.Corrupt -> SeatTodayResult.Corrupt(load.reason)
         SeatLedgerLoad.Missing -> SeatTodayResult.Missing
+    }
+
+    override suspend fun loadReservationBook(today: LocalDate): SeatRecordBook {
+        val school = if (!session.hasCookie()) SeatReservationsResult.SessionExpired("尚未连接图书馆账号")
+            else try { readPort.myReservations(today) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { SeatReservationsResult.TransportFailed("暂时读不到学习通预约") }
+        val dates = ledgerPort.savedDates() + today + today.plusDays(1)
+        return SeatRecordBook.of(school, dates.associateWith { loadResultFor(it) })
     }
 
     override suspend fun loadTodayResult(): SeatTodayResult {

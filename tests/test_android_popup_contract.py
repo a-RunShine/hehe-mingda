@@ -59,6 +59,7 @@ _HOST_WRAPPER = re.compile(r"^[ \t]*(?:[A-Za-z0-9_]+\.)*AppPopupHost\s*\(", re.M
 # 返回键只允许出现在弹窗宿主与两个互斥的根里；页面自己挂就是在分叉关闭行为。
 _BACK_HANDLER = re.compile(r"(?<![A-Za-z0-9_])BackHandler\s*(?:\(|\{)")
 _BACK_HANDLER_IMPORT = "androidx.activity.compose.BackHandler"
+SECONDARY_NAV_HOST = "android/app/src/main/kotlin/edu/swun/aci/app/ui/app/SecondaryNavHost.kt"
 _BACK_HANDLER_ALLOWED = {APP_ROOT, MAIN_ACTIVITY}
 
 _HOST_DIRECT_ALLOWED = {APP_ROOT, PARITY_SCREENS}
@@ -366,6 +367,22 @@ def test_弹窗模块之外没有直接使用AlertDialog或Dialog():
 def test_页面不自己处理弹窗的返回键():
     problems = back_handler_violations(repo_sources())
     assert problems == [], "返回键纪律被破坏：\n" + "\n".join(problems)
+
+
+def _nested_navigation_problems(source: str) -> list[str]:
+    code = strip_comments(source)
+    return [] if ("PredictiveBackHandler(enabled = scene.target != null && popups.current == null)" in code
+                  and "seatNavigation?.takeIf { it.handlesMapBack }" in code and "nested.backFromMap()" in code) else [
+        "二级导航的嵌套返回必须让位于当前弹窗"
+    ]
+
+
+def test_二级导航返回让位于弹窗():
+    source = repo_sources()[SECONDARY_NAV_HOST]
+    assert not _nested_navigation_problems(source)
+    broken = source.replace("scene.target != null && popups.current == null", "scene.target != null", 1)
+    assert broken != source
+    assert _nested_navigation_problems(broken)
 
 
 def test_宿主只在两个互斥的根部各挂一次():

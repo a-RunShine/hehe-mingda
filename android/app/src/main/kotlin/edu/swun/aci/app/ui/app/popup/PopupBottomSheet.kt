@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -58,6 +59,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -154,7 +157,7 @@ internal fun PopupBottomSheet(
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { dialogWindow?.setDimAmount(0f) }
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
             // Dialog 窗口正常情况下是整屏约束；万一拿到无界高度，退到屏幕高度，
             // 否则下面 Column 里的 weight 会因为没有上界而崩。
@@ -345,7 +348,8 @@ private fun SheetCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier)
     Box(
         modifier = modifier
             .size(48.dp)
-            .clickable(onClick = onClick),
+            .semantics { contentDescription = "关闭弹窗" }
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(

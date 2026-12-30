@@ -64,6 +64,7 @@ SERVICE_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ProbeForegroun
 LOGIC_REL = "android/app/src/main/kotlin/edu/swun/aci/app/probe/ServiceRuntimeLogic.kt"
 SCREEN_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatScreen.kt"
 RECEIPT_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatBookingReceipt.kt"
+RECORDS_REL = "android/app/src/main/kotlin/edu/swun/aci/app/ui/seat/SeatOfficialRecords.kt"
 DESK_REL = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatDesk.kt"
 
 
@@ -433,13 +434,34 @@ def _today_result_projection(sample: dict) -> list[str]:
     if "loadResultFor(" not in desk:
         problems.append("SeatDesk 没有提供 loadResultFor 按日期读取预约的接口")
     screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
-    for needle in ("desk.loadResultFor(date)", "desk.loadResultFor(date.plusDays(1))",
-                   "SeatBookingReceipt(receipt = currentReceipt", "FinderPanel.RECEIPT"):
+    for needle in ("desk.loadResultFor(date)", "ledger = todayResult",
+                   "SeatBookingReceipt(receipt = homeReceipt", "FinderPanel.RECEIPT"):
         if needle not in screen:
-            problems.append(f"找座首页 / 预约记录缺少按日回执链路 {needle}")
+            problems.append(f"找座首页缺少当日回执链路 {needle}")
     if "本阶段只预览不提交" in screen:
         problems.append("SeatScreen 仍保留阶段 1 的「本阶段只预览不提交」旧说明")
     return problems
+
+
+def _official_records_projection(sample: dict) -> list[str]:
+    problems = []
+    screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
+    records = strip_comments(sample["ui_seat"].get(RECORDS_REL, ""))
+    desk = strip_comments(sample["core"].get(DESK_REL, ""))
+    if not re.search(r"FinderPanel\.RECEIPT\s*->\s*\{\s*SeatOfficialRecords\(", screen):
+        problems.append("我的预约未接入 SeatOfficialRecords")
+    for needle in ("desk.loadReservationBook(today)", "index.officialOn(date)", "index.localOn(selected)"):
+        if needle not in records:
+            problems.append(f"预约记录缺少校方与本机分开投影链路 {needle}")
+    implementation = re.search(
+        r"override suspend fun loadReservationBook\(.*?(?=\n    override suspend fun)",
+        desk, re.S,
+    )
+    for needle in ("readPort.myReservations(today)", "ledgerPort.savedDates()", "loadResultFor(it)"):
+        if not implementation or needle not in implementation.group(0):
+            problems.append(f"SeatDesk 的 loadReservationBook 缺少只读历史来源 {needle}")
+    return problems
+
 
 
 def _preferences_isolated(sample: dict) -> list[str]:
@@ -668,10 +690,19 @@ RULES = [
         expected="座位通知不得新建渠道",
     ),
     GuardRule(
-        name="找座首页展示真实回执，记录入口按日期分别读取",
+        name="找座首页展示当日真实回执",
         check=_today_result_projection,
         bad_sample=lambda: _wrong_today_result_sample(),
         expected="loadResultFor",
+    ),
+    GuardRule(
+        name="我的预约通过只读接口分别展示学习通记录与本机回执",
+        check=_official_records_projection,
+        bad_sample=lambda: _with_group_file_replacement(
+            _sample(), "ui_seat", RECORDS_REL,
+            "desk.loadReservationBook(today)", "desk.loadResultFor(today)",
+        ),
+        expected="loadReservationBook",
     ),
     GuardRule(
         name="座位偏好独立存储",

@@ -41,7 +41,7 @@ class TomorrowPlanExperienceTest {
                     onEditTime={}, onPickSeats={maps++}, onLocate={located=it},
                     onMove={from,to -> list=list.toMutableList().apply { add(to,removeAt(from)) }; result=null},
                     onRemove={list=list-it; result=null}, onSetEnabled={toggles += it; enabled=it}, onConnect={logins++},
-                    onRecheck={}, onRecords={records++}, onPreview={
+                    onRecheck={}, onSettings={records++}, onPreview={
                         previewReads++
                         val day=NextSeatPlan.at(at).target
                         val key=list.first()
@@ -88,18 +88,41 @@ class TomorrowPlanExperienceTest {
         compose.runOnIdle { assertEquals(1,logins); assertEquals(listOf(false),toggles) }
     }
 
+    @Test fun setupButtonsFollowTheRealNextStep() {
+        show(login=SeatSessionState.EXPIRED)
+        compose.onNodeWithText("连接校园账号").assertExists()
+        compose.onNodeWithText("预览可用时段").assertDoesNotExist()
+        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
+        tap("连接校园账号")
+        compose.runOnIdle { assertEquals(1,logins); assertEquals(0,previewReads); assertTrue(toggles.isEmpty()) }
+    }
+
+    @Test fun managingHiddenBackupsDoesNotSubmitOrChangeThePlan() {
+        val third = SeatKey(SeatAreas.ALL.first().roomId, "002")
+        show(keys=listOf(primary,backup,third))
+        compose.onNodeWithText(third.display).assertDoesNotExist()
+        compose.onNodeWithText("去地图加座").assertDoesNotExist()
+        compose.onNodeWithText("另有 1 个备用座").assertExists()
+        tap("管理座位")
+        compose.onNodeWithText(third.display).assertExists()
+        compose.onNodeWithText("去地图加座").assertExists()
+        tap("完成编辑")
+        compose.onNodeWithText(third.display).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
+    }
+
     @Test fun mixedAreaRankingAndPreviewDoNotArmOrBook() {
         show()
-        tap("编辑顺位")
+        tap("管理座位")
         compose.onNodeWithContentDescription("上移 ${backup.display}").performScrollTo().performClick()
         tap("完成编辑")
         tap(backup.display)
         compose.runOnIdle { assertEquals(backup,located) }
-        tap("只读预览")
+        tap("预览可用时段")
         compose.onNodeWithText("只能覆盖部分时段").assertExists()
         compose.onNodeWithText("${backup.display} · 08:00–14:00 · 1 段").assertExists()
         compose.onNodeWithText("未覆盖 14:00–16:00",substring=true).assertExists()
-        tap("查看实际预约记录")
+        tap("账户与设置")
         compose.runOnIdle { assertEquals(1,previewReads); assertEquals(1,records); assertTrue(toggles.isEmpty()) }
     }
 }

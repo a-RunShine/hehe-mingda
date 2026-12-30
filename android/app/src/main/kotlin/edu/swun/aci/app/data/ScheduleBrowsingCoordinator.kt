@@ -75,19 +75,17 @@ class ScheduleBrowsingCoordinator(
                     BrowsingUiState.Error(term, "浏览学期课表缓存损坏，请点「刷新该学期课表」重新拉取。"),
                 )
             }
-            if (cached != null) {
-                val state = if (cached.schedule.items().isEmpty()) {
-                    BrowsingUiState.EmptyUnpublished(term, cached.weekFailures)
-                } else {
+            // 空结果只是上次查询时的发布状态，不能阻止后来已发布的课表被再次查询。
+            if (cached != null && cached.schedule.items().isNotEmpty()) {
+                return emit(
                     BrowsingUiState.Loaded(
                         termId = term,
                         schedule = cached.schedule,
                         maxWeek = cached.maxWeek,
                         syncedAtEpochMillis = cached.syncedAtEpochMillis,
                         weekFailures = cached.weekFailures,
-                    )
-                }
-                return emit(state)
+                    ),
+                )
             }
         }
         emit(BrowsingUiState.Loading(term, refreshing = forceRefresh))

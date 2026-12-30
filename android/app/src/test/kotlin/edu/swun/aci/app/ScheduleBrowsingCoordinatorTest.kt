@@ -314,8 +314,9 @@ class ScheduleBrowsingCoordinatorTest {
             activeTermId = "2026-2027-1",
             activeTermLabel = "2026-2027-1",
         )
-        assertEquals(listOf("2026-2027-1"), choices.map { it.id })
-        assertTrue(choices.single().isActive)
+        assertEquals(listOf("2026-2027-2", "2026-2027-1"), choices.map { it.id })
+        assertTrue(choices.first().isNextTerm)
+        assertTrue(choices.last().isActive)
         assertEquals("2026-2027 第2学期", ScheduleTermCatalog.labelFor("2026-2027-2"))
         assertEquals("随手写的名字", ScheduleTermCatalog.labelFor("随手写的名字"))
     }

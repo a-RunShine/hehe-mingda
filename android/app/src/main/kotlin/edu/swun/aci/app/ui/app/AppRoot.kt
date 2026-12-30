@@ -660,13 +660,10 @@ fun AppRoot(
         }
     val onScheduleOpenTermPicker: () -> Unit = remember(actions, popups) {
         {
-            val s = latestRootState.value
             actions.onRefreshTermCatalog()
             popups.show(
                 scheduleTermPickerRequest(
-                    choices = s.termBrowser.termChoices,
-                    browsing = s.termBrowser.browsing,
-                    activeTermId = s.termBrowser.activeTermId,
+                    state = { latestRootState.value.termBrowser },
                     onSelect = { termId ->
                         popups.dismiss("schedule.term-picker")
                         actions.onSelectTerm(termId)

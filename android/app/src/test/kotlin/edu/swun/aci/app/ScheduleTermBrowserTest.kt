@@ -50,6 +50,42 @@ class ScheduleTermBrowserTest {
     }
 
     @Test
+    fun `next term is selectable even when score catalog has only current term`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("next-term"))
+        val requests = mutableListOf<String>()
+        val browser = ScheduleTermBrowser(
+            store = store,
+            fetchSemester = { term, _ -> requests.add(term); outcome(listOf("Next term course")) },
+            fetchTermIds = { listOf("2026-2027-1") },
+        )
+        browser.syncActiveTerm("2026-2027-1", "2026-2027-1")
+        browser.refreshCatalog("2026-2027-1")
+        val next = browser.state.termChoices.single { it.id == "2026-2027-2" }
+        assertFalse(next.isActive)
+        browser.selectTerm(next.id, 20, "2026-2027-1")
+        assertEquals(listOf("2026-2027-2"), requests)
+        assertEquals("Next term course", browser.state.loadedPreview!!.schedule.items().single().kcm)
+        assertEquals("2026-2027-1", browser.state.activeTermId)
+    }
+
+    @Test
+    fun `previously empty next term is queried again on reselect after publication`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("published-later"))
+        var calls = 0
+        val browser = ScheduleTermBrowser(
+            store = store,
+            fetchSemester = { _, _ -> calls++; outcome(if (calls == 1) emptyList() else listOf("New course")) },
+        )
+        browser.syncActiveTerm("2026-2027-1", "2026-2027-1")
+        browser.selectTerm("2026-2027-2", 20, "2026-2027-1")
+        assertTrue(browser.state.browsing is BrowsingUiState.EmptyUnpublished)
+        browser.selectTerm("2026-2027-1", 20, "2026-2027-1")
+        browser.selectTerm("2026-2027-2", 20, "2026-2027-1")
+        assertEquals(2, calls)
+        assertEquals("New course", browser.state.loadedPreview!!.schedule.items().single().kcm)
+    }
+
+    @Test
     fun `selectTerm fetches on cache miss then hits cache on second select`() = runBlocking {
         val store = BrowsingScheduleStore(temp.newFolder("browser"))
         var fetchCalls = 0

@@ -1699,7 +1699,7 @@ class MainActivity : ComponentActivity() {
 
     private fun selectScheduleTerm(termId: String) {
         browsingJob?.cancel()
-        val maxWeek = maxWeekState.coerceIn(1, 30)
+        val maxWeek = maxWeekState.coerceIn(20, 30)
         browsingJob = scope.launch {
             termBrowser.selectTerm(termId, maxWeek, termNameState)
         }
@@ -1707,7 +1707,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshScheduleTerm() {
         browsingJob?.cancel()
-        val maxWeek = maxWeekState.coerceIn(1, 30)
+        val maxWeek = maxWeekState.coerceIn(20, 30)
         browsingJob = scope.launch {
             termBrowser.refreshTerm(maxWeek, termNameState)
         }

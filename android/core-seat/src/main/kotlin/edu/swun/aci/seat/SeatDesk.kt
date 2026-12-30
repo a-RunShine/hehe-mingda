@@ -120,7 +120,7 @@ interface SeatDesk {
         now: LocalDateTime = LocalDateTime.now(),
     ): BookingRunOutcome = BookingRunOutcome.NeedsHuman("当前不支持确认提交")
 
-    /** 超星登录页入口地址（直接打开阅览室选座页，未登录时由站点引导到学校统一认证）。 */
+    /** 从西南民族大学图书馆的机构入口发起校园统一认证，随后返回原阅览室。 */
     fun loginEntryUrl(): String
 
     /** 下一次 18:00 开放预约的平实中文说明。 */
@@ -133,12 +133,23 @@ interface SeatDesk {
      */
     suspend fun loadTodayResult(): SeatTodayResult
 
+    /** Official account history plus separate local receipts. No writes, including attendance. */
+    suspend fun loadReservationBook(today: LocalDate): SeatRecordBook
+
+    suspend fun loadResultFor(date: LocalDate): SeatTodayResult = when (val latest = loadTodayResult()) {
+        is SeatTodayResult.Present -> if (latest.record.date == date) latest else SeatTodayResult.Missing
+        else -> latest
+    }
+
     /**
      * 今日附近（昨天 / 今天 / 明天账本）所有已预约连续组的签到 / 签退状态与下一次自动动作提示。
      *
      * 纯只读投影，规则（合并、窗口、状态文案）全部在 `:core-seat`；页面只渲染。
      */
     suspend fun loadAttendanceStatus(): SeatAttendanceStatus
+
+    /** 用户回到官方页面之后只读核验，不从预约或设备时钟推断到场。 */
+    suspend fun refreshOfficialAttendance(date: LocalDate) = Unit
 }
 
 /**
@@ -178,9 +189,24 @@ class DefaultSeatDesk(
     override suspend fun signOutChaoxing(): ChaoxingClearOutcome = session.clear()
 
     override fun loginEntryUrl(): String =
-        ChaoxingSeatEndpoints.entryUrl(room.id, SeatRules.nextOpeningTargetDate(clock()))
+        SwunLibraryLogin.entry(room.id, SeatRules.nextOpeningTargetDate(clock()))
 
     override fun nextOpeningHint(): String = SeatRules.nextOpeningHint(clock())
+
+    override suspend fun loadResultFor(date: LocalDate): SeatTodayResult = when (val load = ledger.load(date)) {
+        is SeatLedgerLoad.Loaded -> SeatTodayResult.Present(load.record)
+        is SeatLedgerLoad.Corrupt -> SeatTodayResult.Corrupt(load.reason)
+        SeatLedgerLoad.Missing -> SeatTodayResult.Missing
+    }
+
+    override suspend fun loadReservationBook(today: LocalDate): SeatRecordBook {
+        val school = if (!session.hasCookie()) SeatReservationsResult.SessionExpired("尚未连接图书馆账号")
+            else try { readPort.myReservations(today) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { SeatReservationsResult.TransportFailed("暂时读不到学习通预约") }
+        val dates = ledgerPort.savedDates() + today + today.plusDays(1)
+        return SeatRecordBook.of(school, dates.associateWith { loadResultFor(it) })
+    }
 
     override suspend fun loadTodayResult(): SeatTodayResult {
         val today = clock().toLocalDate()
@@ -216,6 +242,10 @@ class DefaultSeatDesk(
         }
         val groups = SeatAttendancePlanner.project(segments, attendance, clock())
         return if (groups.isEmpty()) SeatAttendanceStatus.Missing else SeatAttendanceStatus.Present(groups)
+    }
+
+    override suspend fun refreshOfficialAttendance(date: LocalDate) {
+        OfficialSeatAttendance(readPort, ledger) { }.refresh(clock(), date)
     }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {

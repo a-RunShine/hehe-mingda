@@ -257,6 +257,7 @@ enum class SegmentStatus(val label: String) {
     SUBMITTING("提交中"),
     RESERVED_UNVERIFIED("已预约待核验"),
     RESERVED("已预约"),
+    CANCELLED("校方已取消"),
     FAILED("失败"),
     UNCOVERED("未覆盖"),
 }
@@ -386,6 +387,8 @@ sealed interface AreaDayAvailability {
         val openMinute: Int = SeatRules.DEFAULT_OPEN_MINUTE,
         val closeMinute: Int = SeatRules.DEFAULT_CLOSE_MINUTE,
         val fetchedAt: java.time.LocalDateTime? = null,
+        /** Entire-room pauses in the official ordinary half-hour mode (not individual reservations). */
+        val roomUnavailable: List<MinuteRange> = emptyList(),
     ) : AreaDayAvailability {
         val area: SeatArea get() = SeatAreas.require(areaId)
 
@@ -396,6 +399,7 @@ sealed interface AreaDayAvailability {
             if (seatNum in unusableSeats) return false
             if (endMinute <= startMinute) return false
             if (startMinute < openMinute || endMinute > closeMinute) return false
+            if (roomUnavailable.any { it.startMinute < endMinute && it.endMinute > startMinute }) return false
             val used = seatUsed[seatNum] ?: return true
             return used.none { it.startMinute < endMinute && it.endMinute > startMinute }
         }
@@ -429,7 +433,9 @@ sealed interface RoomDayReadResult {
 enum class CheckInStatus(val label: String) {
     NOT_YET_WINDOW("未到窗口"),
     WINDOW_OPEN("窗口开放"),
-    CHECKED_IN_UNVERIFIED("已签到待核验"),
+    OFFICIAL_ACTION_REQUIRED("待按校方提示签到"),
+    STATUS_UNKNOWN("签到状态待核实"),
+    CHECKED_IN_UNVERIFIED("签到结果待核验"),
     CHECKED_IN("已签到"),
     CHECK_IN_FAILED("签到失败"),
     MISSED("错过"),
@@ -439,7 +445,9 @@ enum class CheckInStatus(val label: String) {
 enum class CheckOutStatus(val label: String) {
     NOT_DUE("未到时间"),
     WINDOW_OPEN("窗口开放"),
-    CHECKED_OUT_UNVERIFIED("已签退待核验"),
+    OFFICIAL_ACTION_REQUIRED("待按校方提示签退"),
+    STATUS_UNKNOWN("签退状态待核实"),
+    CHECKED_OUT_UNVERIFIED("签退结果待核验"),
     CHECKED_OUT("已签退"),
     CHECK_OUT_FAILED("签退失败"),
     MISSED("错过"),

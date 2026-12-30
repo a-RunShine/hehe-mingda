@@ -1,0 +1,102 @@
+package edu.swun.aci.app.ui.seat
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import edu.swun.aci.seat.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+
+/** No network, preferences or desk. Tests supply every seat's fictional offer in memory. */
+@RunWith(AndroidJUnit4::class)
+class SeatAtlasInteractionTest {
+    @get:Rule val ui = createComposeRule()
+    private val area = SeatAreas.SOUTHB_AREA
+
+    @Test fun fullMapToZoomAndBackAndLocatedSeatNeverTriggerBooking() {
+        val key = SeatKey(area.roomId,"399")
+        val focus = mutableStateOf<SeatKey?>(null)
+        val kinds = area.points.mapIndexedNotNull { i,p ->
+            val kind = when (i % 17) { 0 -> TodayCandidateKind.PARTIAL; 1 -> TodayCandidateKind.LATER
+                in 7..12 -> TodayCandidateKind.FULL; else -> null }
+            kind?.let { SeatKey(area.roomId,p.seatNum) to it }
+        }.toMap()
+        val selections = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(area,SeatMapMode.TODAY,emptyMap(),kinds,focus.value,if (focus.value == null) 0 else 1,
+                onSeatTap = { selections.add(it) }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+                todayAreaEvaluated = true, todayMapCaption = "模拟时段")
+        }
+        ui.onNodeWithText("不可约").assertIsDisplayed()
+        ui.onNodeWithText("100%").assertIsDisplayed()
+        capture("atlas-overview")
+        ui.onNodeWithContentDescription("放大地图").performClick()
+        ui.onNodeWithText("180%").assertExists()
+        ui.onNodeWithText("全图").performClick()
+        ui.onNodeWithText("100%").assertExists()
+        ui.runOnIdle { focus.value = key }
+        val map = ui.onNodeWithContentDescription("已定位 399 号。",substring = true)
+        ui.onNodeWithText("100%").assertDoesNotExist()
+        capture("atlas-located")
+        val point = area.pointsBySeat.getValue("399")
+        val density = ui.density.density
+        map.performTouchInput {
+            val g = SeatAtlasGeometry(area, width.toFloat(), height.toFloat(), density)
+            val c = g.centerOn(point.x,point.y,g.detailScale)
+            click(Offset(g.screenX(c,point.x),g.screenY(c,point.y)))
+        }
+        // A single tap is disambiguated from a double tap before onSeatTap fires.
+        ui.waitUntil(3_000) { selections.size == 1 }
+        ui.runOnIdle { assertEquals(listOf(key),selections) }
+        // TalkBack invokes this action; performClick() would touch the *canvas center* instead.
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { assertEquals(listOf(key,key),selections) }
+        ui.onNodeWithText("全图").performClick()
+        ui.onNodeWithText("100%").assertExists()
+        map.assertIsDisplayed()
+    }
+
+    @Test fun alternativesAcrossAreasKeepTheExactSeatKey() {
+        val date = LocalDate.of(2027,1,7)
+        fun offer(a: SeatArea, n: String): TodaySeatCandidate {
+            val k = SeatKey(a.roomId,n)
+            return TodaySeatCandidate(k,TodayCandidateKind.FULL,600,840,
+                listOf(ReservationSegment(date,a.room,n,600,840)),emptyList(),false,0)
+        }
+        val offers = (1..16).map { offer(area,it.toString().padStart(3,'0')) } +
+            listOf(offer(SeatAreas.GARDEN_AREA,"002"))
+        val r = TodaySearchResult(date,StudyPeriod(600,840),600,offers,emptyList(),emptyList(),
+            emptyList(),SeatAreas.ALL.map { it.id },0,4)
+        var chosen: TodaySeatCandidate? = null
+        ui.setContent { Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(16.dp)) { TodayRecommendations(r,onLocate = {},onReview = { chosen = it }) } }
+        ui.onNodeWithText("002").assertDoesNotExist()
+        ui.onNodeWithText("同一时段另有 16 席").performClick()
+        ui.onNodeWithText("008").assertDoesNotExist()
+        ui.onNodeWithText(SeatAreas.GARDEN_AREA.shortName).performClick()
+        ui.onNodeWithText("002").performClick()
+        ui.runOnIdle { assertEquals(SeatKey(SeatAreas.GARDEN_AREA.roomId,"002"),chosen?.key) }
+    }
+
+    private fun capture(name: String) {
+        ui.waitForIdle()
+        val bmp = ui.onRoot().captureToImage().asAndroidBitmap()
+        val where = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir,"seat-ux-qa").apply { mkdirs() }
+        File(where,"$name.png").outputStream().use { assertTrue(bmp.compress(Bitmap.CompressFormat.PNG,100,it)) }
+    }
+}

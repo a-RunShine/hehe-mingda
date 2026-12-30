@@ -26,7 +26,6 @@ import edu.swun.aci.seat.SeatAttendancePlanner
 import edu.swun.aci.seat.SeatAttendanceRecord
 import edu.swun.aci.seat.SeatLedgerLoad
 import edu.swun.aci.seat.SeatLedgerStore
-import edu.swun.aci.seat.SegmentStatus as ReservationSegmentStatus
 import edu.swun.aci.seat.SeatPreferencesLoad
 import edu.swun.aci.seat.ReservationSegment
 import edu.swun.aci.seat.SeatRules
@@ -50,7 +49,7 @@ import kotlinx.coroutines.withContext
  */
 object SeatRuntime {
 
-    fun desk(context: Context, now: () -> LocalDateTime = { LocalDateTime.now() }): SeatDesk {
+    fun desk(context: Context, now: () -> LocalDateTime = { LocalDateTime.now(SeatRules.SHANGHAI_ZONE) }): SeatDesk {
         val appContext = context.applicationContext
         return DefaultSeatDesk(
             preferencesPort = SharedPreferencesSeatPort(appContext),
@@ -65,7 +64,7 @@ object SeatRuntime {
 
     fun automation(
         context: Context,
-        now: () -> LocalDateTime = { LocalDateTime.now() },
+        now: () -> LocalDateTime = { LocalDateTime.now(SeatRules.SHANGHAI_ZONE) },
         sleeper: suspend (Long) -> Unit = { delay(it) },
     ): SeatAutomation {
         val appContext = context.applicationContext
@@ -101,32 +100,14 @@ object SeatRuntime {
      */
     fun homeSummaries(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
     ): List<edu.swun.aci.app.ui.app.SeatHomeSummary> {
         val appContext = context.applicationContext
         val store = SeatLedgerStore(SharedPreferencesSeatLedgerPort(appContext))
         val today = now.toLocalDate()
-        val result = mutableListOf<edu.swun.aci.app.ui.app.SeatHomeSummary>()
-        for (date in listOf(today, today.plusDays(1))) {
-            val load = store.load(date)
-            if (load !is SeatLedgerLoad.Loaded) continue
-            val reserved = load.record.segments.filter { it.status == ReservationSegmentStatus.RESERVED }
-            if (reserved.isEmpty()) continue
-            val items = reserved
-                .sortedWith(compareBy({ it.startMinute }, { it.endMinute }))
-                .map {
-                    edu.swun.aci.app.ui.app.SeatHomeItem(
-                        areaName = it.room.name,
-                        seat = it.seat,
-                        timeRange = it.timeRangeText,
-                    )
-                }
-            result += edu.swun.aci.app.ui.app.SeatHomeSummary(
-                dateText = "${date.monthValue} 月 ${date.dayOfMonth} 日",
-                items = items,
-            )
+        return listOf(today, today.plusDays(1)).mapNotNull { date ->
+            edu.swun.aci.app.ui.app.projectSeatHomeSummary(date, store.load(date), now)
         }
-        return result
     }
 
     /** 退出登录 / 换号 / 页面退出超星：只清超星独立白名单 Cookie。 */
@@ -191,8 +172,8 @@ object SeatRuntime {
      */
     suspend fun syncSchedule(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
         syncAttendance: Boolean = true,
     ): SeatScheduleSync {
         val appContext = context.applicationContext
@@ -269,13 +250,15 @@ object SeatRuntime {
      */
     fun syncAttendanceSchedule(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
         deferOpenWindowForBoot: Boolean = false,
         suppressOpenWindow: Boolean = false,
     ): SeatAttendanceScheduleSync {
         val appContext = context.applicationContext
         val snapshot = attendanceSnapshot(appContext, now)
+        SeatArrivalAssistant.sync(appContext, if (snapshot.corrupted) emptyList() else
+            SeatAttendancePlanner.groups(snapshot.segments, snapshot.attendance), now)
         if (snapshot.corrupted) {
             cancelAttendanceScheduling(appContext)
             RecentRunLogStore.append(appContext, "座位账本损坏，已取消全部到点任务闹钟")
@@ -336,8 +319,8 @@ object SeatRuntime {
      */
     suspend fun reconcileOnForeground(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
     ) {
         val appContext = context.applicationContext
         val sync = syncSchedule(appContext, now, zoneId, syncAttendance = false)
@@ -364,8 +347,8 @@ object SeatRuntime {
      */
     suspend fun reconcileAttendanceOnForeground(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
     ) {
         val appContext = context.applicationContext
         val snapshot = attendanceSnapshot(appContext, now)
@@ -374,10 +357,15 @@ object SeatRuntime {
             return
         }
         val needs = SeatAttendancePlanner.needsAttention(snapshot.segments, snapshot.attendance, now)
-        val running = isAttendanceRunning()
-        syncAttendanceSchedule(appContext, now, zoneId, suppressOpenWindow = needs && !running)
-        if (needs && !running) {
-            startAttendanceService(appContext)
+        // 此刻可只读核验时让前台调用方等到回填，再刷新回执；不依赖退出页面或后台服务启动。
+        // 先保留闹钟和 WorkManager，即使页面离开导致取消也有兜底。
+        syncAttendanceSchedule(appContext, now, zoneId, deferOpenWindowForBoot = false)
+        if (needs && !isAttendanceRunning()) {
+            try {
+                withContext(Dispatchers.IO) { automation(appContext).advanceAttendance(now) }
+            } finally {
+                syncAttendanceSchedule(appContext, LocalDateTime.now(zoneId), zoneId)
+            }
         }
     }
 
@@ -387,8 +375,8 @@ object SeatRuntime {
      */
     suspend fun rescheduleOnBoot(
         context: Context,
-        now: LocalDateTime = LocalDateTime.now(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: LocalDateTime = LocalDateTime.now(SeatRules.SHANGHAI_ZONE),
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
     ) {
         val appContext = context.applicationContext
         val sync = syncSchedule(appContext, now, zoneId, syncAttendance = false)
@@ -447,8 +435,8 @@ object SeatRuntime {
         context: Context,
         manual: Boolean,
         onProgress: (String) -> Unit = {},
-        clock: () -> LocalDateTime = { LocalDateTime.now() },
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        clock: () -> LocalDateTime = { LocalDateTime.now(SeatRules.SHANGHAI_ZONE) },
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
         sleeper: suspend (Long) -> Unit = { delay(it) },
     ): SeatRunReport {
         val appContext = context.applicationContext
@@ -476,7 +464,7 @@ object SeatRuntime {
             SeatRunReport(outcome, describeOutcome(outcome))
         } finally {
             withContext(NonCancellable) {
-                runCatching { syncSchedule(appContext, LocalDateTime.now(), zoneId) }
+                runCatching { syncSchedule(appContext, LocalDateTime.now(SeatRules.SHANGHAI_ZONE), zoneId) }
             }
         }
     }
@@ -486,6 +474,11 @@ object SeatRuntime {
         is BookingRunOutcome.Planned -> {
             val reserved = outcome.plan.segments.count { it.status == edu.swun.aci.seat.SegmentStatus.RESERVED }
             when {
+                outcome.plan.segments.isNotEmpty() && outcome.plan.segments.all {
+                    it.status == edu.swun.aci.seat.SegmentStatus.CANCELLED
+                } -> "校方显示预约已取消（${outcome.date}）"
+                reserved == 0 && outcome.plan.segments.any { it.status == edu.swun.aci.seat.SegmentStatus.RESERVED_UNVERIFIED ||
+                    it.status == edu.swun.aci.seat.SegmentStatus.SUBMITTING } -> "预约结果待核验，请查看学习通，勿重复提交"
                 reserved == 0 -> "没抢到座位（${outcome.date}）：全部时段未预约成功"
                 reserved == outcome.plan.segments.size && outcome.plan.uncovered.isEmpty() ->
                     "已预约 ${outcome.plan.seat} 号 ${outcome.plan.segments.size} 段（${outcome.date}）"
@@ -506,8 +499,8 @@ object SeatRuntime {
     suspend fun runScheduledAttendance(
         context: Context,
         onProgress: (String) -> Unit = {},
-        clock: () -> LocalDateTime = { LocalDateTime.now() },
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        clock: () -> LocalDateTime = { LocalDateTime.now(SeatRules.SHANGHAI_ZONE) },
+        zoneId: ZoneId = SeatRules.SHANGHAI_ZONE,
     ): SeatAttendanceRunReport {
         val appContext = context.applicationContext
         val automation = automation(appContext, clock)
@@ -538,7 +531,7 @@ object SeatRuntime {
         is AttendanceRunOutcome.RetryLater ->
             "到点任务稍后重试（${outcome.retryAt}）：${outcome.reason}"
         is AttendanceRunOutcome.Unverified ->
-            "已${outcome.kind.label}待核验：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
+            "${outcome.kind.label}待核验：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
         is AttendanceRunOutcome.Failed ->
             "${outcome.kind.label}失败：${outcome.segment.seat} 号 ${outcome.segment.timeRangeText} · ${outcome.reason}"
         is AttendanceRunOutcome.Missed ->

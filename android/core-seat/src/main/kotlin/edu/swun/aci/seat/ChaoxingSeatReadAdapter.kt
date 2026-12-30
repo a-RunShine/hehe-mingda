@@ -181,7 +181,7 @@ class ChaoxingSeatReadAdapter(
                 val parsed = SeatJsonParser.parseReservations(response.body, date, zone)
             ) {
                 is SeatJsonParser.ReservationsParse.Ok ->
-                    SeatReservationsResult.Success(date, parsed.reservations)
+                    SeatReservationsResult.Success(date, parsed.reservations, parsed.completePage)
                 is SeatJsonParser.ReservationsParse.SessionExpired ->
                     SeatReservationsResult.SessionExpired(parsed.message)
                 is SeatJsonParser.ReservationsParse.BusinessError ->

@@ -14,6 +14,10 @@ class SharedPreferencesSeatLedgerPort(context: Context) : SeatLedgerPort {
     private val prefs = context.applicationContext
         .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
+    override fun savedDates(): Set<LocalDate> = prefs.all.keys.mapNotNull { key ->
+        if (!key.startsWith(KEY_PREFIX)) null else runCatching { LocalDate.parse(key.removePrefix(KEY_PREFIX)) }.getOrNull()
+    }.toSet()
+
     override fun readRaw(date: LocalDate): String? =
         prefs.getString(keyFor(date), null)
 

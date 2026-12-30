@@ -35,6 +35,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
+import edu.swun.aci.app.ui.seat.LocalSeatFinderNavigation
+import edu.swun.aci.app.ui.seat.SeatFinderNavigation
 import edu.swun.aci.app.ui.app.hehe.HeheAboutMascot
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
@@ -76,6 +79,7 @@ import edu.swun.aci.app.ui.app.popup.PopupTrigger
 enum class MeSub(val title: String) {
     GUARD("自动值守"),
     SEAT("图书馆座位"),
+    SEAT_RECEIPTS("图书馆座位"),
     PERMS("权限检查"),
     SIM("测试模拟"),
     ROOMS("教学楼位置"),
@@ -102,18 +106,21 @@ fun MeSubPage(
             .background(AppColors.Page)
             .statusBarsPadding(),
     ) {
-        SecondaryTopBar(
-            title = sub.title,
-            backLabel = backLabel,
-            onBack = onBack,
-        )
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 40.dp),
-            content = content,
-        )
+        if (sub == MeSub.SEAT || sub == MeSub.SEAT_RECEIPTS) {
+            val nav = LocalSeatFinderNavigation.current
+                ?: remember(sub) { SeatFinderNavigation(initialReservations = sub == MeSub.SEAT_RECEIPTS) }
+            SecondaryTopBar(
+                title = if (nav.mapExpanded) "座位地图" else sub.title,
+                backLabel = if (nav.mapExpanded) nav.mapBackLabel else backLabel,
+                onBack = { if (!nav.backFromMap() && nav.panel == null) onBack() },
+            )
+            CompositionLocalProvider(LocalSeatFinderNavigation provides nav) {
+                Column(Modifier.fillMaxSize(), content = content)
+            }
+        } else {
+            SecondaryTopBar(title = sub.title, backLabel = backLabel, onBack = onBack)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp), content = content)
+        }
     }
 }
 

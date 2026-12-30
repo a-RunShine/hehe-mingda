@@ -660,13 +660,10 @@ fun AppRoot(
         }
     val onScheduleOpenTermPicker: () -> Unit = remember(actions, popups) {
         {
-            val s = latestRootState.value
             actions.onRefreshTermCatalog()
             popups.show(
                 scheduleTermPickerRequest(
-                    choices = s.termBrowser.termChoices,
-                    browsing = s.termBrowser.browsing,
-                    activeTermId = s.termBrowser.activeTermId,
+                    state = { latestRootState.value.termBrowser },
                     onSelect = { termId ->
                         popups.dismiss("schedule.term-picker")
                         actions.onSelectTerm(termId)
@@ -867,7 +864,7 @@ fun AppRoot(
                                         onToggleClockIn = actions::onToggleClockIn,
                                         onRefreshClockInHome = actions::onRefreshClockInHome,
                                         onOpenClockInVerify = actions::onOpenLogin,
-                                        onOpenSeat = { meNav.openSeat(fromHome = true) },
+                                        onOpenSeat = { meNav.openSeat(fromHome = true, showReservations = state.home.seatSummaries.isNotEmpty()) },
                                         onOpenBus = { meNav.open(MeSub.BUS) },
                                         onOpenEmptyRooms = { meNav.open(SecondaryPage.Campus.EMPTY_ROOMS) },
                                         onOpenScores = { meNav.open(SecondaryPage.Campus.SCORES) },

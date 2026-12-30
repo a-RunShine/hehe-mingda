@@ -237,7 +237,8 @@ class SeatDeskTest {
         assertEquals(1, session.clearCalls)
 
         assertEquals(
-            "https://office.chaoxing.com/front/apps/seat/select?id=12611&day=2026-12-29",
+            "https://unified-auth.chaoxing.com/login_auth/v2/swun/init?refer=" +
+                "https%3A%2F%2Foffice.chaoxing.com%2Ffront%2Fapps%2Fseat%2Fselect%3Fid%3D12611%26day%3D2026-12-29",
             d.loginEntryUrl(),
         )
         assertEquals("今天 18:00 开放明天（12-29）的预约", d.nextOpeningHint())
@@ -300,7 +301,7 @@ class SeatDeskTest {
         val view = present.groups.first()
         assertEquals("08:00–12:00", view.timeRangeText)
         assertEquals("待履约", view.statusLabel)
-        assertTrue(view.nextActionText!!.contains("下次自动签到"))
+        assertTrue(view.nextActionText!!.contains("本机签到提醒"))
         assertTrue(view.nextActionText!!.contains("07:40"))
 
         ledger.raw = "{broken"

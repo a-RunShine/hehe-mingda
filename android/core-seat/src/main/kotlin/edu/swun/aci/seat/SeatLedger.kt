@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 
 /** 预约账本的存储端口：按目标日保存原始 JSON。生产用独立 SharedPreferences 文件，测试用内存实现。 */
 interface SeatLedgerPort {
+    fun savedDates(): Set<LocalDate> = emptySet()
     /** 返回该目标日的原始 JSON；null 表示从未写入（缺失），空串表示存在但为空（损坏）。 */
     fun readRaw(date: LocalDate): String?
     fun writeRaw(date: LocalDate, raw: String)
@@ -110,7 +111,7 @@ internal val SegmentStatus.isPending: Boolean
         this == SegmentStatus.RESERVED_UNVERIFIED
 
 internal val SegmentStatus.isTerminal: Boolean
-    get() = this == SegmentStatus.RESERVED ||
+    get() = this == SegmentStatus.RESERVED || this == SegmentStatus.CANCELLED ||
         this == SegmentStatus.FAILED ||
         this == SegmentStatus.UNCOVERED
 
@@ -191,6 +192,7 @@ internal object SeatLedgerCodec {
         val checkOutRetryAt: String? = null,
         val checkInAlerted: Boolean = false,
         val checkOutAlerted: Boolean = false,
+        val roomId: Int? = null,
     )
 
     fun encode(record: SeatLedgerRecord): String = json.encodeToString(
@@ -247,6 +249,7 @@ internal object SeatLedgerCodec {
                     checkOutRetryAt = it.checkOutRetryAt?.toString(),
                     checkInAlerted = it.checkInAlerted,
                     checkOutAlerted = it.checkOutAlerted,
+                    roomId = it.roomId,
                 )
             },
         ),
@@ -382,6 +385,7 @@ internal object SeatLedgerCodec {
                 checkOutRetryAt = checkOutRetryAt,
                 checkInAlerted = item.checkInAlerted,
                 checkOutAlerted = item.checkOutAlerted,
+                roomId = item.roomId,
             )
         }
         return SeatLedgerLoad.Loaded(

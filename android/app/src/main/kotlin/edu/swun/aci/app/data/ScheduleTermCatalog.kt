@@ -13,12 +13,13 @@ data class ScheduleTermChoice(
     val label: String,
     val isActive: Boolean,
     val cached: Boolean = false,
+    val isNextTerm: Boolean = false,
 )
 
 /**
  * 轻量学期目录（Spec #53 第一期）：
  *  - 优先使用校园网关已有的学期列表（`GatewayScoreSource.fetchTerms`）；
- *  - 网关不可用或没返回当前在读学期时，至少保底展示当前在读学期；
+ *  - 成绩目录可能落后于排课发布，保底展示当前在读学期及紧接的下一常规学期；
  *  - 本地已缓存过的浏览学期也并入目录，离线时仍能切回去看。
  *
  * 纯函数，JVM 单测直接断言顺序、去重与「当前在读」标记。
@@ -53,6 +54,8 @@ object ScheduleTermCatalog {
         val active = activeTermId.trim()
         val ids = LinkedHashSet<String>()
         if (active.isNotEmpty()) ids.add(active)
+        val nextTerm = nextRegularTerm(active)
+        if (nextTerm != null) ids.add(nextTerm)
         for (id in gatewayTermIds) {
             val clean = id.trim()
             if (clean.isNotEmpty()) ids.add(clean)
@@ -73,8 +76,23 @@ object ScheduleTermCatalog {
                     label = label,
                     isActive = id == active,
                     cached = id in cached,
+                    isNextTerm = id == nextTerm,
                 )
             }
+    }
+
+    /** 成绩目录不是排课发布目录。只推导紧接的一学期作为查询入口，不声称已发布。 */
+    private fun nextRegularTerm(active: String): String? {
+        val match = TERM_ID.matchEntire(active) ?: return null
+        val years = match.groupValues[1].split('-')
+        val start = years[0].toIntOrNull() ?: return null
+        val end = years[1].toIntOrNull() ?: return null
+        if (end != start + 1) return null
+        return when (match.groupValues[2]) {
+            "1" -> "${match.groupValues[1]}-2"
+            "2" -> "$end-${end + 1}-1"
+            else -> null
+        }
     }
 
     /** 网关只给出 `xn` / `xq` 时拼成与课表接口一致的学期代号。 */

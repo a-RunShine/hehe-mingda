@@ -2,39 +2,32 @@ package edu.swun.aci.app.ui.seat
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
@@ -42,23 +35,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
-import edu.swun.aci.seat.SeatArea
-import edu.swun.aci.seat.SeatKey
-import edu.swun.aci.seat.SeatPoint
-import edu.swun.aci.seat.TodayCandidateKind
-import kotlin.math.hypot
+import edu.swun.aci.seat.*
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
-/** 选座地图模式：决定座位上色与点选行为。 */
 enum class SeatMapMode { TODAY, TOMORROW }
 
-/**
- * 原生 Compose 选座地图：按实测中心点等比绘制，支持单指拖动、双指缩放、点击选座、
- * 放大后显示三位座号与全局顺位、回全图与搜索定位。
- *
- * 总览（座格小于 20px）点击先放大，不直接选座，避免误触。
- */
+private data class SeatMarker(val key: SeatKey, val point: SeatPoint, val mark: AtlasMark, val rank: Int?)
+
 @Composable
 fun SeatMapView(
     area: SeatArea,
@@ -68,282 +53,190 @@ fun SeatMapView(
     focusedKey: SeatKey?,
     focusTick: Int,
     onSeatTap: (SeatKey) -> Unit,
+    todayMapCaption: String = "未查余座",
     modifier: Modifier = Modifier,
     topInset: Dp = 0.dp,
     bottomInset: Dp = 0.dp,
+    showControls: Boolean = true,
+    todayAreaEvaluated: Boolean = false,
 ) {
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val topInsetPx = with(density) { topInset.toPx() }
-    val bottomInsetPx = with(density) { bottomInset.toPx() }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    var scale by remember(area.id) { mutableFloatStateOf(0f) }
-    var cx by remember(area.id) { mutableFloatStateOf((area.minX + area.maxX) / 2f) }
-    var cy by remember(area.id) { mutableFloatStateOf((area.minY + area.maxY) / 2f) }
-
-    fun usableWidth(): Float = max(120f, size.width - 24f)
-    fun usableHeight(): Float = max(160f, size.height - topInsetPx - bottomInsetPx)
-    fun anchorX(): Float = size.width / 2f
-    fun anchorY(): Float = topInsetPx + usableHeight() / 2f
-
-    fun fitScale(): Float {
-        if (size.width <= 0 || size.height <= 0) return 1f
-        val pad = area.seatSize * 2.4f
-        val worldW = (area.maxX - area.minX) + pad * 2
-        val worldH = (area.maxY - area.minY) + pad * 2
-        return min(usableWidth() / worldW, usableHeight() / worldH).coerceAtLeast(0.05f)
+    val density = LocalDensity.current.density
+    val onTap by rememberUpdatedState(onSeatTap)
+    val markers = remember(area.id, mode, preferredRanks, todayKinds, todayAreaEvaluated) {
+        area.points.map { p ->
+            val k = SeatKey(area.roomId, p.seatNum)
+            SeatMarker(k, p, atlasMark(mode, todayKinds[k], todayAreaEvaluated, preferredRanks[k]), preferredRanks[k])
+        }
     }
-
-    fun minScale(): Float = fitScale() * 0.85f
-    fun maxScale(): Float = max(fitScale() * 9f, 42f / area.seatSize)
-
-    fun clampCamera() {
-        val pad = area.seatSize * 3f
-        cx = cx.coerceIn(area.minX - pad, area.maxX + pad)
-        cy = cy.coerceIn(area.minY - pad, area.maxY + pad)
+    val focused = remember(markers, focusedKey) { markers.firstOrNull { it.key == focusedKey } }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val geometry = remember(area.id, viewport, density) { SeatAtlasGeometry(area,
+        viewport.width.coerceAtLeast(1).toFloat(), viewport.height.coerceAtLeast(1).toFloat(), density) }
+    var camera by remember(geometry) { mutableStateOf(geometry.overview) }
+    val focus by rememberUpdatedState(focused)
+    // Only an explicit locate or a viewport change jumps the lens, not an ordinary tap in the map.
+    LaunchedEffect(geometry, focusTick) {
+        val p = focus?.point
+        if (p != null && focusTick > 0) camera = geometry.centerOn(p.x, p.y, geometry.detailScale)
     }
-
-    fun resetView() {
-        val fit = fitScale()
-        if (fit <= 0f) return
-        cx = (area.minX + area.maxX) / 2f
-        cy = (area.minY + area.maxY) / 2f
-        scale = fit
+    val measurer = rememberTextMeasurer(cacheSize = 64)
+    val scaleFraction = camera.scale / geometry.overview.scale
+    val informativeMarks = remember(mode, todayAreaEvaluated) {
+        when {
+            mode == SeatMapMode.TOMORROW -> listOf(AtlasMark.POSITION, AtlasMark.SAVED)
+            todayAreaEvaluated -> listOf(AtlasMark.FULL, AtlasMark.PARTIAL, AtlasMark.LATER, AtlasMark.BLOCKED)
+            else -> listOf(AtlasMark.UNKNOWN)
+        }
     }
-
-    fun zoomAt(screen: Offset, factor: Float) {
-        if (scale <= 0f || size.width <= 0) return
-        val beforeX = (screen.x - anchorX()) / scale + cx
-        val beforeY = (screen.y - anchorY()) / scale + cy
-        val next = (scale * factor).coerceIn(minScale(), maxScale())
-        cx = beforeX - (screen.x - anchorX()) / next
-        cy = beforeY - (screen.y - anchorY()) / next
-        scale = next
-        clampCamera()
-    }
-
-    LaunchedEffect(area.id, size) {
-        if (size.width > 0 && size.height > 0 && scale <= 0f) resetView()
-    }
-    LaunchedEffect(focusTick, area.id, size) {
-        val key = focusedKey ?: return@LaunchedEffect
-        if (key.roomId != area.roomId || size.width <= 0) return@LaunchedEffect
-        val point = area.pointsBySeat[key.seatNum] ?: return@LaunchedEffect
-        if (scale <= 0f) resetView()
-        val targetScale = max(scale, 34f / area.seatSize).coerceAtMost(maxScale())
-        scale = targetScale
-        cx = point.x
-        cy = point.y
-        clampCamera()
-    }
-
-    Box(modifier.onSizeChanged { size = it }) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(AppColors.Card)
-                .pointerInput(area.id) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        if (scale <= 0f) resetView()
-                        val next = (scale * zoom).coerceIn(minScale(), maxScale())
-                        val beforeX = (centroid.x - anchorX()) / scale + cx
-                        val beforeY = (centroid.y - anchorY()) / scale + cy
-                        cx = beforeX - (centroid.x + pan.x - anchorX()) / next
-                        cy = beforeY - (centroid.y + pan.y - anchorY()) / next
-                        scale = next
-                        clampCamera()
+    val canvasBg = lerp(AppColors.Card, AppColors.PrimarySoft, .13f)
+    Column(modifier.clipToBounds().background(AppColors.Card)) {
+        if (showControls) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                informativeMarks.forEach { mark ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Canvas(Modifier.size(10.dp)) { drawAtlasMark(mark, center, size.minDimension * .72f) }
+                        Text(mark.title, color = AppColors.Ink2, fontSize = 11.sp)
                     }
                 }
-                .pointerInput(area.id, scale, mode) {
-                    detectTapGestures { tap ->
-                        if (scale <= 0f) return@detectTapGestures
-                        val seatPx = area.seatSize * scale
-                        if (seatPx < PICK_MIN_SEAT_PX) {
-                            zoomAt(tap, 2.2f)
-                            return@detectTapGestures
-                        }
-                        val worldX = (tap.x - anchorX()) / scale + cx
-                        val worldY = (tap.y - anchorY()) / scale + cy
-                        val tolerance = max(area.seatSize * 0.62f, 10f / scale)
-                        var best: SeatPoint? = null
-                        var bestDist = Float.MAX_VALUE
-                        for (point in area.points) {
-                            val dx = point.x - worldX
-                            val dy = point.y - worldY
-                            if (kotlin.math.abs(dx) <= tolerance && kotlin.math.abs(dy) <= tolerance) {
-                                val d = dx * dx + dy * dy
-                                if (d < bestDist) {
-                                    bestDist = d
-                                    best = point
-                                }
-                            }
-                        }
-                        val hit = best
-                        if (hit != null) {
-                            onSeatTap(SeatKey(area.roomId, hit.seatNum))
-                        } else {
-                            zoomAt(tap, 1.8f)
-                        }
+            }
+        }
+        Canvas(
+            Modifier.weight(1f).fillMaxWidth()
+                .then(if (showControls) Modifier else Modifier.padding(top = topInset, bottom = bottomInset))
+                .onSizeChanged { viewport = it }.clipToBounds().background(canvasBg)
+                .semantics {
+                    contentDescription = "${area.shortName}座位图，${area.capacity}席。" +
+                        (if (mode == SeatMapMode.TODAY) todayMapCaption else "可通过找座号添加候选。") +
+                        (focused?.let { " 已定位 ${it.key.seatNum} 号。" } ?: "")
+                    focused?.let { s -> onClick(label = if (mode == SeatMapMode.TODAY) "查看定位座位"
+                        else if (s.rank == null) "加入定位座位" else "移除定位座位") { onTap(s.key); true } }
+                }
+                .pointerInput(geometry) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        camera = geometry.transform(camera, centroid.x, centroid.y, pan.x, pan.y, zoom)
                     }
+                }
+                .pointerInput(geometry) {
+                    detectTapGestures(
+                        onDoubleTap = { p ->
+                            camera = if (geometry.canPick(camera)) geometry.overview else geometry.inspect(camera, p.x, p.y)
+                        },
+                        onTap = { p ->
+                            if (geometry.canPick(camera)) {
+                                geometry.nearest(camera, p.x, p.y)?.let { onTap(SeatKey(area.roomId, it.seatNum)) }
+                            } else {
+                                // A map tap is reversible inspection; never toggle a tiny overview dot.
+                                camera = geometry.inspect(camera, p.x, p.y)
+                            }
+                        },
+                    )
                 },
         ) {
-            if (scale <= 0f || size.width <= 0) return@Canvas
-            val centerX = anchorX()
-            val centerY = anchorY()
-            fun toScreen(x: Float, y: Float): Offset =
-                Offset((x - cx) * scale + centerX, (y - cy) * scale + centerY)
-
-            val pad = area.seatSize * 1.15f
-            val tl = toScreen(area.minX - pad, area.minY - pad)
-            val br = toScreen(area.maxX + pad, area.maxY + pad)
-            drawRoundRect(
-                color = AppColors.Raised.copy(alpha = 0.55f),
-                topLeft = tl,
-                size = Size(br.x - tl.x, br.y - tl.y),
-                cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-            )
-            drawRoundRect(
-                color = AppColors.Line,
-                topLeft = tl,
-                size = Size(br.x - tl.x, br.y - tl.y),
-                cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-                style = Stroke(width = 1.2f),
-            )
-
-            val seatPx = area.seatSize * scale
-            val side = max(2.8f, seatPx * 0.78f)
-            val corner = side * 0.28f
-            val showLabel = seatPx >= 17f
-            val labelStyle = TextStyle(
-                color = AppColors.Ink2,
-                fontSize = (side * 0.44f).toSp(),
-                fontWeight = FontWeight.Medium,
-            )
-            val activeLabelStyle = TextStyle(
-                color = AppColors.OnPrimary,
-                fontSize = (side * 0.44f).toSp(),
-                fontWeight = FontWeight.SemiBold,
-            )
-            val rankStyle = TextStyle(
-                color = AppColors.OnPrimary,
-                fontSize = (side * 0.42f).toSp(),
-                fontWeight = FontWeight.Bold,
-            )
-            for (point in area.points) {
-                val sx = (point.x - cx) * scale + centerX
-                val sy = (point.y - cy) * scale + centerY
-                if (sx < -side || sy < -side || sx > size.width + side || sy > size.height + side) continue
-                val key = SeatKey(area.roomId, point.seatNum)
-                val rank = preferredRanks[key]
-                val focused = focusedKey == key
-                val todayKind = if (mode == SeatMapMode.TODAY) todayKinds[key] else null
-                val color: Color = when {
-                    focused -> AppColors.Live
-                    mode == SeatMapMode.TODAY -> when (todayKind) {
-                        TodayCandidateKind.FULL -> AppColors.Ok
-                        TodayCandidateKind.PARTIAL -> AppColors.Warn
-                        TodayCandidateKind.LATER -> AppColors.Ink4.copy(alpha = 0.7f)
-                        null -> AppColors.Ink5.copy(alpha = 0.45f)
+            fun project(p: SeatPoint) = Offset(geometry.screenX(camera, p.x), geometry.screenY(camera, p.y))
+            val pitch = area.seatSize * camera.scale
+            val side = max(1.4.dp.toPx(), pitch * .82f)
+            val labeled = geometry.canPick(camera)
+            val semicolor = AppColors.Ink
+            val labelStyle = TextStyle(color = semicolor, fontWeight = FontWeight.SemiBold,
+                fontSize = min(14.dp.toPx(), side * .36f).toSp(), fontFamily = FontFamily.Monospace)
+            for (s in markers) {
+                val at = project(s.point)
+                if (at.x < -side || at.y < -side || at.x > size.width + side || at.y > size.height + side) continue
+                if (!labeled) {
+                    drawAtlasMark(s.mark, at, side)
+                } else {
+                    val w = side * 1.13f
+                    val h = side * .89f
+                    val tl = at - Offset(w / 2, h / 2)
+                    val radius = CornerRadius(min(6.dp.toPx(), side * .20f))
+                    val active = s == focused || s.rank != null && mode == SeatMapMode.TOMORROW
+                    val tint = if (active) AppColors.PrimaryInk else s.mark.ink()
+                    drawRoundRect(if (active) AppColors.PrimarySoft else lerp(canvasBg, tint, .06f), tl, Size(w,h), radius)
+                    drawRoundRect(tint.copy(alpha = if (active) 1f else .55f), tl, Size(w,h), radius,
+                        style = Stroke(width = (if (active) 2.dp else 1.dp).toPx()))
+                    val text = measurer.measure(s.point.seatNum, labelStyle)
+                    drawText(text, topLeft = at - Offset(text.size.width/2f, text.size.height/2f))
+                    val dot = min(9.dp.toPx(), side * .23f)
+                    val node = Offset(tl.x + w - dot * .35f, tl.y + dot * .12f)
+                    if (s.rank != null && mode == SeatMapMode.TOMORROW) {
+                        val badge = measurer.measure(s.rank.toString(), TextStyle(color = AppColors.OnPrimary,
+                            fontWeight = FontWeight.Bold, fontSize = 9.sp))
+                        val bw = max(12.dp.toPx(), badge.size.width + 4.dp.toPx())
+                        val bh = max(12.dp.toPx(), badge.size.height.toFloat())
+                        drawRoundRect(AppColors.PrimaryInk, node - Offset(bw/2,bh/2), Size(bw,bh), CornerRadius(bh / 2))
+                        drawText(badge, topLeft = node - Offset(badge.size.width / 2f, badge.size.height / 2f))
+                    } else if (mode == SeatMapMode.TODAY) {
+                        drawCircle(canvasBg, dot * .79f, node)
+                        drawAtlasMark(s.mark, node, dot)
                     }
-                    rank != null -> AppColors.Primary
-                    else -> AppColors.Ink5.copy(alpha = 0.45f)
                 }
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(sx - side / 2f, sy - side / 2f),
-                    size = Size(side, side),
-                    cornerRadius = CornerRadius(corner, corner),
-                )
-                if (focused) {
-                    drawCircle(
-                        color = AppColors.Live,
-                        radius = side * 1.05f,
-                        center = Offset(sx, sy),
-                        style = Stroke(width = 2.2f),
-                    )
+            }
+            focused?.let { s ->
+                val at = project(s.point)
+                if (at.x !in 0f..size.width || at.y !in 0f..size.height) return@let
+                if (!labeled) {
+                    drawCircle(canvasBg, 6.dp.toPx(), at)
+                    drawCircle(AppColors.PrimaryInk, 4.dp.toPx(), at)
                 }
-                if (showLabel) {
-                    val text = point.seatNum
-                    val highlighted = focused ||
-                        (rank != null && mode == SeatMapMode.TOMORROW) ||
-                        (todayKind == TodayCandidateKind.FULL || todayKind == TodayCandidateKind.PARTIAL)
-                    val style = if (highlighted) activeLabelStyle else labelStyle
-                    val measured = textMeasurer.measure(text, style)
-                    drawText(
-                        textLayoutResult = measured,
-                        topLeft = Offset(sx - measured.size.width / 2f, sy - measured.size.height / 2f),
-                    )
+                val label = measurer.measure(if (labeled) "已定位" else s.point.seatNum,
+                    TextStyle(color = AppColors.OnPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+                val w = label.size.width + 13.dp.toPx()
+                val h = label.size.height + 5.dp.toPx()
+                val gap = if (labeled) side * .5f else 6.dp.toPx()
+                val x = (at.x - w/2).coerceIn(1f, (size.width - w - 1f).coerceAtLeast(1f))
+                val y = if (at.y - gap - h - 3.dp.toPx() >= 0) at.y - gap - h - 3.dp.toPx()
+                    else at.y + gap + 3.dp.toPx()
+                drawRoundRect(AppColors.PrimaryInk, Offset(x,y), Size(w,h), CornerRadius(7.dp.toPx()))
+                drawText(label, topLeft = Offset(x + (w - label.size.width)/2, y + (h - label.size.height)/2))
+            }
+        }
+        if (showControls) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { camera = geometry.overview }
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Locator(area, geometry.normalizedWindow(camera))
+                    Text("全图", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
-                if (mode == SeatMapMode.TOMORROW && rank != null && seatPx >= 12f) {
-                    val badgeRadius = max(4.5f, side * 0.34f)
-                    val badgeCenter = Offset(sx + side * 0.42f, sy - side * 0.42f)
-                    drawCircle(color = AppColors.Ok, radius = badgeRadius, center = badgeCenter)
-                    val text = if (rank > 99) "99" else rank.toString()
-                    val measured = textMeasurer.measure(text, rankStyle.copy(fontSize = (badgeRadius * 1.15f).toSp()))
-                    drawText(
-                        textLayoutResult = measured,
-                        topLeft = Offset(
-                            badgeCenter.x - measured.size.width / 2f,
-                            badgeCenter.y - measured.size.height / 2f,
-                        ),
-                    )
+                Spacer(Modifier.weight(1f))
+                ZoomKey("−", "缩小地图", scaleFraction > 1.001f) {
+                    camera = geometry.transform(camera, geometry.width/2, geometry.height/2, 0f, 0f, 1f / 1.8f)
+                }
+                Text("${(scaleFraction * 100).roundToInt()}%", color = AppColors.Ink2,
+                    fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                ZoomKey("+", "放大地图", camera.scale < geometry.maxScale - .001f) {
+                    camera = geometry.transform(camera, geometry.width/2, geometry.height/2, 0f, 0f, 1.8f)
                 }
             }
         }
-
-        // 缩放与回全图控件
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            MapChip(text = "回全图", onClick = { resetView() })
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MapChip(text = "+", onClick = {
-                    zoomAt(Offset(size.width / 2f, size.height / 2f), 1.35f)
-                })
-                MapChip(text = "−", onClick = {
-                    zoomAt(Offset(size.width / 2f, size.height / 2f), 1f / 1.35f)
-                })
-            }
-        }
-
-        val pickable = scale > 0f && area.seatSize * scale >= PICK_MIN_SEAT_PX
-        Text(
-            text = when {
-                mode == SeatMapMode.TODAY && pickable -> "点座位查看今日连续可坐时间"
-                mode == SeatMapMode.TODAY -> "双指放大查看座号与占用状态"
-                pickable -> "可点选 · 点击座号加入或移除全局顺位"
-                else -> "防误触 · 双指放大或点区域放大后选座"
-            },
-            color = AppColors.Ink3,
-            fontSize = 11.sp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 112.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(AppColors.Card.copy(alpha = 0.92f))
-                .border(1.dp, AppColors.Line, RoundedCornerShape(999.dp))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        )
     }
 }
 
 @Composable
-private fun MapChip(text: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.Card.copy(alpha = 0.94f))
-            .border(1.dp, AppColors.Line, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+private fun ZoomKey(glyph: String, name: String, enabled: Boolean, click: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).semantics { contentDescription = name }
+        .clickable(enabled = enabled, role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
+        Text(glyph, fontSize = 21.sp, color = if (enabled) AppColors.Ink else AppColors.Ink4)
     }
 }
 
-private const val PICK_MIN_SEAT_PX = 20f
+/** Miniature uses the same measured points and extent as the lens. No speculative walls or north arrow. */
+@Composable private fun Locator(area: SeatArea, visible: AtlasRange) {
+    Canvas(Modifier.size(width = 47.dp, height = 30.dp).clip(RoundedCornerShape(4.dp)).background(AppColors.Raised)) {
+        val ax = area.minX - area.seatSize
+        val ay = area.minY - area.seatSize
+        val w = area.maxX + area.seatSize - ax
+        val h = area.maxY + area.seatSize - ay
+        val z = min((size.width - 5.dp.toPx()) / w, (size.height - 5.dp.toPx()) / h)
+        val origin = center - Offset(w*z/2,h*z/2)
+        area.points.forEach { p ->
+            drawCircle(AppColors.Ink4, max(.40.dp.toPx(), area.seatSize * z * .40f),
+                origin + Offset((p.x - ax)*z,(p.y - ay)*z))
+        }
+        val tl = origin + Offset(visible.left*w*z,visible.top*h*z)
+        val bounds = Size(max(1.5.dp.toPx(),(visible.right-visible.left)*w*z),
+            max(1.5.dp.toPx(),(visible.bottom-visible.top)*h*z))
+        drawRect(AppColors.PrimaryInk, tl, bounds, style = Stroke(1.dp.toPx()))
+    }
+}

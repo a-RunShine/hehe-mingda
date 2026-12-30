@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /** 写适配器使用的一次 HTTP 请求（GET 选座页 / GET 旧版提交 / POST 新版签名提交）。 */
@@ -41,6 +42,9 @@ sealed interface SeatSubmitPageFormat {
         val pageToken: String? = null,
     ) : SeatSubmitPageFormat
 
+    /** Selected official page needs dynamic context or security interaction; never guess its fields. */
+    data class RequiresOfficialInteraction(val reason: String) : SeatSubmitPageFormat
+
     data class Unrecognized(val reason: String) : SeatSubmitPageFormat
 }
 
@@ -48,6 +52,9 @@ sealed interface SeatSubmitPageFormat {
  * 选座页 HTML 的提交格式解析：按页面内容判定旧版 token / 新版签名，绝不盲试两种提交。
  */
 internal object ChaoxingSeatPageParser {
+
+    /** Public third select page supplies an explicit department context and signature salt. */
+    data class ThirdContext(val salt: String, val deptIdEnc: String, val fidEnc: String)
 
     private val inputTag = Regex("""(?is)<input\b[^>]*>""")
     private val attribute = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
@@ -59,7 +66,11 @@ internal object ChaoxingSeatPageParser {
             val wyToken = inputs["wyToken"].orEmpty().ifBlank { jsValue(html, "wyToken").orEmpty() }
             val deptIdEnc = inputs["deptIdEnc"].orEmpty().ifBlank { jsValue(html, "deptIdEnc").orEmpty() }
             if (wyToken.isBlank() || deptIdEnc.isBlank()) {
-                return SeatSubmitPageFormat.Unrecognized("新版选座页缺少 wyToken 或 deptIdEnc")
+                // The official page obtains wyToken from a dynamic security configuration.
+                // An absent field does not establish that verification is disabled.
+                return SeatSubmitPageFormat.RequiresOfficialInteraction(
+                    "新版选座页提交参数或安全状态无法核实，请进入官方页面继续预约（未发送预约请求）",
+                )
             }
             return SeatSubmitPageFormat.Signed(
                 salt = submitEnc,
@@ -82,6 +93,201 @@ internal object ChaoxingSeatPageParser {
             )
         }
         return SeatSubmitPageFormat.Unrecognized("页面里没有可识别的 token 或签名盐 submit_enc")
+    }
+
+    /**
+     * The official third-page client reads dynamic verification configuration before
+     * posting. Only recognise its actual page and exact explicit context.
+     * Missing deptIdEnc is distinct from the officially declared empty value.
+     */
+    fun parseThirdContext(html: String): ThirdContext? {
+        val scripts = Regex("""(?is)<script\b[^>]*>(.*?)</script\s*>""").findAll(html).toList()
+        val officialScript = Regex(
+            """(?is)\bsrc\s*=\s*['"](?:https://office-static\.chaoxing\.com|//office-static\.chaoxing\.com)?/r/staticreserve/js/src/front/apps/seat/submit/third/seat_select_third\.js(?:\?[^'"]*)?['"]""",
+        )
+        val officialModule = Regex("""(?is)\brequire\s*\(\s*\[[^\]]*['"]submit/third/seat_select_third(?:\.js)?['"]""")
+        if (scripts.none { officialScript.containsMatchIn(it.value) || officialModule.containsMatchIn(it.value) }) return null
+        val inputs = hiddenInputs(html)
+        val salt = thirdSalt(html) ?: return null
+        fun declared(name: String): List<String>? {
+            val literals = scriptLiteralAssignments(scripts.map { it.groupValues[1] }, name) ?: return null
+            return (literals + listOfNotNull(inputs[name])).distinct()
+        }
+        val dept = declared("deptIdEnc")?.singleOrNull() ?: return null
+        val captcha = declared("captcha") ?: return null
+        val wyToken = declared("wyToken") ?: return null
+        if (captcha.any { it.isNotEmpty() } || wyToken.any { it.isNotEmpty() }) return null
+        // The same blank fidEnc ordinary room/info read was confirmed for these rooms.
+        // If the page actually declares a context, pass that value rather than guessing.
+        val fids = declared("fidEnc") ?: return null
+        if (fids.size > 1) return null
+        val fid = fids.singleOrNull() ?: ""
+        return ThirdContext(salt, dept, fid)
+    }
+
+    /**
+     * The actual third-page form has a hidden input with id=submit_enc and no name.
+     * Accept that precise field (or the earlier named shape) only if unique and
+     * nonempty; conflicting identifiers/values never establish a signing salt.
+     */
+    private fun thirdSalt(html: String): String? {
+        var salt: String? = null
+        for (tag in inputTag.findAll(html)) {
+            val attrs = tagAttributes(tag.value)
+            if (attrs == null) {
+                if (tag.value.contains("submit_enc")) return null
+                continue
+            }
+            val id = attrs["id"]
+            val name = attrs["name"]
+            if (id != "submit_enc" && name != "submit_enc") continue
+            if ((id != null && id != "submit_enc") || (name != null && name != "submit_enc")) return null
+            val type = attrs["type"]
+            if ((name == null && !type.equals("hidden", ignoreCase = true)) ||
+                (type != null && !type.equals("hidden", ignoreCase = true))
+            ) return null
+            val value = attrs["value"]?.takeIf { it.isNotBlank() } ?: return null
+            if (salt != null) return null
+            salt = value
+        }
+        return salt
+    }
+
+    /**
+     * Recognise the page's real comma-delimited variable declarations and standalone
+     * literal assignments, not mentions in comments, strings, or object properties.
+     * A dynamic/conflicting direct assignment is uncertainty, not an empty value.
+     */
+    private fun scriptLiteralAssignments(scripts: List<String>, name: String): List<String>? {
+        val assignment = Regex("""(?m)(?:^|[;,]|\b(?:var|let|const)\s+)\s*${Regex.escape(name)}\s*=(?!=|>)""")
+        val mutation = Regex("""\b${Regex.escape(name)}\s*(?:\+=|-=|\*=|/=|%=|\+\+|--)""")
+        val results = mutableListOf<String>()
+        for (source in scripts) {
+            val masked = maskJsStringsAndComments(source)
+            if (mutation.containsMatchIn(masked)) return null
+            for (match in assignment.findAll(masked)) {
+                var i = match.range.last + 1
+                while (i < source.length && source[i].isWhitespace()) i++
+                val quote = source.getOrNull(i)?.takeIf { it == '\'' || it == '"' } ?: return null
+                val start = ++i
+                while (i < source.length && source[i] != quote) {
+                    if (source[i] == '\\' || source[i] == '\n' || source[i] == '\r') return null
+                    i++
+                }
+                if (i >= source.length) return null
+                val value = source.substring(start, i++)
+                var newline = false
+                while (i < source.length && source[i].isWhitespace()) {
+                    if (source[i] == '\n' || source[i] == '\r') newline = true
+                    i++
+                }
+                if (i != source.length && source[i] !in setOf(',', ';') &&
+                    !(newline && Regex("""(?:var|let|const)\s+""").find(source, i)?.range?.first == i)
+                ) return null
+                results += value
+            }
+        }
+        return results
+    }
+
+    private fun maskJsStringsAndComments(source: String): String {
+        val masked = source.toCharArray()
+        fun erase(i: Int) {
+            if (masked[i] != '\n' && masked[i] != '\r') masked[i] = ' '
+        }
+        var i = 0
+        while (i < source.length) {
+            when {
+                source.startsWith("//", i) -> {
+                    while (i < source.length && source[i] != '\n' && source[i] != '\r') erase(i++)
+                }
+                source.startsWith("/*", i) -> {
+                    erase(i++)
+                    erase(i++)
+                    while (i < source.length && !source.startsWith("*/", i)) erase(i++)
+                    if (i < source.length) {
+                        erase(i++)
+                        erase(i++)
+                    }
+                }
+                source[i] in setOf('\'', '"', '`') -> {
+                    val quote = source[i]
+                    erase(i++)
+                    while (i < source.length) {
+                        val current = source[i]
+                        erase(i++)
+                        if (current == '\\' && i < source.length) {
+                            erase(i++)
+                        } else if (current == quote) break
+                    }
+                }
+                else -> i++
+            }
+        }
+        return String(masked)
+    }
+
+    /**
+     * The ordinary third-page Vue client has one initially hidden static title:
+     * number_validator_pop v-show=captchaShow > number_validator_top direct title + empty close span.
+     * Public script initialises captchaShow=false and only changes it after the
+     * official loadCaptcha call; rendered real page independently confirmed this
+     * exact label is not visible. Only remove its single inert title from the
+     * diagnostic scan, never the actual page or challenge contents.
+     *
+     * Both current official security flags are still required before submission.
+     * Every other security marker retains the original stop behavior.
+     */
+    fun visiblePageMarkup(html: String): String {
+        val markup = html
+            .replace(Regex("""(?is)<!--.*?-->"""), "")
+            .replace(Regex("""(?is)<script\b[^>]*>.*?</script\s*>"""), "")
+            .replace(Regex("""(?is)<style\b[^>]*>.*?</style\s*>"""), "")
+        val div = """<div\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
+        val span = """<span\b(?:[^"'<>]|"[^"]*"|'[^']*')*>"""
+        val title = Regex("""(?is)($div)(\s*)($div)([^<>]*)($span)([^<>]*)(</span\s*>)([^<>]*)(</div\s*>)""")
+        val matches = title.findAll(markup).filter { match ->
+            val parent = tagAttributes(match.groupValues[1]) ?: return@filter false
+            val child = tagAttributes(match.groupValues[3]) ?: return@filter false
+            val spanAttrs = tagAttributes(match.groupValues[5]) ?: return@filter false
+            if (parent.keys != setOf("class", "v-show") ||
+                parent["class"]?.trim() != "number_validator_pop" || parent["v-show"] != "captchaShow" ||
+                child.keys != setOf("class") || child["class"]?.trim() != "number_validator_top" ||
+                spanAttrs.keys != setOf("class", "click") ||
+                spanAttrs["class"].isNullOrBlank() || spanAttrs["click"].isNullOrBlank() ||
+                match.groupValues[6].isNotBlank() ||
+                Regex("""\bv-else(?:\s|=|>)""").containsMatchIn(match.groupValues[1] + match.groupValues[3])
+            ) return@filter false
+            // The independently rendered page has a direct title text node and an
+            // empty span close control, not text inside the span itself.
+            val before = match.groupValues[4].trim()
+            val after = match.groupValues[8].trim()
+            val content = when {
+                before.isEmpty() -> after
+                after.isEmpty() -> before
+                else -> return@filter false
+            }
+            // The inspected official title includes three literal Chinese
+            // characters before its translated label, in this exact inert template.
+            val observedTitle = Regex("""\{\{\s*\${'$'}t\s*\(\s*(['"])[\u4e00-\u9fff]{3}安全验证\1\s*\)\s*\}\}""")
+            val staticText = content == "安全验证" || observedTitle.matches(content) ||
+                (content.startsWith("{{") && content.endsWith("}}") &&
+                    Regex("""(['"])安全验证\1""").containsMatchIn(content))
+            staticText && match.value.split("安全验证").size == 2
+        }.toList()
+        if (matches.size != 1) return markup
+        val match = matches.single()
+        return markup.replaceRange(match.range, match.value.replace("安全验证", ""))
+    }
+
+    private fun tagAttributes(tag: String): Map<String, String>? {
+        val attrs = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
+        val grouped = attrs.findAll(tag).groupBy { it.groupValues[1] }
+        if (grouped.values.any { it.size != 1 }) return null
+        return grouped.mapValues { (_, matches) ->
+            val value = matches.single().groupValues
+            value[2].ifEmpty { value[3].ifEmpty { value[4] } }
+        }
     }
 
     private fun hiddenInputs(html: String): Map<String, String> {
@@ -187,25 +393,59 @@ class ChaoxingSeatWriteAdapter(
         if (cookieHeader().isNullOrBlank()) {
             return SeatWriteResult.SessionExpired("还没有登录超星，请先完成学校统一认证")
         }
-        val selectUrl = selectPageUrl(segment.room.id, segment.date)
-        val pageResponse = http.execute(
-            SeatHttpRequest(
-                method = "GET",
-                url = selectUrl,
-                headers = commonHeaders(referer = null),
-            ),
-        )
-        log("seat select status=${pageResponse.statusCode}")
-        val pageFailure = pageSelectFailure(pageResponse)
-        if (pageFailure != null) return pageFailure
-        val riskOnPage = ChaoxingRiskPageCheck.reason(pageResponse.body)
-        if (riskOnPage != null) return SeatWriteResult.NeedsHuman(null, riskOnPage)
+        var selectUrl = selectPageUrl(segment.room.id, segment.date)
+        var selectReferer: String? = null
+        val visitedPaths = mutableSetOf(SELECT_PATH)
+        // Only GET navigation to the observed official select path may redirect.
+        // Actual reserve/cancel/attendance responses never use this loop.
+        while (true) {
+            val pageResponse = http.execute(
+                SeatHttpRequest(
+                    method = "GET",
+                    url = selectUrl,
+                    headers = commonHeaders(referer = selectReferer),
+                ),
+            )
+            log("seat select status=${pageResponse.statusCode}")
+            if (pageResponse.statusCode in SELECT_REDIRECT_CODES) {
+                val target = safeSelectRedirect(selectUrl, pageResponse.location, segment)
+                if (target != null) {
+                    if (!visitedPaths.add(target.rawPath)) {
+                        return SeatWriteResult.BusinessError(null, "官方选座页导航发生循环，未发送预约请求")
+                    }
+                    selectReferer = selectUrl
+                    selectUrl = target.toString()
+                    continue
+                }
+            }
+            val pageFailure = pageSelectFailure(pageResponse)
+            if (pageFailure != null) return pageFailure
+            if (URI(selectUrl).rawPath == THIRD_SELECT_PATH) {
+                // This is the school-confirmed third-page client. Do not guess its
+                // dynamic verification parameters or mistake non-rendered template scripts
+                // for a challenge. Check official configuration before any submission.
+                if (ChaoxingRiskPageCheck.reason(ChaoxingSeatPageParser.visiblePageMarkup(pageResponse.body)) != null) {
+                    return needsOfficialPage("官方选座页显示安全验证提示")
+                }
+                val context = ChaoxingSeatPageParser.parseThirdContext(pageResponse.body)
+                    ?: return needsOfficialPage("官方第三方选座页的提交上下文无法核实")
+                return submitOfficialThird(segment, context, selectUrl)
+            }
+            if (ChaoxingRiskPageCheck.reason(pageResponse.body) != null) {
+                // A template may contain security strings even before verification is requested.
+                // That is not proof of a real challenge, nor proof that it may be skipped.
+                return SeatWriteResult.NeedsHuman(
+                    null, "官方选座页面的安全状态需要人工确认，请进入官方页面继续预约（未发送预约请求）",
+                )
+            }
 
-        return when (val format = ChaoxingSeatPageParser.parse(pageResponse.body)) {
-            is SeatSubmitPageFormat.Unrecognized ->
-                SeatWriteResult.BusinessError(null, "选座页无法识别提交格式：" + format.reason)
-            is SeatSubmitPageFormat.Legacy -> submitLegacy(segment, format, selectUrl)
-            is SeatSubmitPageFormat.Signed -> submitSigned(segment, format, selectUrl)
+            return when (val format = ChaoxingSeatPageParser.parse(pageResponse.body)) {
+                is SeatSubmitPageFormat.RequiresOfficialInteraction -> SeatWriteResult.NeedsHuman(null, format.reason)
+                is SeatSubmitPageFormat.Unrecognized ->
+                    SeatWriteResult.BusinessError(null, "选座页无法识别提交格式：" + format.reason)
+                is SeatSubmitPageFormat.Legacy -> submitLegacy(segment, format, selectUrl)
+                is SeatSubmitPageFormat.Signed -> submitSigned(segment, format, selectUrl)
+            }
         }
     }
 
@@ -291,10 +531,97 @@ class ChaoxingSeatWriteAdapter(
         return classifyWriteResponse(response)
     }
 
+    /**
+     * The third-page client first reads room/info and risk/check/config. Empty
+     * captcha and wyToken are the official values ONLY when both independently
+     * successful configuration responses explicitly establish no verification.
+     * No challenge is solved, suppressed, retried, or inferred from a template.
+     */
+    private suspend fun submitOfficialThird(
+        segment: ReservationSegment,
+        context: ChaoxingSeatPageParser.ThirdContext,
+        selectUrl: String,
+    ): SeatWriteResult {
+        val roomResponse = http.execute(
+            SeatHttpRequest(
+                method = "POST",
+                url = ChaoxingSeatEndpoints.ROOM_INFO,
+                headers = commonHeaders(referer = selectUrl),
+                body = "id=${segment.room.id}&toDay=${segment.date}&fidEnc=${encode(context.fidEnc)}&queryReserve=true",
+                contentType = FORM_TYPE,
+            ),
+        )
+        log("seat room security config status=${roomResponse.statusCode}")
+        val roomData = verifiedData(roomResponse)
+            ?: return needsOfficialPage("官方阅览室安全配置查询失败")
+        val seatRoom = roomData["seatRoom"] as? JsonObject
+            ?: return needsOfficialPage("官方阅览室身份无法核实")
+        if ((seatRoom["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() != segment.room.id) {
+            return needsOfficialPage("官方阅览室身份与确认方案不一致")
+        }
+        val config = roomData["seatConfig"] as? JsonObject
+            ?: return needsOfficialPage("官方阅览室安全配置缺失")
+        val security = config["securityVerify"] as? JsonPrimitive
+        if (security == null || security.isString || security.contentOrNull != "0") {
+            return needsOfficialPage("官方阅览室需人工验证或验证码状态无法核实")
+        }
+        val deptId = (config["deptId"] as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { Regex("""[1-9]\d{0,15}""").matches(it) }
+            ?: return needsOfficialPage("官方阅览室所属机构无法核实")
+        // The official room read also prevents submitting a newly occupied slot.
+        when (val parsed = SeatJsonParser.parseRoomInfo(roomResponse.body, segment.room.id, segment.date)) {
+            is SeatJsonParser.RoomInfoParse.Ok -> if (!parsed.availability.isFree(
+                    segment.seat, segment.startMinute, segment.endMinute,
+                )
+            ) return SeatWriteResult.BusinessError(null, "提交前复查发现该时段不可用")
+            else -> return needsOfficialPage("官方阅览室本次可预约状态无法核实")
+        }
+
+        val riskResponse = http.execute(
+            SeatHttpRequest(
+                method = "POST",
+                url = "$BASE/data/apps/seat/risk/check/config",
+                headers = commonHeaders(referer = selectUrl),
+                body = "appType=0&appId=${encode(deptId)}",
+                contentType = FORM_TYPE,
+            ),
+        )
+        log("seat risk configuration status=${riskResponse.statusCode}")
+        val riskOpen = verifiedData(riskResponse)?.get("riskCheckOpen") as? JsonPrimitive
+        if (riskOpen == null || riskOpen.isString || riskOpen.booleanOrNull != false) {
+            return needsOfficialPage("官方风险验证已启用或配置状态无法核实")
+        }
+        return submitSigned(
+            segment,
+            SeatSubmitPageFormat.Signed(
+                salt = context.salt,
+                deptIdEnc = context.deptIdEnc,
+                // Explicit securityVerify=0 and riskCheckOpen=false above establish
+                // the ordinary official client sends both as empty values.
+                wyToken = "",
+                captcha = "",
+            ),
+            selectUrl,
+            officialThird = true,
+        )
+    }
+
+    private fun verifiedData(response: SeatHttpResponse): JsonObject? {
+        if (response.statusCode != 200) return null
+        val root = runCatching { Json.parseToJsonElement(response.body) }.getOrNull() as? JsonObject ?: return null
+        val success = root["success"] as? JsonPrimitive ?: return null
+        if (success.isString || success.booleanOrNull != true) return null
+        return root["data"] as? JsonObject
+    }
+
+    private fun needsOfficialPage(reason: String): SeatWriteResult.NeedsHuman =
+        SeatWriteResult.NeedsHuman(null, "$reason，请进入官方页面继续预约（未发送预约请求）")
+
     private suspend fun submitSigned(
         segment: ReservationSegment,
         format: SeatSubmitPageFormat.Signed,
         selectUrl: String,
+        officialThird: Boolean = false,
     ): SeatWriteResult {
         val startText = SeatRules.formatMinute(segment.startMinute)
         val endText = SeatRules.formatMinute(segment.endMinute)
@@ -335,7 +662,41 @@ class ChaoxingSeatWriteAdapter(
             ),
         )
         log("seat submit(signed) status=${response.statusCode}")
-        return classifyWriteResponse(response)
+        val result = classifyWriteResponse(response)
+        if (!officialThird || result !is SeatWriteResult.Ok) return result
+        val data = verifiedData(response)
+        val payUrl = data?.get("payUrl") as? JsonPrimitive
+        if (payUrl == null || !payUrl.isString || payUrl.contentOrNull != "" || data["seatReserve"] !is JsonObject) {
+            // The official client has a separate payment navigation. Neither it nor
+            // an incomplete positive envelope proves a reservation is confirmed.
+            return SeatWriteResult.NeedsHuman(null, "官方预约可能需支付或人工核实，未确认已成功，请在官方页面查看")
+        }
+        return result
+    }
+
+    /** Validate the actual observed HTTPS navigation to the third-app select page.
+     * Both paths have exactly the same confirmed room/date/backLevel values. No
+     * write endpoint, extra query, cross-origin Cookie transfer, or loop is allowed.
+     */
+    private fun safeSelectRedirect(current: String, location: String?, segment: ReservationSegment): URI? {
+        val raw = location?.takeIf { it.isNotBlank() } ?: return null
+        val target = runCatching { URI(current).resolve(URI(raw)) }.getOrNull() ?: return null
+        if (!target.scheme.equals("https", ignoreCase = true) ||
+            !target.host.equals("office.chaoxing.com", ignoreCase = true) ||
+            target.port !in setOf(-1, 443) ||
+            target.rawUserInfo != null || target.rawFragment != null ||
+            target.rawPath !in SELECT_PATHS
+        ) return null
+        val fields = target.rawQuery?.split('&') ?: return null
+        val expected = mapOf("id" to segment.room.id.toString(), "day" to segment.date.toString(), "backLevel" to "2")
+        if (fields.size != expected.size) return null
+        val params = linkedMapOf<String, String>()
+        for (field in fields) {
+            val pair = field.split('=', limit = 2)
+            if (pair.size != 2 || params.put(pair[0], pair[1]) != null) return null
+        }
+        if (params != expected) return null
+        return target
     }
 
     private fun pageSelectFailure(response: SeatHttpResponse): SeatWriteResult? {
@@ -445,6 +806,11 @@ class ChaoxingSeatWriteAdapter(
 
     companion object {
         private const val BASE = "https://office.chaoxing.com"
+        private const val SELECT_PATH = "/front/apps/seat/select"
+        private const val THIRD_SELECT_PATH = "/front/third/apps/seat/select"
+        private val SELECT_PATHS = setOf(SELECT_PATH, THIRD_SELECT_PATH)
+        private const val FORM_TYPE = "application/x-www-form-urlencoded; charset=UTF-8"
+        private val SELECT_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val SIGN_PATH = "/data/apps/seat/sign?id="
         private const val SIGNBACK_PATH = "/data/apps/seat/signback?id="
         private const val USER_AGENT =

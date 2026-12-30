@@ -393,37 +393,23 @@ object SeatFiveAreaPlanner {
         favorite: Boolean,
         remainingQuota: Int,
     ): TodaySeatCandidate? {
-        val effectiveStart = maxOf(window.startMinute, avail.openMinute)
-        val effectiveEnd = minOf(window.endMinute, avail.closeMinute)
-        if (effectiveStart >= effectiveEnd) return null
-        val key = SeatKey(area.roomId, seat)
+        val firstSlot = alignCeil(maxOf(window.startMinute, avail.openMinute))
+        val limit = alignFloor(minOf(window.endMinute, avail.closeMinute))
+        val slot = SeatRules.SLOT_MINUTES
+        var start = firstSlot
+        while (start < limit && !avail.isFree(seat, start, start + slot)) start += slot
+        if (start >= limit) return null
+        var end = start + slot
+        while (end < limit && avail.isFree(seat, end, end + slot)) end += slot
 
-        // 从指定起点连续：遇到占用 / 不可用 / 闭馆 / 目标结束即停。
-        if (avail.isFree(seat, effectiveStart, effectiveStart + SeatRules.SLOT_MINUTES) && effectiveStart < effectiveEnd) {
-            var cursor = effectiveStart
-            while (cursor < effectiveEnd && avail.isFree(seat, cursor, cursor + SeatRules.SLOT_MINUTES)) {
-                cursor += SeatRules.SLOT_MINUTES
-            }
-            val kind = if (cursor >= effectiveEnd) TodayCandidateKind.FULL else TodayCandidateKind.PARTIAL
-            return buildCandidate(date, area, areaOrder, key, kind, effectiveStart, cursor, window, favorite, remainingQuota)
+        val kind = when {
+            start > window.startMinute -> TodayCandidateKind.LATER
+            end == window.endMinute -> TodayCandidateKind.FULL
+            else -> TodayCandidateKind.PARTIAL
         }
-
-        // 起点被占：找最早出现的一段连续空闲，不拼接断档。
-        var cursor = effectiveStart
-        var runStart: Int? = null
-        while (cursor < effectiveEnd) {
-            val free = avail.isFree(seat, cursor, cursor + SeatRules.SLOT_MINUTES)
-            if (free) {
-                if (runStart == null) runStart = cursor
-            } else if (runStart != null) {
-                break
-            }
-            cursor += SeatRules.SLOT_MINUTES
-        }
-        val start = runStart ?: return null
-        val end = cursor.coerceAtMost(effectiveEnd)
-        if (end <= start) return null
-        return buildCandidate(date, area, areaOrder, key, TodayCandidateKind.LATER, start, end, window, favorite, remainingQuota)
+        return buildCandidate(
+            date, area, areaOrder, SeatKey(area.roomId, seat), kind, start, end, window, favorite, remainingQuota,
+        )
     }
 
     private fun buildCandidate(

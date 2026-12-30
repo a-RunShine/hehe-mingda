@@ -59,7 +59,7 @@ internal object SeatNotificationComposer {
         val body = buildString {
             append(dateText).append(" · ").append(seat).append(" 号 · ")
             append("已预约 ").append(reserved.joinToString("、").ifBlank { "（无）" }).append("。")
-            append("无需操作。")
+            append("预约不等于签到，到馆后请按学习通提示签到。")
         }
         return SeatNotification(
             kind = SeatNotificationKind.SUCCESS,
@@ -70,7 +70,7 @@ internal object SeatNotificationComposer {
             body = body,
             reservedTimes = reserved,
             uncoveredTimes = emptyList(),
-            nextAction = "无需操作",
+            nextAction = "到馆后按学习通提示签到",
         )
     }
 
@@ -281,7 +281,7 @@ internal object SeatNotificationComposer {
             date = date,
             seat = seat,
             title = "图书馆座位已${kindLabel} · $seat 号",
-            body = "${dateText} · ${seat} 号 · ${timeRange} 已自动${kindLabel}并核验通过。$action。",
+            body = "${dateText} · ${seat} 号 · ${timeRange} 的${kindLabel}状态已由校方记录确认。$action。",
             reservedTimes = listOf(timeRange),
             nextAction = action,
         )
@@ -295,12 +295,12 @@ internal object SeatNotificationComposer {
         detail: String,
     ): SeatNotification {
         val dateText = dateText(date)
-        val action = "请打开「图书馆座位」或超星确认状态，不会重复${kindLabel}"
+        val action = "请查看学习通并按校方提示办理"
         val body = buildString {
             append(dateText).append(" · ").append(seat).append(" 号 · ").append(timeRange)
-            append(" 已提交自动").append(kindLabel).append("，但暂未在超星确认到对应状态。")
+            append(" 尚未从学习通确认").append(kindLabel).append("。")
             if (detail.isNotBlank()) append(detail).append("。")
-            append("窗口内会继续核验，").append(action).append("。")
+            append(action).append("。")
         }
         return SeatNotification(
             kind = SeatNotificationKind.ATTENDANCE_UNVERIFIED,

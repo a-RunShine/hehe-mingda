@@ -25,8 +25,8 @@ class SeatBookingFallbackWorker(
 
     override suspend fun doWork(): Result {
         val appContext = applicationContext
-        val now = LocalDateTime.now()
-        val zoneId = ZoneId.systemDefault()
+        val now = LocalDateTime.now(edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE)
+        val zoneId = edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE
         RecentRunLogStore.append(appContext, "座位预约兜底任务开始（WorkManager）")
         val load = runCatching {
             SeatRuntime.desk(appContext, { now }).loadPreferences()
@@ -55,7 +55,7 @@ class SeatBookingFallbackWorker(
             Result.success()
         } finally {
             if (decision != SeatSchedulePolicy.WakeDecision.Disabled) {
-                runCatching { SeatRuntime.syncSchedule(appContext, LocalDateTime.now(), zoneId) }
+                runCatching { SeatRuntime.syncSchedule(appContext, LocalDateTime.now(edu.swun.aci.seat.SeatRules.SHANGHAI_ZONE), zoneId) }
             }
         }
     }

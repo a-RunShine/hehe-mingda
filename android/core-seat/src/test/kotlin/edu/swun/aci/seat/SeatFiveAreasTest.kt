@@ -111,6 +111,56 @@ class SeatFiveAreasTest {
     }
 
     @Test
+    fun `早关的收藏座位归入从起点连续_首推真正覆盖全程的区域`() {
+        val early = area("north-1f-zhulao", emptyMap()).copy(closeMinute = 16 * 60)
+        val allDay = area("north-2f-arc", emptyMap())
+        val favorite = SeatKey(early.roomId, "001")
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(
+                date, endMinute = 18 * 60, startMinute = 8 * 60,
+                areaIds = listOf(early.areaId, allDay.areaId), favoriteKeys = setOf(favorite),
+            ),
+            listOf(early, allDay),
+        )
+        assertEquals(SeatKey(allDay.roomId, "001"), result.full.first().key)
+        assertTrue(result.full.none { it.key.roomId == early.roomId })
+        val candidate = result.partial.first { it.key == favorite }
+        assertEquals("08:00–16:00", candidate.timeRangeText)
+        assertTrue(candidate.segments.all { it.endMinute <= 16 * 60 })
+    }
+
+    @Test
+    fun `晚开的收藏座位只在稍后空闲组_首推真正覆盖全程的区域`() {
+        val opensLater = area("north-1f-zhulao", emptyMap()).copy(openMinute = 9 * 60)
+        val allDay = area("north-2f-arc", emptyMap())
+        val favorite = SeatKey(opensLater.roomId, "001")
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(
+                date, endMinute = 18 * 60, startMinute = 8 * 60,
+                areaIds = listOf(opensLater.areaId, allDay.areaId), favoriteKeys = setOf(favorite),
+            ),
+            listOf(opensLater, allDay),
+        )
+        assertEquals(SeatKey(allDay.roomId, "001"), result.full.first().key)
+        assertTrue((result.full + result.partial).none { it.key.roomId == opensLater.roomId })
+        val candidate = result.later.first { it.key == favorite }
+        assertEquals("09:00–18:00", candidate.timeRangeText)
+        assertTrue(candidate.segments.all { it.startMinute >= 9 * 60 })
+    }
+
+    @Test
+    fun `非整半小时开闭馆只推荐完整预约格`() {
+        val room = area("north-1f-zhulao", emptyMap()).copy(openMinute = 8 * 60 + 10, closeMinute = 10 * 60 + 20)
+        val result = SeatFiveAreaPlanner.planToday(
+            TodayQueryRequest(date, endMinute = 12 * 60, startMinute = 8 * 60, areaIds = listOf(room.areaId)),
+            listOf(room),
+        )
+        assertTrue(result.full.isEmpty())
+        assertTrue(result.partial.isEmpty())
+        assertEquals("08:30–10:00", result.later.first().timeRangeText)
+    }
+
+    @Test
     fun `首尾相接边界不冲突_起点被占另列稍后空闲且不拼接`() {
         val arc = area(
             "north-2f-arc",
@@ -427,6 +477,10 @@ class SeatFiveAreasTest {
         }
         var gate: CompletableDeferred<Unit>? = null
         var areaReads = 0
+        var reservationResult: SeatReservationsResult? = null
+        var quotaResult: SeatReservationsResult? = null
+        override suspend fun reservationsForQuota(date: LocalDate): SeatReservationsResult =
+            quotaResult ?: SeatReservationsResult.Success(date, emptyList())
         override suspend fun readAreaDay(request: SeatAreaDayRequest): RoomDayReadResult {
             areaReads += 1
             gate?.await()
@@ -435,7 +489,7 @@ class SeatFiveAreasTest {
         override suspend fun readDay(request: SeatDayRequest): SeatReadResult =
             SeatReadResult.TransportFailed("unexpected readDay")
         override suspend fun myReservations(date: LocalDate): SeatReservationsResult =
-            SeatReservationsResult.Success(date, emptyList())
+            reservationResult ?: SeatReservationsResult.Success(date, emptyList())
     }
 
     private class FakeWritePort : SeatWritePort {
@@ -580,6 +634,119 @@ class SeatFiveAreasTest {
         assertTrue(second is BookingRunOutcome.Planned)
         assertEquals(2, write.reserveCalls.size)
         assertEquals(SeatLedgerRunStatus.SUCCESS, ledger.load(date)!!.status)
+    }
+
+    private fun manualPlan(
+        room: SeatRoom = SeatRooms.NORTH_2F_ARC,
+        seat: String = "128",
+        start: Int = 8 * 60,
+        end: Int = 12 * 60,
+    ): DayPlan = DayPlan(
+        date, room, seat, StudyPeriod(start, end),
+        listOf(ReservationSegment(date, room, seat, start, end)), emptyList(),
+    )
+
+    @Test
+    fun `明确失败后重新确认同一座位和时段会真正复查提交而不是返回旧失败`() = runTest {
+        val read = FakeReadPort()
+        val write = FakeWritePort().apply {
+            reserveResults += SeatWriteResult.BusinessError(null, "系统暂时繁忙")
+            reserveResults += SeatWriteResult.Ok("R-retry")
+        }
+        val ledger = MemoryLedger()
+        val (automation, _, _) = automationKit(read = read, write = write, ledger = ledger)
+        val plan = manualPlan()
+        val now = LocalDateTime.of(2026, 12, 29, 7, 30)
+        val first = assertInstanceOf(BookingRunOutcome.Planned::class.java, automation.submitConfirmedPlan(plan, now))
+        assertEquals(SegmentStatus.FAILED, first.plan.segments.single().status)
+        assertTrue(ledger.load(date)!!.completed)
+        val again = assertInstanceOf(BookingRunOutcome.Planned::class.java, automation.submitConfirmedPlan(plan, now.plusMinutes(1)))
+        assertEquals(SegmentStatus.RESERVED, again.plan.segments.single().status)
+        assertEquals("R-retry", again.plan.segments.single().reserveId)
+        assertTrue(again.plan.uncovered.isEmpty())
+        assertEquals(2, read.areaReads)
+        assertEquals(2, write.reserveCalls.size)
+        val saved = ledger.load(date)!!
+        assertEquals(SeatLedgerRunStatus.SUCCESS, saved.status)
+        assertTrue(saved.attempts.any { it.outcome == SeatAttemptOutcome.BUSINESS_REJECTED })
+        assertTrue(saved.attempts.any { it.outcome == SeatAttemptOutcome.SUBMITTED })
+    }
+
+    @Test
+    fun `提交前复查失败后重选另一座位不重发旧计划且额度未知时不执行新计划`() = runTest {
+        val read = FakeReadPort().apply {
+            areaResults = { roomId ->
+                val area = SeatAreas.requireByRoomId(roomId)
+                RoomDayReadResult.Known(AreaDayAvailability.Known(area.id, date, roomId, closed = true))
+            }
+        }
+        val write = FakeWritePort()
+        val ledger = MemoryLedger()
+        val (automation, _, _) = automationKit(read = read, write = write, ledger = ledger)
+        val now = LocalDateTime.of(2026, 12, 29, 7, 30)
+        val first = assertInstanceOf(BookingRunOutcome.Planned::class.java, automation.submitConfirmedPlan(manualPlan(), now))
+        assertEquals(SegmentStatus.FAILED, first.plan.segments.single().status)
+        assertTrue(write.reserveCalls.isEmpty())
+        val failed = ledger.load(date)!!
+        val alternative = manualPlan(room = SeatRooms.NAN_GUAN_2F_B, seat = "075", start = 9 * 60)
+        read.quotaResult = SeatReservationsResult.TransportFailed("额度查询失败")
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, automation.submitConfirmedPlan(alternative, now.plusMinutes(1)))
+        assertEquals(failed, ledger.load(date))
+        assertTrue(write.reserveCalls.isEmpty())
+        read.quotaResult = null
+        read.areaResults = { roomId ->
+            val area = SeatAreas.requireByRoomId(roomId)
+            RoomDayReadResult.Known(AreaDayAvailability.Known(area.id, date, roomId))
+        }
+        val result = assertInstanceOf(BookingRunOutcome.Planned::class.java, automation.submitConfirmedPlan(alternative, now.plusMinutes(2)))
+        assertEquals(SegmentStatus.RESERVED, result.plan.segments.single().status)
+        assertEquals("075", result.plan.seat)
+        assertEquals(listOf(SeatRooms.NAN_GUAN_2F_B.id to "075"), write.reserveCalls.map { it.room.id to it.seat })
+    }
+
+    @Test
+    fun `风控拦截后的再次确认仍要求人工处理而不是绕过或返回普通失败`() = runTest {
+        val read = FakeReadPort()
+        val write = FakeWritePort().apply { reserveResults += SeatWriteResult.NeedsHuman(null, "请完成安全验证") }
+        val ledger = MemoryLedger()
+        val (automation, _, _) = automationKit(read = read, write = write, ledger = ledger)
+        val now = LocalDateTime.of(2026, 12, 29, 7, 30)
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, automation.submitConfirmedPlan(manualPlan(), now))
+        val blocked = ledger.load(date)!!
+        assertTrue(blocked.completed)
+        val again = assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java,
+            automation.submitConfirmedPlan(manualPlan(seat = "129"), now.plusMinutes(1)))
+        assertTrue(again.reason.contains("验证"))
+        assertEquals(1, write.reserveCalls.size)
+        assertEquals(blocked, ledger.load(date))
+    }
+
+    @Test
+    fun `待核验预约不得因重新选择而被替换或拼入新的未授权时段`() = runTest {
+        val read = FakeReadPort().apply { reservationResult = SeatReservationsResult.TransportFailed("核验网络错误") }
+        val write = FakeWritePort().apply { reserveResults += SeatWriteResult.TransportFailed("提交网络错误") }
+        val ledger = MemoryLedger()
+        val (automation, _, _) = automationKit(read = read, write = write, ledger = ledger)
+        val now = LocalDateTime.of(2026, 12, 29, 7, 30)
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, automation.submitConfirmedPlan(manualPlan(), now))
+        val pending = ledger.load(date)!!
+        assertEquals(SegmentStatus.RESERVED_UNVERIFIED, pending.segments.single().status)
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java,
+            automation.submitConfirmedPlan(manualPlan(seat = "129"), now.plusMinutes(1)))
+        assertEquals(1, write.reserveCalls.size)
+        assertEquals(pending, ledger.load(date))
+    }
+
+    @Test
+    fun `传输失败后列表不完整时不得根据空页重复提交`() = runTest {
+        val read = FakeReadPort().apply { reservationResult = SeatReservationsResult.Success(date, emptyList(), completePage = false) }
+        val write = FakeWritePort().apply { reserveResults += SeatWriteResult.TransportFailed("提交网络错误") }
+        val ledger = MemoryLedger()
+        val (automation, _, _) = automationKit(read = read, write = write, ledger = ledger)
+        val now = LocalDateTime.of(2026, 12, 29, 7, 30)
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, automation.submitConfirmedPlan(manualPlan(), now))
+        assertEquals(SegmentStatus.RESERVED_UNVERIFIED, ledger.load(date)!!.segments.single().status)
+        assertEquals(1, write.reserveCalls.size)
     }
 
     @Test

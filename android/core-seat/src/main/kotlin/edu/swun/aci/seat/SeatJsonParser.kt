@@ -51,7 +51,7 @@ internal object SeatJsonParser {
     }
 
     sealed interface ReservationsParse {
-        data class Ok(val reservations: List<SeatReservationRecord>) : ReservationsParse
+        data class Ok(val reservations: List<SeatReservationRecord>, val completePage: Boolean) : ReservationsParse
         data class SessionExpired(val message: String) : ReservationsParse
         data class BusinessError(val code: String?, val message: String) : ReservationsParse
     }
@@ -133,7 +133,7 @@ internal object SeatJsonParser {
      *
      * 成功必须同时具备：`data.seatRoom`（`isOpen` / 容量与注册表一致）、`data.seatConfig`、
      * `data.groupedReservesMap`（对象；空对象表示当天无预约记录）。响应缺字段、日期不符、
-     * 暂停 / 特殊规则非空或座位条目坏掉，一律返回 [RoomInfoParse.Unknown]，
+     * 普通 30 分钟模式按官方页使用 commonPauseTimes；未知模式、坏暂停区间或坏座位条目返回 [RoomInfoParse.Unknown]，
      * 绝不补成空占用。
      */
     fun parseRoomInfo(
@@ -167,7 +167,7 @@ internal object SeatJsonParser {
 
         val isOpenRaw = firstString(seatRoom, listOf("isOpen")) ?: firstString(data, listOf("isOpen"))
             ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 isOpen")
-        val isOpen = isOpenRaw.toIntOrNull()
+        val isOpen = isOpenRaw.toIntOrNull()?.takeIf { it == 0 || it == 1 }
             ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "isOpen 无法解析")
         val capacity = firstString(seatRoom, listOf("capacity", "seatCount"))?.toIntOrNull()
             ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "响应缺少 capacity")
@@ -177,10 +177,33 @@ internal object SeatJsonParser {
                 "响应容量 $capacity 与注册表 ${area.capacity} 不一致",
             )
         }
-        for (key in listOf("seatIntervalMap", "seatPauseDate", "seatSpecialTime")) {
-            if (hasNonEmptyValue(data[key]) || hasNonEmptyValue(seatRoom[key])) {
-                return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "暂停/特殊规则尚未支持：$key")
+        val modeValue = seatConfig["timeType"]
+        val ordinaryMode = modeValue is JsonPrimitive && !modeValue.isString && modeValue.contentOrNull == "0"
+        val roomUnavailable: List<MinuteRange>
+        val ordinaryOpening: MinuteRange?
+        if (ordinaryMode) {
+            if (firstString(seatConfig, listOf("timeUnit")) != SeatRules.SLOT_MINUTES.toString()) {
+                return RoomInfoParse.Unknown(AreaUnknownReason.UNSUPPORTED, "当前不支持此预约时间粒度")
             }
+            // Official seat_select.js timeType===0 uses seatRoom start/end + commonPauseTimes.
+            // seatPauseDate/dateJson, seatIntervalMap and seatSpecialTime are metadata here,
+            // not a whole-room closure. The server-projected commonPauseTimes is authoritative.
+            ordinaryOpening = parseOrdinaryOpening(seatRoom["startTime"], seatRoom["endTime"], zone)
+                ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "普通预约开放时间无法核实")
+            roomUnavailable = parseOrdinaryPauseTimes(data["commonPauseTimes"], zone)
+                ?: return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "普通预约暂停时间无法核实")
+        } else {
+            if (modeValue != null) {
+                return RoomInfoParse.Unknown(AreaUnknownReason.UNSUPPORTED, "当前不支持此特殊预约模式")
+            }
+            // Preserve older minimal fixtures, but never assume away nonempty special metadata.
+            for (key in listOf("seatIntervalMap", "seatPauseDate", "seatSpecialTime", "commonPauseTimes")) {
+                if (hasNonEmptyValue(data[key]) || hasNonEmptyValue(seatRoom[key])) {
+                    return RoomInfoParse.Unknown(AreaUnknownReason.MISSING_FIELD, "暂停/特殊规则尚未支持：$key")
+                }
+            }
+            roomUnavailable = emptyList()
+            ordinaryOpening = null
         }
 
         val unusable = mutableSetOf<String>()
@@ -242,9 +265,11 @@ internal object SeatJsonParser {
             }
         }
 
-        val openMinute = parseOpenClose(data, seatRoom, seatConfig, listOf("openTime", "startTime", "openMinute"))
+        val openMinute = ordinaryOpening?.startMinute
+            ?: parseOpenClose(data, seatRoom, seatConfig, listOf("openTime", "startTime", "openMinute"))
             ?: SeatRules.DEFAULT_OPEN_MINUTE
-        val closeMinute = parseOpenClose(data, seatRoom, seatConfig, listOf("closeTime", "endTime", "closeMinute"))
+        val closeMinute = ordinaryOpening?.endMinute
+            ?: parseOpenClose(data, seatRoom, seatConfig, listOf("closeTime", "endTime", "closeMinute"))
             ?: SeatRules.DEFAULT_CLOSE_MINUTE
         val safeOpen = openMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY)
         val safeClose = closeMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY)
@@ -263,8 +288,66 @@ internal object SeatJsonParser {
                 openMinute = safeOpen,
                 closeMinute = safeClose,
                 fetchedAt = fetchedAt,
+                roomUnavailable = roomUnavailable,
             ),
         )
+    }
+
+    /** A numeric moment(value) is epoch milliseconds, including short 1970 clock templates. */
+    private fun parseOfficialMoment(value: JsonElement?, zone: ZoneId): java.time.ZonedDateTime? {
+        val primitive = value as? JsonPrimitive ?: return null
+        if (!primitive.isString) {
+            val ms = primitive.contentOrNull?.toLongOrNull() ?: return null
+            return runCatching { java.time.Instant.ofEpochMilli(ms).atZone(zone) }.getOrNull()
+        }
+        val text = primitive.contentOrNull ?: return null
+        return runCatching { java.time.Instant.parse(text).atZone(zone) }.getOrNull()
+            ?: runCatching { java.time.LocalDateTime.parse(text.replace(' ', 'T')).atZone(zone) }.getOrNull()
+    }
+
+    private data class OrdinaryClockSpan(val start: Int, val duration: Int)
+
+    private fun parseOrdinaryClockSpan(startValue: JsonElement?, endValue: JsonElement?, zone: ZoneId): OrdinaryClockSpan? {
+        val start = parseOfficialMoment(startValue, zone) ?: return null
+        val end = parseOfficialMoment(endValue, zone) ?: return null
+        val elapsed = java.time.Duration.between(start.toInstant(), end.toInstant())
+        if (elapsed.isZero || elapsed.isNegative || elapsed.nano != 0 || elapsed.seconds % 60L != 0L) return null
+        val minutes = elapsed.toMinutes()
+        // Current planner only represents whole half-hour slots; fail closed on other configurations.
+        val first = start.hour * 60 + start.minute
+        if (start.second != 0 || start.nano != 0 || !SeatRules.isSlotAligned(first) || minutes % SeatRules.SLOT_MINUTES != 0L) return null
+        return OrdinaryClockSpan(first, minutes.coerceAtMost(SeatRules.MINUTES_PER_DAY.toLong() * 2).toInt())
+    }
+
+    private fun parseOrdinaryOpening(start: JsonElement?, end: JsonElement?, zone: ZoneId): MinuteRange? {
+        val span = parseOrdinaryClockSpan(start, end, zone) ?: return null
+        val last = span.start + span.duration
+        if (last > SeatRules.MINUTES_PER_DAY) return null
+        return MinuteRange(span.start, last)
+    }
+
+    /**
+     * Official ordinary mode creates HH:mm slots from each projected pause pair.
+     * Their date may be a clock template, not the requested day; use the same local-clock rule.
+     */
+    private fun parseOrdinaryPauseTimes(value: JsonElement?, zone: ZoneId): List<MinuteRange>? {
+        val pairs = value as? JsonArray ?: return null
+        val ranges = mutableListOf<MinuteRange>()
+        for (entry in pairs) {
+            val pair = entry as? JsonArray ?: return null
+            if (pair.size != 2) return null
+            val span = parseOrdinaryClockSpan(pair[0], pair[1], zone) ?: return null
+            if (span.duration >= SeatRules.MINUTES_PER_DAY) {
+                ranges += MinuteRange(0, SeatRules.MINUTES_PER_DAY)
+                continue
+            }
+            val last = span.start + span.duration
+            ranges += MinuteRange(span.start, minOf(last, SeatRules.MINUTES_PER_DAY))
+            if (last > SeatRules.MINUTES_PER_DAY) {
+                ranges += MinuteRange(0, last - SeatRules.MINUTES_PER_DAY)
+            }
+        }
+        return normalizeRanges(ranges)
     }
 
     private fun hasNonEmptyValue(element: JsonElement?): Boolean = when (element) {
@@ -343,7 +426,14 @@ internal object SeatJsonParser {
             val obj = element as? JsonObject ?: return@mapNotNull null
             parseReservationEntry(obj, date, zone)
         }
-        return ReservationsParse.Ok(records)
+        // The documented request asks for 100 records. A full page or a skipped row
+        // is not complete evidence for quota; leave matching/verification semantics unchanged.
+        val pages = listOfNotNull(root as? JsonObject, data as? JsonObject)
+        val more = pages.any { obj ->
+            listOf("hasMore", "hasNext").any { key -> isTruthy(obj[key]) } ||
+                firstString(obj, listOf("totalCount", "total"))?.toIntOrNull()?.let { it > list.size } == true
+        }
+        return ReservationsParse.Ok(records, completePage = !more && list.size < 100 && records.size == list.size)
     }
 
     private fun reserveListArray(data: JsonElement): JsonArray? {
@@ -366,16 +456,23 @@ internal object SeatJsonParser {
         val rawSeat = firstString(obj, SEAT_KEYS)
         val seat = rawSeat?.let { SeatNumbers.normalizeOrNull(it) ?: it.trim() }?.takeIf { it.isNotEmpty() }
         val dayText = firstString(obj, listOf("day", "date", "reserveDate", "reserve_day", "startDay"))
-        val entryDate = dayText?.let { text ->
+        val explicitDate = dayText?.let { text ->
             runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
         }
         val startRaw = firstString(obj, START_KEYS)
         val endRaw = firstString(obj, END_KEYS)
+        val dateFromStart = reservationDateFromStart(startRaw, zone)
+        val entryDate = when {
+            dayText != null && explicitDate == null -> null
+            explicitDate != null && dateFromStart != null && explicitDate != dateFromStart -> null
+            else -> explicitDate ?: dateFromStart
+        }
         val startMinute = parseReservationMinute(startRaw, entryDate ?: date, zone, isEnd = false)
         val endMinute = parseReservationMinute(endRaw, entryDate ?: date, zone, isEnd = true)
-        val status = parseReservationStatus(
-            firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus")),
-        )
+        val rawStatus = firstString(obj, listOf("status", "reserveStatus", "reserve_status", "state", "orderStatus"))
+        val status = parseReservationStatus(rawStatus)
+        val statusName = firstString(obj, listOf("statusName", "reserveStatusName", "statusStr"))
+            ?: rawStatus?.takeIf { it.toIntOrNull() == null }
         val roomId = firstString(obj, listOf("roomId", "room_id", "roomid"))?.toIntOrNull()
         return SeatReservationRecord(
             reserveId = id,
@@ -385,7 +482,20 @@ internal object SeatJsonParser {
             endMinute = endMinute,
             date = entryDate,
             status = status,
+            roomName = firstString(obj, listOf("roomName", "roomname", "room_name"))?.take(80),
+            statusName = statusName?.take(32),
         )
+    }
+
+    private fun reservationDateFromStart(raw: String?, zone: ZoneId): LocalDate? {
+        val text = raw?.trim() ?: return null
+        val epoch = text.toLongOrNull()
+        if (epoch != null && epoch >= EPOCH_MS_THRESHOLD) {
+            return runCatching { java.time.Instant.ofEpochMilli(epoch).atZone(zone).toLocalDate() }.getOrNull()
+        }
+        // A full timestamp in the existing fixture contains its own date; HH:mm does not.
+        if (text.length <= 10) return null
+        return runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
     }
 
     /** 宽松解析服务端预约状态：数字码与中文标签都接受，未知值返回 null。 */

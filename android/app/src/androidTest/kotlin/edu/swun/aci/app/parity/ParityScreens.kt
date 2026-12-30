@@ -121,6 +121,11 @@ import kotlinx.coroutines.flow.first
  */
 @Composable
 fun ParityScreens(screen: String, dark: Boolean = false) {
+    ParityAppFrame(dark) { Body(screen) }
+}
+
+@Composable
+internal fun ParityAppFrame(dark: Boolean = false, content: @Composable () -> Unit) {
     AppThemeHost(appearance = if (dark) Appearance.DARK else Appearance.LIGHT) {
         MaterialTheme {
             val popups = remember { PopupController() }
@@ -129,7 +134,7 @@ fun ParityScreens(screen: String, dark: Boolean = false) {
             ) {
                 Surface(Modifier.fillMaxSize(), color = AppColors.Page) {
                     Box(Modifier.fillMaxSize()) {
-                        Body(screen)
+                        content()
                         // 截图夹具复刻的是真实根部：课程档案、今日进度与待处理清单都走统一
                         // 弹窗系统的底部弹层，这里挂同一个宿主，截到的才是迁移后的真实形态。
                         PopupHost(popups)
@@ -658,6 +663,7 @@ private fun MeParity(
                 widgetCount = 0,
                 onAccount = {},
                 onOpenGuard = {},
+                onOpenSeat = {},
                 onOpenPerms = {},
                 onOpenSim = {},
                 onOpenRooms = {},

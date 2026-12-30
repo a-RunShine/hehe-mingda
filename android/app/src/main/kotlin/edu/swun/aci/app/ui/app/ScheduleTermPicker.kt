@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.data.BrowsingUiState
 import edu.swun.aci.app.data.ScheduleBrowsingCoordinator
 import edu.swun.aci.app.data.ScheduleTermChoice
+import edu.swun.aci.app.data.TermBrowserState
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 
 /**
@@ -49,24 +50,22 @@ fun browsingTermIdOf(browsing: BrowsingUiState): String? = when (browsing) {
 }
 
 fun scheduleTermPickerRequest(
-    choices: List<ScheduleTermChoice>,
-    browsing: BrowsingUiState,
-    activeTermId: String,
+    state: () -> TermBrowserState,
     onSelect: (String) -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit = {},
 ): BottomSheetRequest {
-    val previewed = browsingTermIdOf(browsing)
     return BottomSheetRequest(
         objectId = "schedule.term-picker",
         title = "切换学期",
         subtitle = "只是看别的学期课表；自动值守、首页今日课表与小组件仍按在读学期。",
         onDismiss = onDismiss,
         content = {
+            val current = state()
             ScheduleTermPickerBody(
-                choices = choices,
-                browsing = browsing,
-                activeTermId = activeTermId,
+                choices = current.termChoices,
+                browsing = current.browsing,
+                activeTermId = current.activeTermId,
                 onSelect = onSelect,
                 onRefresh = onRefresh,
             )
@@ -111,6 +110,7 @@ private fun ScheduleTermPickerBody(
                     choice.isActive && isPreviewingThis -> "正在浏览在读学期"
                     choice.isActive -> "自动值守按这个学期"
                     isPreviewingThis -> "正在预览这个学期"
+                    choice.isNextTerm -> "下一学期 · 点开查看或查询教务"
                     choice.cached -> "已缓存，点开即看"
                     else -> "未缓存，点开后自动拉取"
                 },

@@ -4,6 +4,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -20,6 +21,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import edu.swun.aci.app.ui.app.popup.LocalPopupController
+import edu.swun.aci.app.ui.seat.LocalSeatFinderNavigation
+import edu.swun.aci.app.ui.seat.SeatFinderNavigation
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -53,9 +57,9 @@ class SecondaryNavigator internal constructor() {
     }
 
     /** 首页快捷入口打开图书馆座位：返回标签为「首页」，返回落回首页标签。 */
-    fun openSeat(fromHome: Boolean) {
+    fun openSeat(fromHome: Boolean, showReservations: Boolean = false) {
         seatOpenedFromHome = fromHome
-        mutate { model.open(MeSub.SEAT) }
+        mutate { model.open(if (showReservations) MeSub.SEAT_RECEIPTS else MeSub.SEAT) }
     }
 
     /** 打开任意二级页（含首页图标坞 / 课表胶囊触发的校园只读页）：同样只前进进入。 */
@@ -74,8 +78,6 @@ class SecondaryNavigator internal constructor() {
 
     internal fun cancelDrag() = mutate { model.cancelDrag() }
 
-    internal fun commitDrag() = mutate { model.commitDrag() }
-
     internal fun advance(deltaMs: Float): Boolean {
         model.reducedMotion = reducedMotion
         val running = model.advance(deltaMs)
@@ -84,7 +86,8 @@ class SecondaryNavigator internal constructor() {
     }
 
     internal fun backLabelFor(frame: SecondaryFrame): String =
-        if (seatOpenedFromHome && frame.page == SecondaryPage.Me(MeSub.SEAT)) "首页"
+        if (seatOpenedFromHome && (frame.page == SecondaryPage.Me(MeSub.SEAT) ||
+                frame.page == SecondaryPage.Me(MeSub.SEAT_RECEIPTS))) "首页"
         else model.backLabelFor(frame)
 
     private inline fun mutate(block: () -> Unit) {
@@ -114,6 +117,13 @@ fun SecondaryPageHost(
     SideEffect { navigator.reducedMotion = reducedMotion }
 
     val scene = navigator.scene
+    val popups = LocalPopupController.current
+    val seatNavigation = remember(scene.target) {
+        val sub = (scene.target?.page as? SecondaryPage.Me)?.sub
+        if (sub == MeSub.SEAT || sub == MeSub.SEAT_RECEIPTS) {
+            SeatFinderNavigation(initialReservations = sub == MeSub.SEAT_RECEIPTS)
+        } else null
+    }
     val density = LocalDensity.current
     // graphicsLayer.translationX 以像素为单位；偏移 1 正好移出整屏宽度。
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
@@ -131,7 +141,15 @@ fun SecondaryPageHost(
     }
 
     // 预测性返回：手势进度直接驱动页面；取消平滑回弹，松手沿用进度提交退场。
-    PredictiveBackHandler(enabled = scene.target != null) { flow ->
+    PredictiveBackHandler(enabled = scene.target != null && popups.current == null) { flow ->
+        // One platform callback chooses the nested destination before the parent. Mixed BackHandler
+        // priorities can route the actual edge gesture to the parent even if key Back works.
+        val nested = seatNavigation?.takeIf { it.handlesMapBack }
+        if (nested != null) {
+            flow.collect { }
+            nested.backFromMap()
+            return@PredictiveBackHandler
+        }
         if (navigator.reducedMotion) {
             flow.collect { }
             navigator.pop()
@@ -141,7 +159,9 @@ fun SecondaryPageHost(
         try {
             flow.collect { event -> navigator.drag(event.progress) }
             committed = true
-            navigator.commitDrag()
+            // Button Back and a completed gesture without progress events must both pop once.
+            // pop() preserves the current progress when a gesture was started.
+            navigator.pop()
         } catch (cancelled: CancellationException) {
             if (!committed) navigator.cancelDrag()
             throw cancelled
@@ -159,11 +179,14 @@ fun SecondaryPageHost(
                             alpha = page.alpha.coerceIn(0f, 1f)
                         },
                 ) {
-                    content(
-                        page.frame.page,
-                        navigator.backLabelFor(page.frame),
-                        { navigator.pop() },
-                    )
+                    CompositionLocalProvider(LocalSeatFinderNavigation provides
+                        seatNavigation.takeIf { page.frame == scene.target }) {
+                        content(
+                            page.frame.page,
+                            navigator.backLabelFor(page.frame),
+                            { navigator.pop() },
+                        )
+                    }
                 }
             }
         }

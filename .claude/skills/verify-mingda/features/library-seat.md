@@ -34,7 +34,7 @@ Preconditions:
 - **Edit preferences.** Tap the study-period `+` / `−` buttons and snapshot `library-seat-period`; add `001` via `添加座位号` and snapshot `library-seat-seat-added`; try adding `001` again and confirm the duplicate error row; move it with `上移` / `下移` and remove it with `删除`. Restore the defaults afterwards.
 - **Toggle auto-booking.** Turn `自动预约` on and snapshot `library-seat-auto-booking-on`: the switch stays on after reopening the page, the note mentions the next opening, and without exact-alarm permission the `精确闹钟权限未开启` warning row is shown. Turn it off again and confirm it stays off after leaving and reopening.
 - **Recent result card.** With no ledger, the card shows `还没有执行记录`; the UI-only layout check must not be claimed as proof of a real booking execution.
-- **Attendance status rows.** With reserved segments in the local ledger, the result card shows `签到 / 签退 · HH:mm–HH:mm · seat 号` rows with `签到：…` / `签退：…` labels and a `下次自动签到` / `下次自动签退` hint when a window is still upcoming; terminal check-in / check-out statuses update after `advanceAttendance`. No manual check-in or check-out button exists.
+- **Attendance status rows.** With reserved segments in the local ledger, the result card shows `签到 / 签退 · HH:mm–HH:mm · seat 号` rows with `签到：…` / `签退：…` labels and a `本机签到提醒` / `本机签退提醒` hint when a window is still upcoming; terminal check-in / check-out statuses update after `advanceAttendance`. No manual check-in or check-out button exists.
 - **Session login entry.** Tap `登录超星`; the full-screen page shows `超星登录`, `返回`, `重新检查登录状态` and the WebView. Snapshot `library-seat-login`; press `返回` without logging in.
 
 ## Gotchas
@@ -45,5 +45,5 @@ Preconditions:
 - The preview is read-only; there is deliberately no submit, cancel, check-in or check-out control on the page.
 - The recent-result card reads only the local `seat_ledger` file; a corrupted ledger shows an explicit error row and auto-booking stops instead of overwriting it.
 - Real Chaoxing reservation submission, server-side verification and notification delivery need real-device acceptance with credentials; CI covers parser/write/automation contracts with sanitized fixtures only.
-- Attendance uses the real `GET /data/apps/seat/sign?id=<reserveId>` and `GET /data/apps/seat/signback?id=<reserveId>` paths with the current Chaoxing cookie and seat-operation-page referer; real check-in / check-out still depend on the device's actual window direction and server acceptance, so process-log evidence is limited to JVM tests with sanitized fixtures.
+- Attendance reconciliation only reads the official reservation list. On-site actions belong to the official flow. The reminder clock is not evidence of presence: verify with fake transport; do not sign users in or out in tests.
 - `RetryLater` writes `retryAt` into the ledger and the scheduler picks up the same retry time from `SeatAttendancePlanner`; the attendance service is the existing `ProbeForegroundService` `seat_attendance` mode (no new receiver, service or notification channel).

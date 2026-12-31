@@ -157,4 +157,22 @@ class SeatLedgerTest {
         assertEquals(SeatLedgerLoad.Loaded(record()), store.load(date))
         assertEquals(SeatLedgerLoad.Missing, store.load(date.plusDays(1)))
     }
+    @Test
+    fun `同日异分区可以共存_旧格式兼容_错误日期绝不能当空白账本读取`() {
+        val original = record()
+        val other = original.segments.first().copy(room = SeatRooms.NORTH_2F_ARC, startMinute = 960, endMinute = 1080)
+        val mixed = original.copy(segments = original.segments + other)
+        assertEquals(SeatLedgerLoad.Loaded(mixed), SeatLedgerCodec.decode(SeatLedgerCodec.encode(mixed)))
+        val wrongDay = mixed.copy(segments = original.segments + other.copy(date = date.plusDays(1)))
+        assertTrue(SeatLedgerCodec.decode(SeatLedgerCodec.encode(wrongDay)) is SeatLedgerLoad.Corrupt)
+        val attendance = SeatAttendanceRecord(date.plusDays(1), "001", 480, 840)
+        assertTrue(SeatLedgerCodec.decode(SeatLedgerCodec.encode(original.copy(attendance = listOf(attendance)))) is SeatLedgerLoad.Corrupt)
+        val port = object : SeatLedgerPort {
+            override fun readRaw(date: LocalDate): String = SeatLedgerCodec.encode(mixed)
+            override fun writeRaw(date: LocalDate, raw: String) = error("不应修改账本")
+        }
+        assertTrue(SeatLedgerStore(port).load(date.plusDays(1)) is SeatLedgerLoad.Corrupt)
+        assertEquals(SeatLedgerLoad.Loaded(mixed), SeatLedgerStore(port).load(date))
+    }
+
 }

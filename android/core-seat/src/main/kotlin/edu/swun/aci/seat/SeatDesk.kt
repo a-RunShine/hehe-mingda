@@ -320,19 +320,19 @@ class DefaultSeatDesk(
                 return SeatTodayQueryOutcome.SessionRequired(SeatSessionState.EXPIRED, firstSession.detail)
             }
         }
-        val existingReserved = when (val load = ledger.load(request.date)) {
-            is SeatLedgerLoad.Corrupt -> return SeatTodayQueryOutcome.Failed("预约账本损坏：${load.reason}")
-            SeatLedgerLoad.Missing -> 0
-            is SeatLedgerLoad.Loaded -> load.record.segments.count { it.status.countsTowardsQuota }
-        }
+        val book = inspectDay(request.date)
+        val quota = book.capacity(request.date)
         val favorites = request.favoriteKeys + preferences.resolvedCandidates().toSet()
-        return SeatTodayQueryOutcome.Evaluated(
-            SeatFiveAreaPlanner.planToday(
-                request = request.copy(favoriteKeys = favorites),
-                availabilities = availabilities,
-                existingReservedCount = existingReserved,
-            ),
+        val result = SeatFiveAreaPlanner.planToday(
+            request = request.copy(favoriteKeys = favorites),
+            availabilities = availabilities,
+            existingReservedCount = (quota as? SeatQuota.Known)?.used ?: SeatRules.MAX_SIMULTANEOUS_RESERVATIONS,
         )
+        if (quota is SeatQuota.Unknown) return SeatTodayQueryOutcome.Evaluated(result.copy(accountCheckIssue = quota.reason))
+        book.overlapMessage(request.date, result.effectiveStartMinute, request.endMinute)?.let {
+            return SeatTodayQueryOutcome.Failed(it)
+        }
+        return SeatTodayQueryOutcome.Evaluated(result)
     }
 
     override suspend fun planReservation(
@@ -365,11 +365,13 @@ class DefaultSeatDesk(
                 .joinToString("；") { it.detail ?: it.reason.label }
             return SeatReservationQueryOutcome.QueryFailed(message.ifBlank { "余座查询失败" })
         }
-        val existingReserved = when (val load = ledger.load(date)) {
-            is SeatLedgerLoad.Corrupt -> return SeatReservationQueryOutcome.QueryFailed("预约账本损坏：${load.reason}")
-            SeatLedgerLoad.Missing -> 0
-            is SeatLedgerLoad.Loaded -> load.record.segments.count { it.status.countsTowardsQuota }
+        val book = inspectDay(date)
+        val quota = book.capacity(date)
+        if (quota is SeatQuota.Unknown) return SeatReservationQueryOutcome.QueryFailed(quota.reason)
+        book.overlapMessage(date, studyPeriod.startMinute, studyPeriod.endMinute)?.let {
+            return SeatReservationQueryOutcome.QueryFailed(it)
         }
+        val existingReserved = (quota as SeatQuota.Known).used
         return when (
             val outcome = SeatFiveAreaPlanner.planReservation(
                 date = date,
@@ -411,6 +413,9 @@ class DefaultSeatDesk(
         )
         return automation.submitConfirmedPlan(plan, now)
     }
+
+    private suspend fun inspectDay(date: LocalDate) = SeatRecordBook.of(
+        readPort.safeReservationQuota(date), mapOf(date to loadResultFor(date)))
 
     private suspend fun probeSession(): SeatSessionCheck {
         if (!session.hasCookie()) {

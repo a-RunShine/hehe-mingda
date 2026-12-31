@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.app.motion.reflowSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -151,6 +152,7 @@ fun SubCard(content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier
             .padding(start = 16.dp, end = 16.dp)
             .fillMaxWidth()
+            .reflowSize()
             .cardShadow(shape, 10.dp)
             .clip(shape)
             .background(AppColors.Card)

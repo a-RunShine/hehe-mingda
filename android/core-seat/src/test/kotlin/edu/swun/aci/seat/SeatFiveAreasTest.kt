@@ -692,6 +692,9 @@ class SeatFiveAreasTest {
         val first = automation.submitConfirmedPlan(plan, LocalDateTime.of(2026, 12, 29, 8, 0))
         assertTrue(first is BookingRunOutcome.Planned)
         assertEquals(2, write.reserveCalls.size)
+        read.quotaResult = SeatReservationsResult.Success(date, ledger.load(date)!!.segments.map {
+            SeatReservationRecord(it.reserveId, it.seat, it.startMinute, it.endMinute, date, SeatReservationRecord.STATUS_PENDING, it.room.id)
+        })
         val second = automation.submitConfirmedPlan(plan, LocalDateTime.of(2026, 12, 29, 8, 1))
         assertTrue(second is BookingRunOutcome.Planned)
         assertEquals(2, write.reserveCalls.size)
@@ -841,5 +844,123 @@ class SeatFiveAreasTest {
         // 已收藏的 128 在同为全程时排第一
         assertEquals(SeatKey(9988, "128"), evaluated.result.full.first().key)
         assertTrue(evaluated.result.full.first().favorite)
+    }
+
+    private fun manualDesk(read: FakeReadPort, write: FakeWritePort, ledger: MemoryLedger) = DefaultSeatDesk(
+        MemoryPrefs(globalPrefs()), read, object : ChaoxingSessionPort {
+            override fun hasCookie() = true
+            override fun clear() = ChaoxingClearOutcome.Clean
+        }, ledger, clock = { date.atTime(9, 56) }, writePort = write,
+    )
+
+    @Test
+    fun `from public manual desk keep morning receipt and add two independent evening slots without duplicate writes`() = runTest {
+        val read = FakeReadPort()
+        val write = FakeWritePort()
+        val ledger = MemoryLedger()
+        val desk = manualDesk(read, write, ledger)
+        val now = date.atTime(9, 56)
+        val plans = listOf(manualPlan(start = 630, end = 840), manualPlan(seat = "129", start = 960, end = 1200),
+            manualPlan(seat = "130", start = 1200, end = 1350))
+        for (plan in plans) {
+            val forecast = desk.queryToday(TodayQueryRequest(date, plan.studyPeriod.endMinute, plan.studyPeriod.startMinute))
+            assertInstanceOf(SeatTodayQueryOutcome.Evaluated::class.java, forecast)
+            val booked = assertInstanceOf(BookingRunOutcome.Planned::class.java, desk.submitConfirmedPlan(plan, now))
+            assertEquals(plan.segments.map { it.startMinute }, booked.plan.segments.map { it.startMinute })
+            assertTrue(booked.plan.segments.all { it.status == SegmentStatus.RESERVED })
+        }
+        assertEquals(3, write.reserveCalls.size)
+        assertEquals(listOf(630,960,1200), ledger.load(date)!!.segments.map { it.startMinute })
+        read.quotaResult = SeatReservationsResult.Success(date, ledger.load(date)!!.segments.map {
+            SeatReservationRecord(it.reserveId, it.seat, it.startMinute, it.endMinute, date, SeatReservationRecord.STATUS_PENDING, it.room.id)
+        })
+        assertInstanceOf(BookingRunOutcome.Planned::class.java, desk.submitConfirmedPlan(plans.last(), now.plusMinutes(1)))
+        assertEquals(3, write.reserveCalls.size)
+        val overlap = manualPlan(seat = "131", start = 810, end = 930)
+        assertInstanceOf(SeatTodayQueryOutcome.Failed::class.java, desk.queryToday(TodayQueryRequest(date, 930, 810)))
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, desk.submitConfirmedPlan(overlap, now))
+        assertEquals(3, write.reserveCalls.size)
+    }
+
+    @Test
+    fun `failed add returns only its failure and preserves prior attendance and receipts`() = runTest {
+        val read = FakeReadPort(); val write = FakeWritePort(); val ledger = MemoryLedger()
+        val desk = manualDesk(read, write, ledger); val now = date.atTime(9,56)
+        val morning = manualPlan(start=630,end=840)
+        desk.submitConfirmedPlan(morning, now)
+        val keep = SeatAttendanceRecord(date, morning.seat, 630, 840, roomId = morning.room.id)
+        val saved = ledger.load(date)!!.let { it.copy(attendance = listOf(keep)) }
+        ledger.writeRaw(date,SeatLedgerCodec.encode(saved))
+        // A local receipt alone no longer proves this duplicate is still effective at school.
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java,desk.submitConfirmedPlan(morning, now))
+        assertEquals(1,write.reserveCalls.size)
+        write.reserveResults += SeatWriteResult.BusinessError(null,"本次时段不可预约")
+        val evening = manualPlan(seat="129",start=960,end=1200)
+        val result = assertInstanceOf(BookingRunOutcome.Planned::class.java,desk.submitConfirmedPlan(evening, now))
+        assertEquals(listOf(SegmentStatus.FAILED),result.plan.segments.map { it.status })
+        val day = ledger.load(date)!!
+        assertEquals(saved.segments.single(), day.segments.first())
+        assertEquals(listOf(keep), day.attendance)
+        assertEquals(2,write.reserveCalls.size)
+        assertTrue(day.attempts.all { it.roomId != null })
+    }
+
+    @Test
+    fun `official cancellation of 080 allows new room seat 077 without replaying old receipt`() = runTest {
+        for (refreshAttendance in listOf(false, true)) for (rejectNew in listOf(false, true)) {
+            val read = FakeReadPort(); val write = FakeWritePort(); val ledger = MemoryLedger()
+            val desk = manualDesk(read, write, ledger); val now = date.atTime(9,56)
+            val morning = manualPlan(seat="080",start=630,end=840)
+            val first = assertInstanceOf(BookingRunOutcome.Planned::class.java,desk.submitConfirmedPlan(morning, now))
+            val old = first.plan.segments.single()
+            val cancelledAtSchool = SeatReservationRecord(old.reserveId,"080",630,840,date,
+                SeatReservationRecord.STATUS_CANCELLED,old.room.id)
+            val official = SeatReservationsResult.Success(date,listOf(cancelledAtSchool))
+            read.quotaResult = official; read.reservationResult = official
+            if (refreshAttendance) desk.refreshOfficialAttendance(date)
+            assertEquals(if (refreshAttendance) SegmentStatus.CANCELLED else SegmentStatus.RESERVED,
+                ledger.load(date)!!.segments.single().status)
+            assertTrue(desk.loadReservationBook(date).activeSegments(date, 596).isEmpty())
+            assertEquals(SeatRules.MAX_SIMULTANEOUS_RESERVATIONS, desk.loadReservationBook(date).remainingQuota(date))
+            val evening = manualPlan(room = SeatRooms.NAN_GUAN_2F_B,seat="077",start=1020,end=1260)
+            val result = assertInstanceOf(SeatTodayQueryOutcome.Evaluated::class.java,
+                desk.queryToday(TodayQueryRequest(date,1260,1020)))
+            assertTrue(result.result.full.any { it.key.roomId == evening.room.id && it.key.seatNum == "077" })
+            if (rejectNew) write.reserveResults += SeatWriteResult.BusinessError(null,"校方不可预约")
+            val next = assertInstanceOf(BookingRunOutcome.Planned::class.java,desk.submitConfirmedPlan(evening, now))
+            assertEquals(2,write.reserveCalls.size)
+            val requested = next.plan.segments.single()
+            assertEquals("077", requested.seat)
+            assertEquals(evening.room.id, requested.room.id)
+            assertEquals(1020,requested.startMinute)
+            assertEquals(1260,requested.endMinute)
+            assertEquals(if (rejectNew) SegmentStatus.FAILED else SegmentStatus.RESERVED, requested.status)
+            assertEquals(if (rejectNew) null else "R-2",requested.reserveId)
+            val after = ledger.load(date)!!.segments
+            assertEquals(listOf("080","077"),after.map { it.seat })
+            assertEquals(old.reserveId,after.first().reserveId)
+            assertTrue(desk.loadReservationBook(date).activeSegments(date,596).none { it.seat == "080" })
+        }
+    }
+
+    @Test
+    fun `external booking conflicts reject even on other seats and fresh official change at confirmation stops write`() = runTest {
+        val read = FakeReadPort()
+        val write = FakeWritePort()
+        val desk = manualDesk(read, write, MemoryLedger())
+        val row = SeatReservationRecord("outside", "081", 630, 840, date, SeatReservationRecord.STATUS_PENDING, 9988)
+        read.quotaResult = SeatReservationsResult.Success(date, listOf(row))
+        assertInstanceOf(SeatTodayQueryOutcome.Failed::class.java, desk.queryToday(TodayQueryRequest(date, 930, 810)))
+        val ok = assertInstanceOf(SeatTodayQueryOutcome.Evaluated::class.java, desk.queryToday(TodayQueryRequest(date, 960, 840)))
+        assertEquals(1, ok.result.existingReservedCount)
+        read.quotaResult = SeatReservationsResult.Success(date, listOf(row, row.copy(reserveId = "late", startMinute = 930, endMinute = 990)))
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, desk.submitConfirmedPlan(manualPlan(start = 840, end = 960),date.atTime(9,56)))
+        read.quotaResult = SeatReservationsResult.Success(date, emptyList(), completePage = false)
+        val browse = assertInstanceOf(SeatTodayQueryOutcome.Evaluated::class.java, desk.queryToday(TodayQueryRequest(date, 1200, 960)))
+        assertTrue(browse.result.all.isNotEmpty())
+        assertTrue(browse.result.accountCheckIssue != null)
+        assertTrue(browse.result.all.all { it.segments.isEmpty() })
+        assertInstanceOf(BookingRunOutcome.NeedsHuman::class.java, desk.submitConfirmedPlan(manualPlan(start = 960, end = 1200),date.atTime(9,56)))
+        assertTrue(write.reserveCalls.isEmpty())
     }
 }

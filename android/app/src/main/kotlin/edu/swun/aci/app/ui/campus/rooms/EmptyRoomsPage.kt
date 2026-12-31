@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.campus.rooms
 
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -739,56 +740,60 @@ private fun HomeContent(
 
     Column(Modifier.fillMaxWidth()) {
     SectionHead("收藏与最近")
-    if (campusRooms.isEmpty() && campusBuildings.isEmpty()) {
-        HomeHintCard("还没有收藏")
-    } else {
-        FavoriteCards(
-            rooms = campusRooms,
-            buildings = campusBuildings,
-            board = board,
-            campus = campus,
-            onRoom = { ref ->
-                val floor = findRoomFloor(board, ref.building, ref.room) ?: ref.floorLabel()
-                onLocateRef(ref, floor)
-            },
-            onBuilding = onLocateBuildingRef,
-            onToggleRoom = onToggleRoom,
-            onToggleBuilding = onToggleBuilding,
-        )
+    ReflowSlot {
+        if (campusRooms.isEmpty() && campusBuildings.isEmpty()) {
+            HomeHintCard("还没有收藏")
+        } else {
+            FavoriteCards(
+                rooms = campusRooms,
+                buildings = campusBuildings,
+                board = board,
+                campus = campus,
+                onRoom = { ref ->
+                    val floor = findRoomFloor(board, ref.building, ref.room) ?: ref.floorLabel()
+                    onLocateRef(ref, floor)
+                },
+                onBuilding = onLocateBuildingRef,
+                onToggleRoom = onToggleRoom,
+                onToggleBuilding = onToggleBuilding,
+            )
+        }
     }
-    if (campusRecents.isNotEmpty()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            campusRecents.forEach { ref ->
-                val code = board.firstOrNull { it.name == ref.building }?.let { EmptyRoomsCodes.codeOf(it) }
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AppColors.Sel)
-                        .androidClickable { onLocateRef(ref, ref.floorLabel()) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    LineSvgIcon(
-                        pathData = LineIcons.CLOCK,
-                        color = AppColors.Ink4,
-                        size = 12.dp,
-                        strokeWidth = 1.8.dp,
-                    )
-                    Text(
-                        listOfNotNull(code, shortRoomName(ref.room, code)).joinToString(" "),
-                        color = AppColors.Ink2,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+    ReflowSlot {
+        if (campusRecents.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                campusRecents.forEach { ref ->
+                    val code = board.firstOrNull { it.name == ref.building }?.let { EmptyRoomsCodes.codeOf(it) }
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppColors.Sel)
+                            .androidClickable { onLocateRef(ref, ref.floorLabel()) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        LineSvgIcon(
+                            pathData = LineIcons.CLOCK,
+                            color = AppColors.Ink4,
+                            size = 12.dp,
+                            strokeWidth = 1.8.dp,
+                        )
+                        Text(
+                            listOfNotNull(code, shortRoomName(ref.room, code)).joinToString(" "),
+                            color = AppColors.Ink2,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }

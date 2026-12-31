@@ -30,12 +30,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import edu.swun.aci.app.seat.SeatArrivalAssistant
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import edu.swun.aci.seat.LibraryArrivalZone
 import kotlinx.coroutines.launch
 
 /** Optional setup stays collapsed outside the booking's primary task. */
 @Composable
-internal fun SeatArrivalSetup() {
+internal fun SeatArrivalSetup(reflowEnabled: Boolean = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -60,48 +61,50 @@ internal fun SeatArrivalSetup() {
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         FinderLink(if (expanded) "收起到馆提醒设置" else "到馆提醒 · " +
             if (configured.isNotEmpty() && background) "已设置" else "未开启") { expanded = !expanded }
-        if (expanded) {
-            Text("仅在 Hehe 已确认预约的提醒时段内识别图书馆附近，并自动核验学校记录。需要现场验证时仍按学习通提示办理。",
-                color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-            Text("在对应馆区现场设置一次位置。位置仅保存在本机，不上传，不作为签到凭证。",
-                color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-            if (Build.VERSION.SDK_INT < 30) {
-                Text("此版本到馆定位需 Android 11 或更新版本。", color = AppColors.Ink2, fontSize = 12.sp)
-            } else if (!precise) {
-                FinderLink("允许精确定位") {
-                    launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }
-            } else {
-                if (!background) FinderLink("允许锁屏到馆提醒（系统定位设置）") {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:${context.packageName}"))) }
-                    note = "在系统权限中选择位置 → 始终允许；也可以保持关闭。"
-                }
-                for (zone in LibraryArrivalZone.entries) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(zone.label, color = AppColors.Ink2, fontSize = 13.sp)
-                        if (zone in configured) {
-                            FinderLink("已设置 · 清除") {
-                                SeatArrivalAssistant.clear(context, zone)
-                                revision++
-                                note = "已关闭${zone.label}到馆提醒。"
-                            }
-                        } else FinderLink(if (busy == zone) "定位中…" else "现场设置${zone.label}") {
-                            if (busy == null) {
-                                busy = zone
-                                note = null
-                                scope.launch {
-                                    try {
-                                        note = if (SeatArrivalAssistant.calibrateHere(context, zone))
-                                            "${zone.label}位置已保存。" else "未取得新鲜精确的位置，暂未保存。请在馆内或入口重试。"
-                                    } finally { busy = null; revision++ }
+        ReflowSlot(visible = expanded, modifier = Modifier.fillMaxWidth(), enabled = reflowEnabled) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("仅在 Hehe 已确认预约的提醒时段内识别图书馆附近，并自动核验学校记录。需要现场验证时仍按学习通提示办理。",
+                    color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("在对应馆区现场设置一次位置。位置仅保存在本机，不上传，不作为签到凭证。",
+                    color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
+                if (Build.VERSION.SDK_INT < 30) {
+                    Text("此版本到馆定位需 Android 11 或更新版本。", color = AppColors.Ink2, fontSize = 12.sp)
+                } else if (!precise) {
+                    FinderLink("允许精确定位") {
+                        launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }
+                } else {
+                    if (!background) FinderLink("允许锁屏到馆提醒（系统定位设置）") {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}"))) }
+                        note = "在系统权限中选择位置 → 始终允许；也可以保持关闭。"
+                    }
+                    for (zone in LibraryArrivalZone.entries) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(zone.label, color = AppColors.Ink2, fontSize = 13.sp)
+                            if (zone in configured) {
+                                FinderLink("已设置 · 清除") {
+                                    SeatArrivalAssistant.clear(context, zone)
+                                    revision++
+                                    note = "已关闭${zone.label}到馆提醒。"
+                                }
+                            } else FinderLink(if (busy == zone) "定位中…" else "现场设置${zone.label}") {
+                                if (busy == null) {
+                                    busy = zone
+                                    note = null
+                                    scope.launch {
+                                        try {
+                                            note = if (SeatArrivalAssistant.calibrateHere(context, zone))
+                                                "${zone.label}位置已保存。" else "未取得新鲜精确的位置，暂未保存。请在馆内或入口重试。"
+                                        } finally { busy = null; revision++ }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                note?.let { Text(it, color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp) }
             }
-            note?.let { Text(it, color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp) }
         }
     }
 }

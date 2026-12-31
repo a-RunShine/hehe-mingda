@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.popup.DialogRequest
@@ -95,7 +96,9 @@ internal fun TomorrowPlanExperience(
     }
 
     val readout = preview?.let { previewReadout(it, next.target) }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+    val scroll = rememberScrollState()
+    val reflow = ready && !scroll.isScrollInProgress
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AppColors.Hero)) {
             Column(Modifier.fillMaxWidth().clickable(enabled = ready, role = Role.Button, onClick = onEditTime)
@@ -140,68 +143,74 @@ internal fun TomorrowPlanExperience(
             if (candidates.isNotEmpty()) PlanTextAction(if (editing) "完成编辑" else "管理座位",
                 { editing = !editing }, enabled = ready)
         }
-        if (candidates.isEmpty()) {
-            Text(if (ready) "还没选首选座位。可以再加备用座。" else "正在读取候选座位…",
-                color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
-        } else {
-            Column {
-                val displayed = if (editing) candidates else candidates.take(2)
-                displayed.forEachIndexed { index, seat ->
-                    key(seat) {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
-                            .heightIn(min = 48.dp).padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
-                                fontSize = 12.sp, color = AppColors.Ink2)
-                            Text(seat.display, Modifier.weight(1f), color = AppColors.Ink,
-                                fontSize = 16.sp, fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal)
-                            LineSvgIcon(LineIcons.PIN, AppColors.Ink3, size = 16.dp)
+        ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
+            if (candidates.isEmpty()) {
+                Text(if (ready) "还没选首选座位。可以再加备用座。" else "正在读取候选座位…",
+                    color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
+            } else {
+                Column {
+                    val displayed = if (editing) candidates else candidates.take(2)
+                    displayed.forEachIndexed { index, seat ->
+                        key(seat) {
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
+                                .heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
+                                    fontSize = 12.sp, color = AppColors.Ink2)
+                                Text(seat.display, Modifier.weight(1f), color = AppColors.Ink,
+                                    fontSize = 16.sp, fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal)
+                                LineSvgIcon(LineIcons.PIN, AppColors.Ink3, size = 16.dp)
+                            }
+                            if (editing) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                PlanTextAction("上移", { onMove(index, index - 1) }, enabled = ready && index > 0, spoken = "上移 ${seat.display}")
+                                PlanTextAction("下移", { onMove(index, index + 1) }, enabled = ready && index < candidates.lastIndex, spoken = "下移 ${seat.display}")
+                                PlanTextAction("移除", { onRemove(seat) }, enabled = ready && (!enabled || candidates.size > 1), spoken = "移除 ${seat.display}")
+                            }
+                            if (index != displayed.lastIndex) HorizontalDivider(color = AppColors.Line)
                         }
-                        if (editing) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            PlanTextAction("上移", { onMove(index, index - 1) }, enabled = ready && index > 0, spoken = "上移 ${seat.display}")
-                            PlanTextAction("下移", { onMove(index, index + 1) }, enabled = ready && index < candidates.lastIndex, spoken = "下移 ${seat.display}")
-                            PlanTextAction("移除", { onRemove(seat) }, enabled = ready && (!enabled || candidates.size > 1), spoken = "移除 ${seat.display}")
+                    }
+                    if (editing) {
+                        Text(if (enabled && candidates.size == 1) "暂停自动预约后才能移除最后一个座位。" else
+                            "能坐全程的座位优先；时长相同时按这里的顺序选。", Modifier.padding(vertical = 4.dp),
+                            color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PlanTextAction("去地图加座", onPickSeats, enabled = ready)
+                            onSearch?.let { PlanTextAction("输入座号", it, enabled = ready) }
                         }
-                        if (index != displayed.lastIndex) HorizontalDivider(color = AppColors.Line)
+                    } else if (candidates.size > 2) {
+                        Text("另有 ${candidates.size - 2} 个备用座", color = AppColors.Ink2, fontSize = 12.sp)
                     }
-                }
-                if (editing) {
-                    Text(if (enabled && candidates.size == 1) "暂停自动预约后才能移除最后一个座位。" else
-                        "能坐全程的座位优先；时长相同时按这里的顺序选。", Modifier.padding(vertical = 4.dp),
-                        color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        PlanTextAction("去地图加座", onPickSeats, enabled = ready)
-                        onSearch?.let { PlanTextAction("输入座号", it, enabled = ready) }
-                    }
-                } else if (candidates.size > 2) {
-                    Text("另有 ${candidates.size - 2} 个备用座", color = AppColors.Ink2, fontSize = 12.sp)
                 }
             }
         }
 
-        val action = gate.nextAction(previewLoading, readout != null)
-        if (action != null) FinderButton(action.label, enabled = action.actionable, onClick = when (action) {
-            PlanNextAction.PICK_SEAT -> onPickSeats
-            PlanNextAction.CONNECT -> onConnect
-            PlanNextAction.RECHECK -> onRecheck
-            PlanNextAction.READ_PREVIEW, PlanNextAction.REFRESH_PREVIEW -> onPreview
-            PlanNextAction.LOADING_PREVIEW -> ({})
-        })
-        if (gate == PlanGate.ADD_SEATS) {
-            onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally)) }
-        } else if (gate == PlanGate.READY && !previewLoading) {
-            if (readout != null) PreviewResult(readout)
-            else Text("只查余座，不会提交预约。", Modifier.align(Alignment.CenterHorizontally),
-                color = AppColors.Ink2, fontSize = 12.sp)
-        } else if (ready && gate == PlanGate.WAIT) {
-            Text("正在核验图书馆登录状态…", color = AppColors.Ink2, fontSize = 13.sp)
+        ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val action = gate.nextAction(previewLoading, readout != null)
+                if (action != null) FinderButton(action.label, enabled = action.actionable, onClick = when (action) {
+                    PlanNextAction.PICK_SEAT -> onPickSeats
+                    PlanNextAction.CONNECT -> onConnect
+                    PlanNextAction.RECHECK -> onRecheck
+                    PlanNextAction.READ_PREVIEW, PlanNextAction.REFRESH_PREVIEW -> onPreview
+                    PlanNextAction.LOADING_PREVIEW -> ({})
+                })
+                if (gate == PlanGate.ADD_SEATS) {
+                    onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally)) }
+                } else if (gate == PlanGate.READY && !previewLoading) {
+                    if (readout != null) PreviewResult(readout)
+                    else Text("只查余座，不会提交预约。", Modifier.align(Alignment.CenterHorizontally),
+                        color = AppColors.Ink2, fontSize = 12.sp)
+                } else if (ready && gate == PlanGate.WAIT) {
+                    Text("正在核验图书馆登录状态…", color = AppColors.Ink2, fontSize = 13.sp)
+                }
+                if ((enabled || gate == PlanGate.READY) && ready && !exactAlarmGranted) {
+                    PlanWarning("未开启精确闹钟权限，18:00 的任务可能延后。可在「我的 → 权限检查」查看。")
+                }
+                if (!notice.isNullOrBlank()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+            }
         }
-        if ((enabled || gate == PlanGate.READY) && ready && !exactAlarmGranted) {
-            PlanWarning("未开启精确闹钟权限，18:00 的任务可能延后。可在「我的 → 权限检查」查看。")
-        }
-        if (!notice.isNullOrBlank()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
         HorizontalDivider(color = AppColors.Line)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onSettings)
             .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

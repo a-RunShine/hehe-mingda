@@ -149,7 +149,7 @@ class SeatAutomationTest {
     }
 
     private fun reservation(id: String, seat: String, startMinute: Int, endMinute: Int): SeatReservationRecord =
-        SeatReservationRecord(id, seat, startMinute, endMinute, targetDate)
+        SeatReservationRecord(id, seat, startMinute, endMinute, targetDate, SeatReservationRecord.STATUS_PENDING, 12611)
 
     @Test
     fun `学习通另有3笔有效预约时只提交一段并保留额度缺口`() = runTest {
@@ -169,7 +169,7 @@ class SeatAutomationTest {
 
     @Test
     fun `学习通列表缺日期状态或分页完整性和网络失败都不能继续提交`() = runTest {
-        val row = reservation("EX", "001", 480, 540)
+        val row = reservation("EX", "001", 480, 540).copy(status = null)
         val unknowns = listOf(
             SeatReservationsResult.Success(targetDate, listOf(row)),
             SeatReservationsResult.Success(targetDate, listOf(row.copy(date = null, status = SeatReservationRecord.STATUS_PENDING))),

@@ -360,16 +360,17 @@ class DefaultSeatAutomation(
             is SeatReservationsResult.BusinessError -> stopPendingVerify(current, pendingIndices, targetDate, list.message)
             is SeatReservationsResult.TransportFailed -> stopPendingVerify(current, pendingIndices, targetDate, list.message)
             is SeatReservationsResult.Success -> {
-                val unknown = !list.completePage || list.date != targetDate ||
-                    list.reservations.any { !it.isUsableForMatch }
                 for (index in pendingIndices) {
                     val segment = current.segments[index]
-                    val found = list.reservations.takeIf { list.date == targetDate }?.firstOrNull { it.matches(segment) }
+                    val evidence = list.evidenceFor(targetDate, segment)
+                    val found = (evidence as? SeatReservationEvidence.Found)?.row
+                    val unknown = evidence == SeatReservationEvidence.Unknown
                     if (found != null) {
                         val reserveId = found.reserveId ?: segment.reserveId
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = clock(),
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -393,6 +394,7 @@ class DefaultSeatAutomation(
                     current = current.appendAttempt(
                         SeatSubmitAttempt(
                             at = clock(),
+                            roomId = segment.room.id,
                             seat = segment.seat,
                             startMinute = segment.startMinute,
                             endMinute = segment.endMinute,
@@ -447,6 +449,7 @@ class DefaultSeatAutomation(
             result = result.appendAttempt(
                 SeatSubmitAttempt(
                     at = clock(),
+                    roomId = segment.room.id,
                     seat = segment.seat,
                     startMinute = segment.startMinute,
                     endMinute = segment.endMinute,
@@ -469,7 +472,10 @@ class DefaultSeatAutomation(
         return when (val result = readPort.readAreaDay(SeatAreaDayRequest(segment.room.id, segment.date))) {
             is RoomDayReadResult.Known -> {
                 val avail = result.availability
-                if (avail.isFree(segment.seat, segment.startMinute, segment.endMinute)) {
+                if (avail.date != segment.date || avail.roomId != segment.room.id ||
+                    SeatAreas.byRoomIdOrNull(segment.room.id)?.id != avail.areaId) {
+                    RecheckResult.Unknown(AreaUnknownReason.DATE_MISMATCH, "复查返回的日期或阅览室不一致")
+                } else if (avail.isFree(segment.seat, segment.startMinute, segment.endMinute)) {
                     RecheckResult.Free
                 } else {
                     RecheckResult.Blocked
@@ -555,6 +561,13 @@ class DefaultSeatAutomation(
         if (plan.segments.isEmpty()) {
             return BookingRunOutcome.NeedsHuman("没有可提交的预约段，请先重新查询")
         }
+        if (plan.segments.any { it.date != date || it.room != plan.room || it.seat != plan.seat ||
+                it.status != SegmentStatus.PLANNED || it.reserveId != null ||
+                it.startMinute !in plan.studyPeriod.startMinute until plan.studyPeriod.endMinute ||
+                it.endMinute > plan.studyPeriod.endMinute || it.durationMinutes > SeatRules.MAX_RESERVATION_MINUTES } ||
+            plan.segments.sortedBy { it.startMinute }.zipWithNext().any { (a,b) -> b.startMinute < a.endMinute }) {
+            return BookingRunOutcome.NeedsHuman("时段无效或互相重叠，请重新选择")
+        }
         val existing = when (val load = ledger.load(date)) {
             is SeatLedgerLoad.Corrupt -> {
                 notify(SeatNotificationComposer.ledgerCorrupt(date, load.reason))
@@ -582,16 +595,28 @@ class DefaultSeatAutomation(
                     it.outcome == SeatAttemptOutcome.VERIFIED_FOUND ||
                     it.outcome == SeatAttemptOutcome.VERIFY_FAILED
             }
-        if (existing != null) {
-            if (!replaceUnbooked && existing.completed) {
-                return when (existing.status) {
-                    SeatLedgerRunStatus.SUCCESS, SeatLedgerRunStatus.PARTIAL -> outcomeFromRecord(existing)
-                    else -> BookingRunOutcome.NeedsHuman("旧预约有未能独立确认的提交结果，请先核实；未提交新方案")
-                }
-            }
-            if (!replaceUnbooked && existing.segments.map(::segmentKey).toSet() != plan.segments.map(::segmentKey).toSet()) {
-                return BookingRunOutcome.NeedsHuman("已有未完成的预约方案，请先核实原预约；未提交新方案")
-            }
+        // A completed ledger describes the day, not the user's next command.
+        // Do not resume any unfinished/unconfirmed submission as a side effect of adding a window.
+        if (existing != null && !replaceUnbooked && (!existing.completed ||
+                existing.pendingSegments.isNotEmpty() || existing.status == SeatLedgerRunStatus.NEEDS_HUMAN)) {
+            return BookingRunOutcome.NeedsHuman("已有未确认的预约，请先核实；未提交新时段")
+        }
+        val book = bookingBook(date, existing)
+        val quota = book.capacity(date)
+        if (quota is SeatQuota.Unknown) return BookingRunOutcome.NeedsHuman("预约额度未核实：${quota.reason}")
+        val official = book.school as? SeatReservationsResult.Success
+        fun confirmedAlready(segment: ReservationSegment): Boolean = existing?.segments.orEmpty().any { old ->
+            old.status == SegmentStatus.RESERVED && segmentKey(old) == segmentKey(segment) &&
+                official?.evidenceFor(date, old) is SeatReservationEvidence.Found
+        }
+        val newSegments = plan.segments.filterNot(::confirmedAlready)
+        if (newSegments.isEmpty() && existing != null) return outcomeFromRecord(currentReceipt(existing, plan))
+        quotaProblem(quota)?.let { return BookingRunOutcome.NeedsHuman(it) }
+        for (segment in newSegments) {
+            book.overlapMessage(date, segment.startMinute, segment.endMinute)?.let { return BookingRunOutcome.NeedsHuman(it) }
+        }
+        if (newSegments.size > (quota as SeatQuota.Known).remaining) {
+            return BookingRunOutcome.NeedsHuman("学习通剩余额度不足，请减少时段后重新确认")
         }
         var record = existing?.let {
             if (replaceUnbooked) it.copy(segments = emptyList(), uncovered = emptyList()) else it
@@ -608,21 +633,15 @@ class DefaultSeatAutomation(
             completed = false,
             updatedAt = now,
         )
-        val existingKeys = record.segments.map(::segmentKey).toSet()
-        val newSegments = plan.segments.filter { segmentKey(it) !in existingKeys }
-        if (newSegments.isNotEmpty()) {
-            val quota = quotaFor(date, record.segments)
-            quotaProblem(quota)?.let { return BookingRunOutcome.NeedsHuman(it) }
-            if (newSegments.size > (quota as SeatQuota.Known).remaining) {
-                return BookingRunOutcome.NeedsHuman("学习通已有预约，剩余额度不足；请减少时段后重新确认")
-            }
-        }
+        val newKeys = newSegments.map(::segmentKey).toSet()
         record = record.copy(
             room = plan.room,
             seat = plan.seat,
             studyPeriod = plan.studyPeriod,
-            segments = record.segments + newSegments,
-            uncovered = plan.uncovered,
+            segments = record.segments.filterNot { segmentKey(it) in newKeys } + newSegments,
+            uncovered = (record.uncovered.filterNot { old ->
+                plan.segments.any { it.startMinute < old.endMinute && old.startMinute < it.endMinute }
+            } + plan.uncovered).distinct(),
             status = null,
             message = null,
             completed = false,
@@ -634,14 +653,16 @@ class DefaultSeatAutomation(
                 is SubmitPhase.Finished -> {
                     record = finalizeRecord(phase.record)
                     ledger.save(record)
-                    notifyFinal(record)
-                    return outcomeFromRecord(record)
+                    val receipt = currentReceipt(record, plan)
+                    notifyFinal(receipt)
+                    return outcomeFromRecord(receipt)
                 }
                 is SubmitPhase.SwitchSeat -> {
                     record = finalizeRecord(markExhausted(phase.record))
                     ledger.save(record)
-                    notifyFinal(record)
-                    return outcomeFromRecord(record)
+                    val receipt = currentReceipt(record, plan)
+                    notifyFinal(receipt)
+                    return outcomeFromRecord(receipt)
                 }
                 is SubmitPhase.Stop -> {
                     ledger.save(phase.record)
@@ -651,6 +672,17 @@ class DefaultSeatAutomation(
             }
         }
     }
+
+    /** UI and notifications describe only this explicitly confirmed request, not historical successes. */
+    private fun currentReceipt(day: SeatLedgerRecord, requested: DayPlan): SeatLedgerRecord {
+        val keys = requested.segments.map(::segmentKey).toSet()
+        return finalizeRecord(day.copy(room = requested.room, seat = requested.seat, studyPeriod = requested.studyPeriod,
+            segments = day.segments.filter { segmentKey(it) in keys }, uncovered = requested.uncovered))
+    }
+
+    private suspend fun bookingBook(date: LocalDate, day: SeatLedgerRecord?) = SeatRecordBook.of(
+        readPort.safeReservationQuota(date), if (day == null) emptyMap() else mapOf(date to SeatTodayResult.Present(day)),
+    )
 
     private fun segmentKey(segment: ReservationSegment): Triple<Int, String, Pair<Int, Int>> =
         Triple(segment.room.id, segment.seat, segment.startMinute to segment.endMinute)
@@ -772,8 +804,9 @@ class DefaultSeatAutomation(
                 }
                 // The current plan is not proof of today's server-side quota. Recheck each
                 // new write (including a manual confirmation and a verified-absent retry).
-                val quota = quotaFor(targetDate, current.segments)
-                val problem = quotaProblem(quota)
+                val book = bookingBook(targetDate, current)
+                val problem = quotaProblem(book.capacity(targetDate))
+                    ?: book.overlapMessage(targetDate, segment.startMinute, segment.endMinute)
                 if (problem != null) {
                     val stopped = current.copy(
                         status = SeatLedgerRunStatus.NEEDS_HUMAN,
@@ -799,6 +832,7 @@ class DefaultSeatAutomation(
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -825,6 +859,7 @@ class DefaultSeatAutomation(
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -851,6 +886,7 @@ class DefaultSeatAutomation(
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -876,6 +912,7 @@ class DefaultSeatAutomation(
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -906,6 +943,7 @@ class DefaultSeatAutomation(
                         current = current.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -986,14 +1024,16 @@ class DefaultSeatAutomation(
         val segment = record.segments[index]
         return when (val list = readPort.myReservations(targetDate)) {
             is SeatReservationsResult.Success -> {
-                val unknown = list.reservations.any { !it.isUsableForMatch }
-                val match = list.reservations.firstOrNull { it.matches(segment) }
+                val evidence = list.evidenceFor(targetDate, segment)
+                val match = (evidence as? SeatReservationEvidence.Found)?.row
+                val unknown = evidence == SeatReservationEvidence.Unknown
                 var updated = record
                 if (match != null) {
                     val reserveId = match.reserveId ?: segment.reserveId
                     updated = updated.appendAttempt(
                         SeatSubmitAttempt(
                             at = at,
+                            roomId = segment.room.id,
                             seat = segment.seat,
                             startMinute = segment.startMinute,
                             endMinute = segment.endMinute,
@@ -1012,6 +1052,7 @@ class DefaultSeatAutomation(
                     updated = updated.appendAttempt(
                         SeatSubmitAttempt(
                             at = at,
+                            roomId = segment.room.id,
                             seat = segment.seat,
                             startMinute = segment.startMinute,
                             endMinute = segment.endMinute,
@@ -1026,6 +1067,7 @@ class DefaultSeatAutomation(
                 var current = record.appendAttempt(
                     SeatSubmitAttempt(
                         at = at,
+                        roomId = segment.room.id,
                         seat = segment.seat,
                         startMinute = segment.startMinute,
                         endMinute = segment.endMinute,
@@ -1058,6 +1100,7 @@ class DefaultSeatAutomation(
                 val updated = record.appendAttempt(
                     SeatSubmitAttempt(
                         at = at,
+                        roomId = segment.room.id,
                         seat = segment.seat,
                         startMinute = segment.startMinute,
                         endMinute = segment.endMinute,
@@ -1085,15 +1128,16 @@ class DefaultSeatAutomation(
         val segment = record.segments[index]
         return when (val list = readPort.myReservations(targetDate)) {
             is SeatReservationsResult.Success -> {
-                val match = list.reservations.takeIf { list.date == targetDate }?.firstOrNull { it.matches(segment) }
-                val unknown = !list.completePage || list.date != targetDate ||
-                    list.reservations.any { !it.isUsableForMatch }
+                val evidence = list.evidenceFor(targetDate, segment)
+                val match = (evidence as? SeatReservationEvidence.Found)?.row
+                val unknown = evidence == SeatReservationEvidence.Unknown
                 when {
                     match != null -> {
                         val reserveId = match.reserveId ?: segment.reserveId
                         val updated = record.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -1110,6 +1154,7 @@ class DefaultSeatAutomation(
                         val updated = record.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -1123,6 +1168,7 @@ class DefaultSeatAutomation(
                         val updated = record.appendAttempt(
                             SeatSubmitAttempt(
                                 at = at,
+                                roomId = segment.room.id,
                                 seat = segment.seat,
                                 startMinute = segment.startMinute,
                                 endMinute = segment.endMinute,
@@ -1138,6 +1184,7 @@ class DefaultSeatAutomation(
                 val updated = record.appendAttempt(
                     SeatSubmitAttempt(
                         at = at,
+                        roomId = segment.room.id,
                         seat = segment.seat,
                         startMinute = segment.startMinute,
                         endMinute = segment.endMinute,
@@ -1152,6 +1199,7 @@ class DefaultSeatAutomation(
                 val updated = record.appendAttempt(
                     SeatSubmitAttempt(
                         at = at,
+                        roomId = segment.room.id,
                         seat = segment.seat,
                         startMinute = segment.startMinute,
                         endMinute = segment.endMinute,
@@ -1166,6 +1214,7 @@ class DefaultSeatAutomation(
                 val updated = record.appendAttempt(
                     SeatSubmitAttempt(
                         at = at,
+                        roomId = segment.room.id,
                         seat = segment.seat,
                         startMinute = segment.startMinute,
                         endMinute = segment.endMinute,
@@ -1291,7 +1340,7 @@ class DefaultSeatAutomation(
         val failed = segments.filter { it.status == SegmentStatus.FAILED }.map {
             UncoveredInterval(it.startMinute, it.endMinute, UncoveredReason.BOOKING_FAILED)
         }
-        return (planUncovered + failed).sortedWith(
+        return (planUncovered + failed).distinct().sortedWith(
             compareBy<UncoveredInterval> { it.startMinute }.thenBy { it.endMinute },
         )
     }

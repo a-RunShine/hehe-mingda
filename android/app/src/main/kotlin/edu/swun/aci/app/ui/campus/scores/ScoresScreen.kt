@@ -1,9 +1,7 @@
 package edu.swun.aci.app.ui.campus.scores
 
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -682,11 +680,7 @@ private fun CreditCategoryRow(
                     .background(barColor),
             )
         }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(),
-            exit = shrinkVertically(),
-        ) {
+        ReflowSlot(visible = expanded) {
             Column(Modifier.padding(top = 10.dp)) {
                 group.courses.forEach { course ->
                     Row(

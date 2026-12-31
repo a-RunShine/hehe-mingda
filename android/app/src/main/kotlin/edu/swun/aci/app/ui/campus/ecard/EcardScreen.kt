@@ -1,5 +1,7 @@
 package edu.swun.aci.app.ui.campus.ecard
 
+import edu.swun.aci.app.ui.app.motion.reflowPlacementSpec
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
@@ -347,7 +349,8 @@ private fun EcardFrontBody(
                         customFaceBitmap = customFaceBitmap,
                         onOpenPaymentCode = onFlipToBack,
                     )
-                    if (showFlipHint) {
+                    ReflowSlot(visible = showFlipHint) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Spacer(Modifier.height(10.dp))
                         Box(
                             modifier = Modifier
@@ -362,6 +365,7 @@ private fun EcardFrontBody(
                                 fontWeight = FontWeight.Medium,
                                 style = EcardNoPadTextStyle,
                             )
+                        }
                         }
                     }
                 }
@@ -423,7 +427,9 @@ private fun EcardFrontBody(
                                 "${tx.consumeTime}|${tx.clientNo}|${tx.consumeAmountFen}|${tx.tradeBranchName}"
                             },
                         ) { tx ->
-                            EcardTransactionRow(transaction = tx)
+                            EcardTransactionRow(transaction = tx, modifier = Modifier.animateItem(
+                                fadeInSpec = null, placementSpec = reflowPlacementSpec(), fadeOutSpec = null,
+                            ))
                         }
                     }
                 }
@@ -676,7 +682,7 @@ private fun EcardBalanceCard(summary: EcardSummary) {
 }
 
 @Composable
-private fun EcardTransactionRow(transaction: EcardTransaction) {
+private fun EcardTransactionRow(transaction: EcardTransaction, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
     val title = transaction.tradeBranchName.ifBlank {
         transaction.area.ifBlank { "校园消费" }
@@ -684,7 +690,7 @@ private fun EcardTransactionRow(transaction: EcardTransaction) {
     val typeLabel = transaction.operateTypeName.ifBlank { "消费" }
     val amountText = formatEcardYuan(transaction.consumeAmountFen)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(AppColors.Card)

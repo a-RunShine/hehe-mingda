@@ -35,11 +35,9 @@ class SeatDeskTest {
     }
 
     private class MemoryLedgerPort : SeatLedgerPort {
-        var raw: String? = null
-        override fun readRaw(date: LocalDate): String? = raw
-        override fun writeRaw(date: LocalDate, raw: String) {
-            this.raw = raw
-        }
+        private val records = mutableMapOf<LocalDate, String>()
+        override fun readRaw(date: LocalDate): String? = records[date]
+        override fun writeRaw(date: LocalDate, raw: String) { records[date] = raw }
     }
 
     private class FakeSessionPort(var hasCookie: Boolean = true) : ChaoxingSessionPort {
@@ -262,12 +260,12 @@ class SeatDeskTest {
             completed = true,
             updatedAt = LocalDateTime.of(2026, 12, 28, 18, 1),
         )
-        ledger.raw = SeatLedgerCodec.encode(record)
+        ledger.writeRaw(date, SeatLedgerCodec.encode(record))
         val present = d.loadTodayResult()
         assertInstanceOf(SeatTodayResult.Present::class.java, present)
         assertEquals(record, (present as SeatTodayResult.Present).record)
 
-        ledger.raw = "{broken"
+        ledger.writeRaw(date, "{broken")
         assertInstanceOf(SeatTodayResult.Corrupt::class.java, d.loadTodayResult())
     }
 
@@ -296,7 +294,7 @@ class SeatDeskTest {
             completed = true,
             updatedAt = LocalDateTime.of(2026, 12, 28, 18, 1),
         )
-        ledger.raw = SeatLedgerCodec.encode(record)
+        ledger.writeRaw(date, SeatLedgerCodec.encode(record))
         val present = assertInstanceOf(SeatAttendanceStatus.Present::class.java, d.loadAttendanceStatus())
         val view = present.groups.first()
         assertEquals("08:00–12:00", view.timeRangeText)
@@ -304,7 +302,7 @@ class SeatDeskTest {
         assertTrue(view.nextActionText!!.contains("本机签到提醒"))
         assertTrue(view.nextActionText!!.contains("07:40"))
 
-        ledger.raw = "{broken"
+        ledger.writeRaw(date, "{broken")
         assertInstanceOf(SeatAttendanceStatus.Corrupt::class.java, d.loadAttendanceStatus())
     }
 }

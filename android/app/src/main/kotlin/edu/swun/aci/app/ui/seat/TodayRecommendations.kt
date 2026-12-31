@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.seat.*
@@ -95,58 +96,62 @@ internal fun TodayRecommendations(
         }
     }
 
-    if (group.size > 1) {
-        FoldRow(if (showAlternatives) "收起同一时段座位" else "同一时段另有 ${group.size - 1} 席", showAlternatives) {
-            showAlternatives = !showAlternatives
-        }
-        if (showAlternatives) {
-            val byRoom = remember(group) { group.drop(1).groupBy { it.key.roomId } }
-            var room by remember(group) { mutableIntStateOf(byRoom.keys.first()) }
-            val seats = byRoom.getValue(room)
-            var limit by remember(group, room) { mutableIntStateOf(6) }
-            if (byRoom.size > 1) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    byRoom.forEach { (id, offers) ->
-                        SeatFilter(offers.first().key.area.shortName, id == room) { room = id }
-                    }
-                }
-            } else Text(seats.first().key.area.shortName, color = AppColors.Ink2, fontSize = 13.sp,
-                fontWeight = FontWeight.Medium)
-            seats.take(limit).chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { c ->
-                        Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(AppColors.Card)
-                            .border(1.dp, AppColors.Line, RoundedCornerShape(10.dp)).semantics {
-                                contentDescription = "${c.key.display}，${c.timeRangeText}，" +
-                                    if (canReview && c.segments.isNotEmpty()) "查看预约方案" else "在地图上定位"
-                            }.clickable(role = Role.Button) {
-                                if (canReview && c.segments.isNotEmpty()) onReview(c) else onLocate(c)
-                            }.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                            Text(c.key.seatNum + if (c.favorite) " ★" else "", fontSize = 15.sp,
-                                color = AppColors.Ink, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+    ReflowSlot(visible = group.size > 1, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FoldRow(if (showAlternatives) "收起同一时段座位" else "同一时段另有 ${group.size - 1} 席", showAlternatives) {
+                showAlternatives = !showAlternatives
+            }
+            if (showAlternatives) {
+                val byRoom = remember(group) { group.drop(1).groupBy { it.key.roomId } }
+                var room by remember(group) { mutableIntStateOf(byRoom.keys.first()) }
+                val seats = byRoom.getValue(room)
+                var limit by remember(group, room) { mutableIntStateOf(6) }
+                if (byRoom.size > 1) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        byRoom.forEach { (id, offers) ->
+                            SeatFilter(offers.first().key.area.shortName, id == room) { room = id }
                         }
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                } else Text(seats.first().key.area.shortName, color = AppColors.Ink2, fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium)
+                seats.take(limit).chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { c ->
+                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(AppColors.Card)
+                                .border(1.dp, AppColors.Line, RoundedCornerShape(10.dp)).semantics {
+                                    contentDescription = "${c.key.display}，${c.timeRangeText}，" +
+                                        if (canReview && c.segments.isNotEmpty()) "查看预约方案" else "在地图上定位"
+                                }.clickable(role = Role.Button) {
+                                    if (canReview && c.segments.isNotEmpty()) onReview(c) else onLocate(c)
+                                }.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                Text(c.key.seatNum + if (c.favorite) " ★" else "", fontSize = 15.sp,
+                                    color = AppColors.Ink, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
+                if (seats.size > limit) FinderLink("再看 ${minOf(6, seats.size - limit)} 席") { limit += 6 }
             }
-            if (seats.size > limit) FinderLink("再看 ${minOf(6, seats.size - limit)} 席") { limit += 6 }
         }
     }
-    if (bands.size > 1) {
-        FoldRow(if (showBands) "收起其他时段" else "其他时段（${bands.size - 1} 组）", showBands) { showBands = !showBands }
-        if (showBands) {
-            val others = bands.indices.filter { it != selectedBand }
-            others.take(bandLimit).forEach { index ->
-                val other = bands[index]
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppColors.Card)
-                    .clickable(role = Role.Button) { selectedBand = index; showBands = false }
-                    .heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(bandLabel(other.first()), Modifier.weight(1f), color = AppColors.Ink, fontSize = 13.sp)
-                    Text("${other.size} 席", color = AppColors.Ink2, fontSize = 12.sp)
-                    LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 14.dp)
+    ReflowSlot(visible = bands.size > 1, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FoldRow(if (showBands) "收起其他时段" else "其他时段（${bands.size - 1} 组）", showBands) { showBands = !showBands }
+            if (showBands) {
+                val others = bands.indices.filter { it != selectedBand }
+                others.take(bandLimit).forEach { index ->
+                    val other = bands[index]
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppColors.Card)
+                        .clickable(role = Role.Button) { selectedBand = index; showBands = false }
+                        .heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(bandLabel(other.first()), Modifier.weight(1f), color = AppColors.Ink, fontSize = 13.sp)
+                        Text("${other.size} 席", color = AppColors.Ink2, fontSize = 12.sp)
+                        LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 14.dp)
+                    }
                 }
+                if (others.size > bandLimit) FinderLink("查看更多时段") { bandLimit += 4 }
             }
-            if (others.size > bandLimit) FinderLink("查看更多时段") { bandLimit += 4 }
         }
     }
     Text("本机估算剩余 ${result.remainingQuota} 笔 · 确认前复查", color = AppColors.Ink3, fontSize = 12.sp)

@@ -284,7 +284,7 @@ class SeatFinderFlowTest {
         screenshot("explicit-failure")
     }
 
-    @Test fun oneConfirmationChangesTheHomeIntoAReceiptBeforeUpdatingAttendance() {
+    @Test fun oneConfirmationShowsReceiptAndNextSlotWithoutAnotherWrite() {
         val release = CompletableDeferred<Unit>()
         val desk = Desk(waitForWrite = release, confirmWrite = true)
         show(desk)
@@ -295,7 +295,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("确认预约").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, desk.writes); assertEquals(0, desk.confirmations); release.complete(Unit) }
         compose.onNodeWithText("预约成功").assertIsDisplayed()
-        compose.onNodeWithText("找五区推荐座位").assertDoesNotExist()
+        compose.onNodeWithText("添加时段").assertIsDisplayed()
         compose.onNodeWithText("已签到").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, desk.writes); assertEquals(1, desk.confirmations) }
         screenshot("confirmed-receipt")

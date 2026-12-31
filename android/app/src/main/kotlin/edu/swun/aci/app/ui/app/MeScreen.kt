@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.app.motion.reflowSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -355,6 +356,7 @@ private fun MeGroup(content: @Composable () -> Unit) {
         modifier = Modifier
             .padding(start = 16.dp, end = 16.dp)
             .fillMaxWidth()
+            .reflowSize()
             .cardShadow(shape, 10.dp)
             .clip(shape)
             .background(AppColors.Card)

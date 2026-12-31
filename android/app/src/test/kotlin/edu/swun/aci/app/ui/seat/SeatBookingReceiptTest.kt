@@ -113,6 +113,21 @@ class SeatBookingReceiptTest {
             status = SeatLedgerRunStatus.NEEDS_HUMAN), now.minusSeconds(1)).kind)
     }
 
+    @Test fun interruptedSecondBookingDoesNotBorrowMorningSuccess() {
+        val chosen = plan(SegmentStatus.PLANNED, SegmentStatus.PLANNED)
+        val savedToday = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED_UNVERIFIED)
+        val morning = savedToday.segments.first().copy(startMinute = 420, endMinute = 480, seat = "091", reserveId = "older")
+        val fullLedger = ledger(savedToday.copy(segments = listOf(morning) + savedToday.segments),
+            status = SeatLedgerRunStatus.NEEDS_HUMAN)
+        val receipt = bookingReceipt(chosen, BookingRunOutcome.NeedsHuman("需核对"),
+            fullLedger, now = now, attemptStartedAt = now.minusSeconds(1))!!
+        assertEquals(ReceiptKind.PARTIAL, receipt.kind)
+        assertEquals(listOf("10:00–11:00", "11:00–12:00"), receipt.slots.map { it.range })
+        val onlyMorning = ledger(savedToday.copy(segments = listOf(morning)), status = SeatLedgerRunStatus.NEEDS_HUMAN)
+        assertEquals(ReceiptKind.NEEDS_HUMAN, bookingReceipt(chosen, BookingRunOutcome.NeedsHuman("需核对"),
+            onlyMorning, now = now, attemptStartedAt = now.minusSeconds(1))!!.kind)
+    }
+
     @Test fun officialPendingAndUnknownAreNotTimerBasedCompletions() {
         fun row(i: CheckInStatus, o: CheckOutStatus = CheckOutStatus.NOT_DUE): ReceiptAttendanceRow {
             val p = plan(SegmentStatus.RESERVED)
@@ -137,6 +152,36 @@ class SeatBookingReceiptTest {
         assertEquals(refreshed.kind, bookingReceipt(ledger = ledger(later), now = now)?.kind)
         val unrelated = later.copy(segments = later.segments.map { it.copy(reserveId = "other-confirmation") })
         assertEquals(ReceiptKind.CONFIRMED, immediate(p, ledger(unrelated)).kind)
+    }
+
+    @Test fun cancelledMorningIsHistoryButNewRequestStillOwnsItsReceipt() {
+        val morning = plan(SegmentStatus.CANCELLED, seat = "080")
+        val history = bookingReceipt(ledger = ledger(morning), now = now)!!
+        assertTrue(history.isInactiveHistory(hasCurrentAttempt = false))
+        val evening = plan(SegmentStatus.PLANNED, seat = "077").copy(
+            studyPeriod = StudyPeriod(1020, 1260), segments = listOf(
+                ReservationSegment(date, room, "077", 1020, 1260, status = SegmentStatus.PLANNED)))
+        fun newer(outcome: BookingRunOutcome): SeatBookingReceiptUi = bookingReceipt(evening, outcome,
+            ledger = ledger(morning), now = now, attemptStartedAt = now.minusSeconds(1))!!
+        val failed = newer(BookingRunOutcome.Planned(date, evening.copy(segments = evening.segments.map {
+            it.copy(status = SegmentStatus.FAILED, failureReason = "test refusal") })))
+        assertFalse(failed.isInactiveHistory(hasCurrentAttempt = true))
+        assertEquals(ReceiptKind.FAILED, failed.kind)
+        assertEquals("077", failed.seatLabel)
+        assertEquals("17:00–21:00", failed.slots.single().range)
+        val unknown = newer(BookingRunOutcome.NeedsHuman("test unknown"))
+        assertFalse(unknown.isInactiveHistory(hasCurrentAttempt = true))
+        assertTrue(unknown.blocksResubmit)
+        assertEquals("077", unknown.seatLabel)
+        val confirmed = newer(BookingRunOutcome.Planned(date, evening.copy(segments = evening.segments.map {
+            it.copy(status = SegmentStatus.RESERVED, reserveId = "new") })))
+        assertEquals(ReceiptKind.CONFIRMED, confirmed.kind)
+        assertEquals("077", confirmed.seatLabel)
+        assertEquals("17:00–21:00", confirmed.slots.single().range)
+        val mixed = bookingReceipt(ledger = ledger(plan(SegmentStatus.CANCELLED, SegmentStatus.FAILED)), now = now)!!
+        assertEquals(ReceiptKind.NO_ACTIVE, mixed.kind)
+        assertTrue(mixed.isInactiveHistory(hasCurrentAttempt = false))
+        assertFalse(mixed.isInactiveHistory(hasCurrentAttempt = true))
     }
 
     @Test fun cancelledSegmentCannotEndOrRequestCheckInForTheOtherSegment() {

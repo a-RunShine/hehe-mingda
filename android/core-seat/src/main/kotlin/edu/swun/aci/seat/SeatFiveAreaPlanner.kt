@@ -51,6 +51,7 @@ data class TodaySearchResult(
     val existingReservedCount: Int,
     val remainingQuota: Int,
     val nowNotBookableReason: String? = null,
+    val accountCheckIssue: String? = null,
 ) {
     val all: List<TodaySeatCandidate> get() = full + partial + later
 }

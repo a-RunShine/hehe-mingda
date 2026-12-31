@@ -1,5 +1,7 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
+import edu.swun.aci.app.ui.app.motion.reflowSize
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -460,26 +462,32 @@ fun HomeScreen(
             onOpenExams = onOpenExams,
             onDockCardStub = onDockCardStub,
         )
-        GuideCatalog.residualText(guideResidual)?.let { residualText ->
-            Spacer(Modifier.height(8.dp))
-            Text(
-                residualText,
-                color = AppColors.PrimaryInk,
-                fontSize = 11.5.sp,
-                lineHeight = 16.6.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = NoPadTextStyle,
-                modifier = Modifier
-                    .padding(horizontal = 22.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .androidClickable(onResumeGuide)
-                    .padding(vertical = 2.dp),
-            )
+        ReflowSlot {
+            Column {
+                GuideCatalog.residualText(guideResidual)?.let { residualText ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        residualText,
+                        color = AppColors.PrimaryInk,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = NoPadTextStyle,
+                        modifier = Modifier
+                            .padding(horizontal = 22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .androidClickable(onResumeGuide)
+                            .padding(vertical = 2.dp),
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
-        TodaySection(state, onOpenSchedule, onOpenTodayCourse)
+        ReflowSlot {
+            Column { TodaySection(state, onOpenSchedule, onOpenTodayCourse) }
+        }
         // 底部留白小印章：克制收住首页底部。
         HeheWordmark(slot = HeheWordmarkSlot.HOME_STAMP)
         // 底部：共享的安全内边距，避让悬浮胶囊与系统导航条（Spec #41）。
@@ -541,6 +549,7 @@ private fun DualDutyBoard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
+            .reflowSize()
             .height(layout.halfCardHeightDp.dp)
             // 功能引导第 1 步的目标控件：只挂锚点，遮罩与焦点归弹窗宿主。
             .guideAnchor(GuideStep.INTRO.id)
@@ -660,6 +669,7 @@ internal fun HomeSeatEntry(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
+            .reflowSize()
             .cardShadowLayered(10.dp)
             .clip(shape)
             .background(AppColors.Card)

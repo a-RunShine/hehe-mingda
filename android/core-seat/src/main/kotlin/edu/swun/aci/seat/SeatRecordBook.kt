@@ -2,6 +2,12 @@ package edu.swun.aci.seat
 
 import java.time.LocalDate
 
+/** A dated, not-yet-ended personal reservation. Local receipts are not live campus status. */
+data class SeatAgendaSegment(
+    val startMinute: Int, val endMinute: Int, val seat: String?, val roomName: String?,
+    val statusLabel: String, val official: Boolean, val roomId: Int? = null,
+)
+
 /** Read-only view, never persisted into the booking or attendance ledger. */
 class SeatRecordBook private constructor(
     val school: SeatReservationsResult,
@@ -35,6 +41,65 @@ class SeatRecordBook private constructor(
             else -> SeatTodayResult.Present(record.copy(segments = remaining))
         }
     }
+
+    /** All visible intervals, not one representative receipt per day. School identity takes precedence. */
+    fun activeSegments(date: LocalDate, nowMinute: Int): List<SeatAgendaSegment> {
+        val live = officialOn(date).mapNotNull { row ->
+            if (row.status != SeatReservationRecord.STATUS_PENDING && !row.isCheckedInStatus) return@mapNotNull null
+            val start = row.startMinute ?: return@mapNotNull null
+            val end = row.endMinute ?: return@mapNotNull null
+            if (start !in 0 until end || end > SeatRules.MINUTES_PER_DAY || end <= nowMinute) return@mapNotNull null
+            SeatAgendaSegment(start, end, row.seat, row.roomId?.let { SeatAreas.byRoomIdOrNull(it)?.shortName } ?: row.roomName,
+                row.statusLabel, true, row.roomId)
+        }
+        val local = (localOn(date) as? SeatTodayResult.Present)?.record?.segments.orEmpty()
+            .filter { it.date == date && it.status.countsTowardsQuota && it.endMinute > nowMinute }
+            .map { SeatAgendaSegment(it.startMinute, it.endMinute, it.seat, it.room.name,
+                if (it.status == SegmentStatus.RESERVED) "本机回执" else "待核实", false, it.room.id) }
+        return (live + local).sortedWith(compareBy({ it.startMinute }, { it.endMinute }, { it.seat }))
+    }
+
+    internal fun capacity(date: LocalDate): SeatQuota {
+        val local = when (val day = device[date]) {
+            is SeatTodayResult.Corrupt -> return SeatQuota.Unknown("当天预约回执无法读取")
+            is SeatTodayResult.Present -> day.record.segments
+            else -> emptyList()
+        }
+        val quota = SeatQuota.from(date, school, local)
+        if (quota is SeatQuota.Unknown) return quota
+        // IDs alone prove quota, not which hours are occupied. Conflicting duplicates stay unknown.
+        if (officialOn(date).any { row ->
+            !row.isFinishedStatus && !row.isCancelledStatus && (row.status == null ||
+                row.startMinute == null || row.endMinute == null ||
+                row.startMinute !in 0 until row.endMinute || row.endMinute > SeatRules.MINUTES_PER_DAY)
+        }) return SeatQuota.Unknown("已有预约的状态或时段未核实")
+        return quota
+    }
+
+    fun remainingQuota(date: LocalDate): Int? = (capacity(date) as? SeatQuota.Known)?.remaining
+
+    /** Half-open free intervals in the user's agenda, not promises of available seats. */
+    fun freeWindows(date: LocalDate, fromMinute: Int, untilMinute: Int): List<MinuteRange>? {
+        val remaining = remainingQuota(date) ?: return null
+        if (remaining == 0) return emptyList()
+        val step = SeatRules.SLOT_MINUTES
+        val first = ((fromMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY) + step - 1) / step) * step
+        val stop = untilMinute.coerceIn(0, SeatRules.MINUTES_PER_DAY) / step * step
+        val taken = activeSegments(date, first)
+        val free = mutableListOf<MinuteRange>()
+        for (slot in first until stop step step) {
+            if (taken.any { it.startMinute < slot + step && slot < it.endMinute }) continue
+            if (free.lastOrNull()?.endMinute == slot) {
+                free[free.lastIndex] = MinuteRange(free.last().startMinute, slot + step)
+            } else free += MinuteRange(slot, slot + step)
+        }
+        return free
+    }
+
+    internal fun overlapMessage(date: LocalDate, start: Int, end: Int): String? =
+        activeSegments(date, start).firstOrNull { it.startMinute < end }?.let {
+            "与已有预约 ${SeatRules.formatMinute(it.startMinute)}–${SeatRules.formatMinute(it.endMinute)} 重叠，请换个时段"
+        }
 
     companion object {
         fun of(school: SeatReservationsResult, local: Map<LocalDate, SeatTodayResult>): SeatRecordBook {

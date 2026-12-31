@@ -14,6 +14,23 @@ class SeatRecordBookTest {
         SeatLedgerRecord(day, room, "012", StudyPeriod(600, 720),
             segments = listOf(ReservationSegment(day, room, "012", 600, 720, id, status)), updatedAt = day.atStartOfDay()))
 
+    @Test fun agendaShowsAllUpcomingSlotsAndGapsWithoutGuessingAttendance() {
+        val morning = row("A").copy(startMinute = 630, endMinute = 840)
+        val booked = listOf(morning, row("B").copy(startMinute=960,endMinute=1020), row("C").copy(startMinute=1080,endMinute=1140))
+        val book = SeatRecordBook.of(SeatReservationsResult.Success(day, booked), emptyMap())
+        assertEquals(3, book.activeSegments(day, 590).size)
+        assertEquals(listOf(960,1080), book.activeSegments(day,840).map { it.startMinute })
+        assertEquals(listOf(MinuteRange(600,630), MinuteRange(840,960), MinuteRange(1020,1080), MinuteRange(1140,1350)),
+            book.freeWindows(day, 596, 1356))
+        assertEquals(1, book.remainingQuota(day))
+        val incomplete = SeatRecordBook.of(SeatReservationsResult.Success(day,listOf(morning.copy(startMinute=null))),emptyMap())
+        assertNull(incomplete.remainingQuota(day))
+        assertNull(incomplete.freeWindows(day, 596, 1356))
+        val offline = SeatRecordBook.of(SeatReservationsResult.TransportFailed("offline"),mapOf(day to local("device")))
+        assertFalse(offline.activeSegments(day, 500).single().official)
+        assertNull(offline.freeWindows(day, 500, 1350))
+    }
+
     @Test fun deskReadsOnlyAuthenticatedOfficialListOnceAndDoesNotWriteLocalState() = runTest {
         var connected = false
         var gets = 0

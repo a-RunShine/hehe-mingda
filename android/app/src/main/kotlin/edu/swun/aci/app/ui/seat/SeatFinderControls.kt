@@ -62,10 +62,12 @@ internal fun FinderSheet(
     }
 }
 
-@Composable internal fun FinderLink(text: String, onClick: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onClick)
+@Composable internal fun FinderLink(text: String, onClick: () -> Unit) = FinderLink(text, enabled = true, onClick)
+
+@Composable internal fun FinderLink(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = AppColors.PrimaryInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = if (enabled) AppColors.PrimaryInk else AppColors.Ink3, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 

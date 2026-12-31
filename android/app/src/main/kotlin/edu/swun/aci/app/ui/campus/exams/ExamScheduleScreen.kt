@@ -1,5 +1,7 @@
 package edu.swun.aci.app.ui.campus.exams
 
+import edu.swun.aci.app.ui.app.motion.reflowPlacementSpec
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,7 +73,7 @@ fun ExamScheduleScreen(
             onBack = onBack,
         )
 
-        if (terms.isNotEmpty()) {
+        ReflowSlot(visible = terms.isNotEmpty()) {
             TermPillRow(
                 terms = terms,
                 selectedTermId = selectedTermId,
@@ -114,7 +116,9 @@ fun ExamScheduleScreen(
                                 items = boardItems,
                                 key = { "${it.item.courseCode}-${it.item.courseName}-${it.item.timeText}" },
                             ) { boardItem ->
-                                ExamCard(boardItem)
+                                ExamCard(boardItem, modifier = Modifier.animateItem(
+                                    fadeInSpec = null, placementSpec = reflowPlacementSpec(), fadeOutSpec = null,
+                                ))
                             }
                             item { Spacer(Modifier.height(24.dp)) }
                         }
@@ -181,7 +185,7 @@ private fun TermPillRow(
 }
 
 @Composable
-private fun ExamCard(boardItem: ExamBoardItem) {
+private fun ExamCard(boardItem: ExamBoardItem, modifier: Modifier = Modifier) {
     val item = boardItem.item
     val shape = RoundedCornerShape(18.dp)
     val timeLabel = if (item.startAt != null && item.endAt != null) {
@@ -190,7 +194,7 @@ private fun ExamCard(boardItem: ExamBoardItem) {
         item.timeText
     }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .alpha(if (boardItem.isPast) 0.55f else 1f)
             .clip(shape)

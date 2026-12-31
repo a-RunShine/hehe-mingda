@@ -60,6 +60,7 @@ data class SeatSubmitAttempt(
     val outcome: SeatAttemptOutcome,
     val detail: String? = null,
     val reserveId: String? = null,
+    val roomId: Int? = null,
 )
 
 /**
@@ -98,7 +99,7 @@ data class SeatLedgerRecord(
 
     /** 某个时段已经发起过多少次提交（用于判断是否还能补提一次）。 */
     fun submitCountFor(segment: ReservationSegment): Int = attempts.count {
-        it.outcome.countsAsSubmit &&
+        it.outcome.countsAsSubmit && (it.roomId == null || it.roomId == segment.room.id) &&
             it.seat == segment.seat &&
             it.startMinute == segment.startMinute &&
             it.endMinute == segment.endMinute
@@ -157,6 +158,7 @@ internal object SeatLedgerCodec {
         val outcome: String,
         val detail: String? = null,
         val reserveId: String? = null,
+        val roomId: Int? = null,
     )
 
     @Serializable
@@ -222,6 +224,7 @@ internal object SeatLedgerCodec {
             },
             attempts = record.attempts.map {
                 AttemptDto(
+                    roomId = it.roomId,
                     at = it.at.toString(),
                     seat = it.seat,
                     startMinute = it.startMinute,
@@ -284,6 +287,7 @@ internal object SeatLedgerCodec {
         val segments = mutableListOf<ReservationSegment>()
         for (item in dto.segments) {
             val segDate = parseDate(item.date) ?: return SeatLedgerLoad.Corrupt("账本预约段日期无效")
+            if (segDate != date) return SeatLedgerLoad.Corrupt("账本预约段不属于目标日")
             if (item.roomId <= 0 || item.roomName.isBlank()) {
                 return SeatLedgerLoad.Corrupt("账本预约段阅览室无效")
             }
@@ -334,7 +338,9 @@ internal object SeatLedgerCodec {
             ) {
                 return SeatLedgerLoad.Corrupt("账本尝试时段无效")
             }
+            if (item.roomId != null && item.roomId <= 0) return SeatLedgerLoad.Corrupt("账本尝试阅览室无效")
             attempts += SeatSubmitAttempt(
+                roomId = item.roomId,
                 at = at,
                 seat = item.seat,
                 startMinute = item.startMinute,
@@ -353,6 +359,8 @@ internal object SeatLedgerCodec {
         val attendance = mutableListOf<SeatAttendanceRecord>()
         for (item in dto.attendance) {
             val itemDate = parseDate(item.date) ?: return SeatLedgerLoad.Corrupt("账本到点任务日期无效")
+            if (itemDate != date) return SeatLedgerLoad.Corrupt("账本到点任务不属于目标日")
+            if (item.roomId != null && item.roomId <= 0) return SeatLedgerLoad.Corrupt("账本到点任务阅览室无效")
             if (!SeatNumbers.isValid(item.seat)) {
                 return SeatLedgerLoad.Corrupt("账本到点任务座位号无效")
             }
@@ -419,7 +427,11 @@ internal object SeatLedgerCodec {
 /** 账本存储的模块内部实现；外部只通过 [SeatDesk] / 自动化编排读写。 */
 class SeatLedgerStore(private val port: SeatLedgerPort) {
 
-    fun load(date: LocalDate): SeatLedgerLoad = SeatLedgerCodec.decode(port.readRaw(date))
+    fun load(date: LocalDate): SeatLedgerLoad = when (val loaded = SeatLedgerCodec.decode(port.readRaw(date))) {
+        is SeatLedgerLoad.Loaded -> if (loaded.record.date == date) loaded
+            else SeatLedgerLoad.Corrupt("账本与查询目标日期不一致")
+        else -> loaded
+    }
 
     fun save(record: SeatLedgerRecord) {
         port.writeRaw(record.date, SeatLedgerCodec.encode(record))

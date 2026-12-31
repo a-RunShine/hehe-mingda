@@ -199,6 +199,15 @@ interface SeatReadPort {
     suspend fun reservationsForQuota(date: LocalDate): SeatReservationsResult = myReservations(date)
 }
 
+/** Availability lookup failures are not evidence that the user's calendar is empty. */
+internal suspend fun SeatReadPort.safeReservationQuota(date: LocalDate): SeatReservationsResult = try {
+    reservationsForQuota(date)
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (_: Exception) {
+    SeatReservationsResult.TransportFailed("暂时读不到学习通预约")
+}
+
 /** 写操作结果（阶段 2 使用）。 */
 sealed interface SeatWriteResult {
     data class Ok(val reserveId: String? = null) : SeatWriteResult

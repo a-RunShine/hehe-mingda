@@ -448,7 +448,11 @@ def _official_records_projection(sample: dict) -> list[str]:
     screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
     records = strip_comments(sample["ui_seat"].get(RECORDS_REL, ""))
     desk = strip_comments(sample["core"].get(DESK_REL, ""))
-    if not re.search(r"FinderPanel\.RECEIPT\s*->\s*\{\s*SeatOfficialRecords\(", screen):
+    receipt_panel = re.search(
+        r"FinderPanel\.RECEIPT\s*->\s*\{(?P<body>.*?)(?=\n\s*FinderPanel\.[A-Z_]+\s*->)",
+        screen, re.S,
+    )
+    if not receipt_panel or not re.search(r"\bSeatOfficialRecords\(", receipt_panel.group("body")):
         problems.append("我的预约未接入 SeatOfficialRecords")
     for needle in ("desk.loadReservationBook(today)", "index.officialOn(date)", "index.localOn(selected)"):
         if needle not in records:
@@ -909,3 +913,12 @@ def test_seat_guards_pass_on_real_sources():
 
 def test_every_seat_rule_has_red_proof():
     assert_all_rules_red(RULES)
+
+
+def test_my_reservations_panel_must_render_official_records():
+    # The local receipt may appear first; a call in a different panel is not sufficient.
+    sample = _with_group_file_replacement(
+        _sample(), "ui_seat", SCREEN_REL,
+        "SeatOfficialRecords(desk = desk", "BrokenRecords(desk = desk",
+    )
+    assert "我的预约未接入 SeatOfficialRecords" in _official_records_projection(sample)

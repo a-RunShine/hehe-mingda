@@ -95,6 +95,10 @@ _Avoid_: 预约结果、选座结果
 当日计划里的一个时间段：日期、阅览室、座位号、起止分钟、服务端预约编号（可为空）、状态（计划中 / 提交中 / 已预约待核验 / 已预约 / 失败 / 未覆盖）与失败原因。
 _Avoid_: 预约记录、抢座条目
 
+**手动查座归属 (SeatQueryScope)**：日期/模式、账号世代、预约账单版本、时段及区域共同确定一次查座的归属。成功返回、候选及选中项仅在归属一致时成立，旧请求票据不因切回相同选项而复活。见 `SeatManualQuery.kt`。
+
+**预约凭据 (ReservationReceiptEvidence)**：校方同日完整账单中唯一、身份与时段一致的记录，与本机历史回执不同；本机未收尾的写入守门也不因展示校方确认而解除。见 `SeatRecordBook.verifiedReceiptRow`、`SeatLedgerAdmission`。
+
 **超星会话 (ChaoxingSession)**：
 图书馆座位在 `office.chaoxing.com` / `passport2.chaoxing.com` 上的独立登录会话与 Cookie 白名单。它不属于 `CampusSite` 四站枚举，也不改动现有 6 个认证 Cookie 名单；退出登录或换号只按超星白名单清超星 Cookie，不碰 CASTGC、瑞数通行证与教务会话，严禁 `removeAllCookies()`。见 [ADR-0019](docs/adr/0019-library-seat-core-module-and-chaoxing-session.md)。
 _Avoid_: 超星账号、学习通登录

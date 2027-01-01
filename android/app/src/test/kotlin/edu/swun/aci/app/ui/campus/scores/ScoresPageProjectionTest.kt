@@ -251,4 +251,38 @@ class ScoresPageProjectionTest {
         assertEquals("92.0", ui.overview?.average)
         assertEquals("10", ui.overview?.credits)
     }
+
+    @Test fun gradeOnlyAverageIsUnknownButARealZeroStillExists() {
+        val grade = ScoreBoard.of(autumn, true, listOf(ScoreCourse("等级示例", "必修", 1.0, null, "合格")))
+        val noAverage = project(Readout.Fresh(grade))
+        assertEquals("—", noAverage.overview?.average)
+        assertNull(noAverage.averageFraction)
+        val zero = grade.copy(courses = listOf(ScoreCourse("真实零分", "必修", 1.0, 0.0)))
+        val zeroUi = project(Readout.Fresh(zero))
+        assertEquals("0.0", zeroUi.overview?.average)
+        assertEquals(0f, zeroUi.averageFraction)
+    }
+
+    @Test fun pendingReadoutUsesOnlyMatchingKnownCoursesAndNotEmptyCache() {
+        fun pending(readout: Readout<ScoreBoard>) =
+            ScoresPageProjector.project(readout, terms, autumn.id, false, refreshing = true)
+        val missing = pending(Readout.Missing(ReadoutReason.NO_DATA))
+        assertEquals(ScoresPhase.LOADING, missing.phase)
+        assertNull(missing.action)
+        assertNull(missing.averageFraction)
+        val matching = pending(Readout.Fresh(board))
+        assertEquals("正在更新 · 暂显示已保存成绩", matching.notice)
+        assertEquals(3, matching.rows.size)
+        assertNull(matching.action)
+        val wrong = pending(Readout.Fresh(board.copy(term = spring)))
+        assertEquals(ScoresPhase.LOADING, wrong.phase)
+        assertTrue(wrong.rows.isEmpty())
+    }
+
+    @Test fun completedWrongTermCannotDisplayOtherTermScores() {
+        val ui = project(Readout.Fresh(board.copy(term = spring)))
+        assertEquals(ScoresPhase.TRANSPORT_FAILED, ui.phase)
+        assertTrue(ui.rows.isEmpty())
+        assertEquals(ScoresActionKind.RETRY, ui.action?.kind)
+    }
 }

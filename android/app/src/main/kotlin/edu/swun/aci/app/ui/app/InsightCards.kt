@@ -1,9 +1,17 @@
 package edu.swun.aci.app.ui.app
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import edu.swun.aci.app.ui.app.motion.reflowSpec
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +38,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,8 +63,6 @@ import edu.swun.aci.signer.CourseScheduleItem
 import edu.swun.aci.signer.InsightEngine
 import edu.swun.aci.signer.InsightMotion
 import edu.swun.aci.signer.SemesterSchedule
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -71,8 +76,7 @@ import kotlin.math.roundToInt
  *    环下小字是「课时占比 / 学分占比」，双环等分居中；
  *  - 颜色映射按原型 `typeColor`：专业课靛蓝 / 公共课绿 / **选修课紫** / **实验课琥珀**；
  *  - 对比条改成「两块同时向分界处聚合」，灰轨与滑块各自补出场动画；
- *  - 八卡共用的一张出场时序表 [InsightMotion]，每次换周 / 换天数 / 改学费 / 改标签
- *    都重播一遍（原型行为），而不是只在首次组合时播一次。
+ *  - 八卡保留 [InsightMotion] 的相对出场顺序，共享页面时钟；换周或更新学费不再重播入场。
  *
  * 洞察页的分类色（靛蓝/绿/琥珀/紫/红 + soft/deep）保持独立：这是图表分类色，不是交互色，
  * 因此不套用品牌红（见 `DESIGN_STANDARDS.md` 的主色边界）。#312 只把旧导航蓝
@@ -179,26 +183,33 @@ private val SoftEase = CubicBezierEasing(0.2f, 0.8f, 0.25f, 1f)
 
 // 出场时序
 
-/**
- * 按 [InsightMotion] 的节拍把元素从「透明 + 下移」推到「实心 + 归位」。
- *
- * [key] 是重播的判据：换周 / 换天数 / 改学费 / 改课程标签都换一个新 key，
- * 于是每次重绘都重播一遍 —— 与原型「每次重绘都重播」一致。
- */
+private val LocalInsightClock = compositionLocalOf<State<Float>?> { null }
+
+/** Standalone cards and the full report share this host: at most one ticking coroutine per scene. */
 @Composable
-private fun reveal(beat: InsightMotion.Beat, key: Any?): Float {
-    val anim = remember(key, beat, beat.delayMs, beat.durationMs) { Animatable(0f) }
-    LaunchedEffect(key, beat, beat.delayMs, beat.durationMs) {
-        anim.snapTo(0f)
-        if (beat.delayMs > 0) delay(beat.delayMs.toLong())
-        anim.animateTo(1f, tween(beat.durationMs, easing = SoftEase))
+private fun InsightClock(content: @Composable () -> Unit) {
+    if (LocalInsightClock.current != null) {
+        content()
+    } else {
+        val clock = rememberPageReveal(Unit, InsightSceneTiming.DurationMs, 0, LinearEasing)
+        CompositionLocalProvider(LocalInsightClock provides clock, content = content)
     }
-    return anim.value
 }
 
-/** 元素出场：透明度 + 5dp 上浮（原型 txtIn / fxIn 的 translateY 5~7px）。 */
-private fun Modifier.revealLayer(p: Float, rise: Dp = 5.dp): Modifier =
-    graphicsLayer {
+@Composable
+private fun revealState(beat: InsightMotion.Beat): State<Float> {
+    val clock = checkNotNull(LocalInsightClock.current)
+    return remember(clock, beat) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            SoftEase.transform(InsightSceneTiming.linearProgress(clock.value, beat))
+        }
+    }
+}
+
+/** Read on the layer, not in composition: a moving label does not recompose its report section. */
+private fun Modifier.revealLayer(progress: State<Float>?, rise: Dp = 5.dp): Modifier =
+    if (progress == null) this else graphicsLayer {
+        val p = progress.value
         alpha = p
         translationY = (1f - p) * rise.toPx()
     }
@@ -210,8 +221,6 @@ internal fun InsightFrame(
     title: String,
     glyph: InsightGlyph,
     tint: Color,
-    /** 重播判据：换周 / 换天数 / 改学费 / 改标签都会重播这张卡的出场动画（原型行为）。 */
-    playKey: Any? = null,
     gap: Dp = 12.dp,
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -235,7 +244,7 @@ internal fun InsightFrame(
             }
         }
         Spacer(Modifier.height(gap))
-        content()
+        InsightClock { content() }
     }
 }
 
@@ -269,9 +278,8 @@ internal fun StatRow(
     note: String,
     valueColor: Color = Ic.Ink,
     beat: InsightMotion.Beat? = null,
-    playKey: Any? = null,
 ) {
-    val p = if (beat == null) 1f else reveal(beat, playKey)
+    val p = if (beat == null) null else revealState(beat)
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).revealLayer(p)) {
         Text(
             key,
@@ -312,31 +320,17 @@ internal fun StatRow(
 internal fun GradBar(
     fraction: Float,
     twoPhase: Boolean = false,
-    playKey: Any? = null,
 ) {
-    val f = fraction.coerceIn(0f, 1f)
-    // 每次换周 / 换数据都重播一遍（原型行为）：playKey 变了就重新起跑。
-    // 类型卡的灰轨 60ms 后淡入，填充要再等 1s（typeGradBar），不能和灰轨共用一条进度。
-    val rail = remember(playKey, twoPhase) { Animatable(if (twoPhase) 0f else 1f) }
-    val fill = remember(playKey, twoPhase) { Animatable(0f) }
-    LaunchedEffect(playKey, twoPhase) {
-        fill.snapTo(0f)
-        if (twoPhase) {
-            rail.snapTo(0f)
-            launch {
-                delay(60)
-                rail.animateTo(1f, tween(420, easing = SoftEase))
-            }
-            delay(InsightMotion.typeGradBar.delayMs.toLong())
-            fill.animateTo(1f, tween(InsightMotion.typeGradBar.durationMs, easing = SoftEase))
-        } else {
-            rail.snapTo(1f)
-            fill.animateTo(1f, tween(InsightMotion.BAR_MS, easing = SoftEase))
-        }
-    }
-    val railA = rail.value
-    val p = fill.value
+    val target = fraction.coerceIn(0f, 1f)
+    val fractionState = if (rememberReducedMotion()) rememberUpdatedState(target)
+        else animateFloatAsState(target, reflowSpec<Float>(0.001f), label = "insight-fraction")
+    // 同一个页面时钟，先显灰轨，再显示两侧填充。
+    val rail = if (twoPhase) revealState(InsightMotion.Beat(60, 420)) else null
+    val fill = revealState(if (twoPhase) InsightMotion.typeGradBar else InsightMotion.Beat(0, InsightMotion.BAR_MS))
     Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+        val railA = rail?.value ?: 1f
+        val p = fill.value
+        val f = fractionState.value.coerceIn(0f, 1f)
         val barH = 8.dp.toPx()
         val radius = 4.dp.toPx()
         val top = (size.height - barH) / 2f
@@ -542,48 +536,66 @@ internal fun SectionLabel(text: String) {
     Text(text, color = Ic.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
 }
 
-/** 整卡重播判据：八卡的动画都以它为准（原型每次重绘都重播）。 */
-internal data class InsightPlayKey(
-    val week: Int,
-    val days: Int,
-    val fee: Int,
-    val credits: Int,
-    val overrides: Int,
-)
-
-internal fun playKeyOf(state: HomeState): InsightPlayKey = InsightPlayKey(
-    week = state.week,
-    days = state.insightDays,
-    fee = state.annualFee,
-    credits = state.creditsByName.size,
-    overrides = state.courseOverrides.size,
-)
-
 /**
  * 「我的 › 数据 › 学期洞察」二级页（#356）。
  *
- * 八张卡从首页轮播整体迁到这里，卡序、视觉与动效原样保留：
+ * 八张卡共用一个短出场，阅读中的数据更新不重播；卡序保留：
  * 学期进度 → 学费换算 → 时段分布 → 课程类型 → 周度密度 → 作息健康 →
  * 课程坐牢 → 空闲时间块。卡片自身不带左右外边距，这里统一给 16dp。
  */
 @Composable
 internal fun SemesterInsightPage(state: HomeState) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-        SemesterInsight(state)
-        Spacer(Modifier.height(12.dp))
-        TuitionInsight(state)
-        Spacer(Modifier.height(12.dp))
-        PeriodInsight(state)
-        Spacer(Modifier.height(12.dp))
-        TypeInsight(state)
-        Spacer(Modifier.height(12.dp))
-        DensityInsight(state)
-        Spacer(Modifier.height(12.dp))
-        HealthInsight(state)
-        Spacer(Modifier.height(12.dp))
-        PrisonInsight(state)
-        Spacer(Modifier.height(12.dp))
-        FreeInsight(state)
+    InsightClock {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            val semester = state.semester
+            if (semester == null || (semester.theorySchedule.isEmpty() && semester.changeSchedule.isEmpty())) {
+                InsightFrame("学期洞察", InsightGlyph.BOOK, Ic.Indigo) {
+                    Text(
+                        when {
+                            state.syncing -> "正在同步课表"
+                            state.syncFailure != null -> "课表同步失败"
+                            semester != null -> "当前课表没有可统计的课程"
+                            else -> "暂无可统计的课表"
+                        },
+                        color = Ic.Ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                    )
+                    MiniNote(
+                        when {
+                            state.syncing -> "同步完成后再计算学期数据。"
+                            state.syncFailure != null || semester == null -> "先在课表页获取数据，再查看学期洞察。"
+                            else -> "有课程记录后，这里会显示统计。"
+                        }
+                    )
+                }
+                return@Column
+            }
+            ReflowSlot(state.syncing || state.syncFailure != null) {
+                Text(
+                    if (state.syncing) "正在更新 · 以下为已保存课表的统计"
+                    else "同步失败 · 以下为已保存课表的统计",
+                    color = AppColors.Ink3,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                )
+            }
+            SemesterInsight(state)
+            Spacer(Modifier.height(12.dp))
+            TuitionInsight(state)
+            Spacer(Modifier.height(12.dp))
+            PeriodInsight(state)
+            Spacer(Modifier.height(12.dp))
+            TypeInsight(state)
+            Spacer(Modifier.height(12.dp))
+            DensityInsight(state)
+            Spacer(Modifier.height(12.dp))
+            HealthInsight(state)
+            Spacer(Modifier.height(12.dp))
+            PrisonInsight(state)
+            Spacer(Modifier.height(12.dp))
+            FreeInsight(state)
+        }
     }
 }
 
@@ -596,15 +608,14 @@ internal fun SemesterInsight(state: HomeState) {
         InsightEmpty("同步课表后可见")
         return
     }
-    val play = playKeyOf(state)
     val p = InsightEngine.semesterProgress(schedule, state.week, state.maxWeek)
     val per = if (p.totalLessons == 0) 0.0 else state.annualFee.toDouble() / p.totalLessons
     val consumed = floor(per * p.finishedLessons).toInt()
 
-    InsightFrame("学期进度追踪", InsightGlyph.TREND, Ic.Indigo, play) {
-        GradBar(p.percent / 100f, playKey = play)
+    InsightFrame("学期进度追踪", InsightGlyph.TREND, Ic.Indigo) {
+        GradBar(p.percent / 100f)
         Spacer(Modifier.height(6.dp))
-        val line = reveal(InsightMotion.semesterLine, play)
+        val line = revealState(InsightMotion.semesterLine)
         Row(Modifier.fillMaxWidth().revealLayer(line)) {
             Text("已上 ${p.finishedLessons} 节 · ${p.percent}%", color = Ic.IndigoDeep, fontSize = 10.sp)
             Spacer(Modifier.weight(1f))
@@ -616,20 +627,20 @@ internal fun SemesterInsight(state: HomeState) {
             "相当于全天满课",
             "${p.fullDayEquivalent} 天",
             "按每天 8 节满课换算",
-            beat = InsightMotion.semesterStats[0], playKey = play,
+            beat = InsightMotion.semesterStats[0],
         )
         StatRow(
             "考试周倒计时",
             "${p.remainingWeeks} 周后",
             "考前还剩 ${p.remainBeforeExam} 节",
-            beat = InsightMotion.semesterStats[1], playKey = play,
+            beat = InsightMotion.semesterStats[1],
         )
         StatRow(
             "学费回本进度",
             "¥$consumed",
             "每节约 ¥${"%.1f".format(per)}",
             valueColor = Ic.Amber,
-            beat = InsightMotion.semesterStats[2], playKey = play,
+            beat = InsightMotion.semesterStats[2],
         )
     }
 }
@@ -643,14 +654,13 @@ internal fun TuitionInsight(state: HomeState) {
         InsightEmpty("同步课表后可见")
         return
     }
-    val play = playKeyOf(state)
     val t = InsightEngine.tuition(schedule, state.week, state.annualFee, state.insightDays, state.todayIndex, state.maxWeek)
     val percent = InsightEngine.semesterProgress(schedule, state.week, state.maxWeek).percent
     val maxValue = (t.dailyLessons.maxOrNull() ?: 0).coerceAtLeast(1)
     val rows = t.dailyLessons.withIndex().filter { it.value > 0 }.sortedByDescending { it.value }
 
-    InsightFrame("学费换算", InsightGlyph.WALLET, Ic.Amber, play, gap = 6.dp) {
-        val head = reveal(InsightMotion.tuitionTitle, play)
+    InsightFrame("学费换算", InsightGlyph.WALLET, Ic.Amber, gap = 6.dp) {
+        val head = revealState(InsightMotion.tuitionTitle)
         Row(Modifier.revealLayer(head), verticalAlignment = Alignment.Bottom) {
             Text(
                 "%.1f".format(t.perLesson),
@@ -662,7 +672,7 @@ internal fun TuitionInsight(state: HomeState) {
             )
             Text("元 / 节", Modifier.padding(start = 4.dp, bottom = 7.dp), color = Ic.Weak, fontSize = 13.sp)
         }
-        val note = reveal(InsightMotion.tuitionBurned, play)
+        val note = revealState(InsightMotion.tuitionBurned)
         Text(
             "总学费 ¥${t.annualFee} ÷ ${t.totalLessons} 节课",
             Modifier.revealLayer(note),
@@ -670,7 +680,7 @@ internal fun TuitionInsight(state: HomeState) {
             fontSize = 10.sp,
         )
         Spacer(Modifier.height(12.dp))
-        val subHead = reveal(InsightMotion.tuitionSubtitle, play)
+        val subHead = revealState(InsightMotion.tuitionSubtitle)
         Box(Modifier.revealLayer(subHead)) {
             SectionLabel("本周每日上课价值")
         }
@@ -681,13 +691,8 @@ internal fun TuitionInsight(state: HomeState) {
             rows.forEachIndexed { index, (i, lessons) ->
                 val isToday = i == state.todayIndex - 1
                 val (textBeat, barBeat) = InsightMotion.tuitionRow(index)
-                val textP = reveal(textBeat, play)
-                val barP = remember(play, barBeat) { Animatable(0f) }
-                LaunchedEffect(play, barBeat) {
-                    barP.snapTo(0f)
-                    delay(barBeat.delayMs.toLong())
-                    barP.animateTo(1f, tween(barBeat.durationMs, easing = SoftEase))
-                }
+                val textP = revealState(textBeat)
+                val barP = revealState(barBeat)
                 val value = t.valueOf(lessons)
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp).revealLayer(textP),
@@ -720,12 +725,7 @@ internal fun TuitionInsight(state: HomeState) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        val barP = remember(play) { Animatable(0f) }
-        LaunchedEffect(play) {
-            barP.snapTo(0f)
-            delay(InsightMotion.tuitionBarStart.delayMs.toLong())
-            barP.animateTo(1f, tween(InsightMotion.tuitionBarStart.durationMs, easing = SoftEase))
-        }
+        val barP = revealState(InsightMotion.tuitionBarStart)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(14.dp)) { drawInsightGlyph(InsightGlyph.FLAME, Ic.Amber) }
             Spacer(Modifier.width(6.dp))
@@ -745,7 +745,7 @@ internal fun TuitionInsight(state: HomeState) {
         }
         Spacer(Modifier.height(6.dp))
         Column {
-            val tail0 = reveal(InsightMotion.tuitionTail[0], play)
+            val tail0 = revealState(InsightMotion.tuitionTail[0])
             Text(
                 "已燃烧 ¥${t.burned} / ¥${t.annualFee}",
                 Modifier.revealLayer(tail0),
@@ -753,7 +753,7 @@ internal fun TuitionInsight(state: HomeState) {
                 fontSize = 11.sp,
                 lineHeight = 17.sp,
             )
-            val tail1 = reveal(InsightMotion.tuitionTail[1], play)
+            val tail1 = revealState(InsightMotion.tuitionTail[1])
             Text(
                 if (t.todayLessons == 0) "今天没课，学费一分没烧，纯赚"
                 else "今天上了 ${t.todayLessons} 节课，赚回 ¥${t.todayValue} 学费",
@@ -771,39 +771,37 @@ internal fun TuitionInsight(state: HomeState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PeriodInsight(state: HomeState) {
-    val schedule = state.semester
-    val b = schedule?.let { InsightEngine.periodPortrait(it, state.week) }
+    val schedule = state.semester ?: run {
+        InsightEmpty("同步课表后可见")
+        return
+    }
+    val b = InsightEngine.periodPortrait(schedule, state.week)
     if (b == null) {
         InsightEmpty("本周无课，没有时段数据。")
         return
     }
-    val play = playKeyOf(state)
     val total = b.morning + b.afternoon + b.evening
     val earlyCol = Ic.degree(b.earlyPercent)
     val lateCol = if (b.lateLevel.contains("从不")) Ic.Green else Ic.Purple
 
-    InsightFrame("时段分布画像", InsightGlyph.SUN, Ic.Indigo, play, gap = 0.dp) {
+    InsightFrame("时段分布画像", InsightGlyph.SUN, Ic.Indigo, gap = 0.dp) {
         Spacer(Modifier.height(10.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val p0 = reveal(InsightMotion.periodPills[0], play)
+            val p0 = revealState(InsightMotion.periodPills[0])
             Box(Modifier.revealLayer(p0)) {
                 Pill("早八受害者指数 ${b.earlyPercent}% · ${b.earlyLevel}", Ic.soft(earlyCol), Ic.deep(earlyCol))
             }
-            val p1 = reveal(InsightMotion.periodPills[1], play)
+            val p1 = revealState(InsightMotion.periodPills[1])
             Box(Modifier.revealLayer(p1)) {
                 Pill("熬夜课等级 · ${b.lateLevel}", Ic.soft(lateCol), Ic.deep(lateCol))
             }
         }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val donutP = remember(play) { Animatable(0f) }
-            LaunchedEffect(play) {
-                donutP.snapTo(0f)
-                donutP.animateTo(1f, tween(InsightMotion.periodDonut.durationMs, easing = SoftEase))
-            }
+            val donutP = revealState(InsightMotion.periodDonut)
             Donut(
                 segments = listOf(
                     b.morning.toFloat() to Ic.Indigo,
@@ -818,21 +816,19 @@ internal fun PeriodInsight(state: HomeState) {
             )
             Spacer(Modifier.width(18.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                legendRow(state, play, 0, b.morning, Ic.Indigo, "上午", total)
-                legendRow(state, play, 1, b.afternoon, Ic.Amber, "下午", total)
-                legendRow(state, play, 2, b.evening, Ic.Purple, "晚间", total)
+                legendRow(0, b.morning, Ic.Indigo, "上午", total)
+                legendRow(1, b.afternoon, Ic.Amber, "下午", total)
+                legendRow(2, b.evening, Ic.Purple, "晚间", total)
             }
         }
         Spacer(Modifier.height(14.dp))
-        StatRow("最长连堂", "${b.maxConsec} 节", "出现 ${b.consecCount} 次连堂", beat = InsightMotion.periodStats[0], playKey = play)
-        StatRow("尴尬空档", "${b.gapCount} 次", "累计 ${b.gapMinutes} 分钟", beat = InsightMotion.periodStats[1], playKey = play)
+        StatRow("最长连堂", "${b.maxConsec} 节", "出现 ${b.consecCount} 次连堂", beat = InsightMotion.periodStats[0])
+        StatRow("尴尬空档", "${b.gapCount} 次", "累计 ${b.gapMinutes} 分钟", beat = InsightMotion.periodStats[1])
     }
 }
 
 @Composable
 private fun legendRow(
-    state: HomeState,
-    play: InsightPlayKey,
     index: Int,
     n: Int,
     color: Color,
@@ -840,7 +836,7 @@ private fun legendRow(
     total: Int,
 ) {
     val pct = if (total == 0) 0 else floor((n * 100.0 + total / 2.0) / total).toInt()
-    val p = reveal(InsightMotion.periodLegendRow(index), play)
+    val p = revealState(InsightMotion.periodLegendRow(index))
     Box(Modifier.revealLayer(p)) {
         LegendRow(color, "$label $n 节", "$pct%", off = n == 0)
     }
@@ -855,7 +851,6 @@ internal fun TypeInsight(state: HomeState) {
         InsightEmpty("同步课表后可见")
         return
     }
-    val play = playKeyOf(state)
     val p = InsightEngine.typePortrait(schedule, state.creditsByName, state.courseOverrides, state.maxWeek)
     val total = max(p.majorLessons + p.softLessons, 1)
     val majorPct = floor(p.majorLessons * 100.0 / total).toInt()
@@ -880,13 +875,9 @@ internal fun TypeInsight(state: HomeState) {
 
     // 原型 `body.embed .ch .tr{display:none}`：首页轮播里的卡不显示「调整标签」，
     // 配置入口统一走「我的 → 课表配置 → 洞察配置 · 课程标签与学分」。
-    InsightFrame("课程类型画像", InsightGlyph.BOOK, Ic.Indigo, play, gap = 12.dp) {
+    InsightFrame("课程类型画像", InsightGlyph.BOOK, Ic.Indigo, gap = 12.dp) {
         MiniNote(InsightEngine.typeFootnote(creditSource, p.inferredCourses))
-        val donutP = remember(play) { Animatable(0f) }
-        LaunchedEffect(play) {
-            donutP.snapTo(0f)
-            donutP.animateTo(1f, tween(InsightMotion.ARC_MS, easing = SoftEase))
-        }
+        val donutP = revealState(InsightMotion.typeDonuts)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Donut(
@@ -916,7 +907,7 @@ internal fun TypeInsight(state: HomeState) {
         }
         Spacer(Modifier.height(12.dp))
         p.items.forEachIndexed { index, item ->
-            val rowP = reveal(InsightMotion.typeLegendRow(index), play)
+            val rowP = revealState(InsightMotion.typeLegendRow(index))
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 3.dp).revealLayer(rowP),
                 verticalAlignment = Alignment.CenterVertically,
@@ -939,12 +930,12 @@ internal fun TypeInsight(state: HomeState) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        val lineP = reveal(InsightMotion.typeCompareLine, play)
+        val lineP = revealState(InsightMotion.typeCompareLine)
         Box(Modifier.revealLayer(lineP)) { SectionLabel("专业课 vs 水课") }
         Spacer(Modifier.height(8.dp))
-        GradBar(p.majorLessons.toFloat() / total, twoPhase = true, playKey = play)
+        GradBar(p.majorLessons.toFloat() / total, twoPhase = true)
         Spacer(Modifier.height(4.dp))
-        val gradLineP = reveal(InsightMotion.typeGradLine, play)
+        val gradLineP = revealState(InsightMotion.typeGradLine)
         Row(Modifier.fillMaxWidth().revealLayer(gradLineP)) {
             Text("专业课 $majorPct%", color = Ic.IndigoDeep, fontSize = 10.sp)
             Spacer(Modifier.weight(1f))
@@ -955,7 +946,7 @@ internal fun TypeInsight(state: HomeState) {
             "学分含金量",
             "%.1f 节/学分".format(p.creditsGold),
             review,
-            beat = InsightMotion.typeGold, playKey = play,
+            beat = InsightMotion.typeGold,
         )
     }
 }
@@ -970,7 +961,6 @@ internal fun DensityInsight(state: HomeState) {
         InsightEmpty("同步课表后可见")
         return
     }
-    val play = playKeyOf(state)
     val daily = InsightEngine.dailyLessonCounts(schedule, state.week)
     val maxV = (daily.maxOrNull() ?: 0).coerceAtLeast(1)
     val nonzero = daily.indices.filter { daily[it] > 0 }
@@ -979,7 +969,7 @@ internal fun DensityInsight(state: HomeState) {
     val happy = nonzero.minByOrNull { daily[it] }
     val ramp = listOf(Ic.Ramp0, Ic.Ramp1, Ic.Indigo, Ic.IndigoDeep)
 
-    InsightFrame("周度密度", InsightGlyph.EQ, Ic.Indigo, play, gap = 0.dp) {
+    InsightFrame("周度密度", InsightGlyph.EQ, Ic.Indigo, gap = 0.dp) {
         Spacer(Modifier.height(10.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -991,12 +981,7 @@ internal fun DensityInsight(state: HomeState) {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth().height(150.dp)) {
             daily.forEachIndexed { i, v ->
-                val barP = remember(play, i) { Animatable(0f) }
-                LaunchedEffect(play, i) {
-                    barP.snapTo(0f)
-                    delay(InsightMotion.densityBar(i).delayMs.toLong())
-                    barP.animateTo(1f, tween(InsightMotion.densityBar(i).durationMs, easing = SoftEase))
-                }
+                val barP = revealState(InsightMotion.densityBar(i))
                 Column(
                     Modifier.weight(1f).fillMaxHeight().padding(horizontal = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1079,13 +1064,15 @@ internal fun DensityInsight(state: HomeState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HealthInsight(state: HomeState) {
-    val schedule = state.semester
-    val h = schedule?.let { InsightEngine.healthIndex(it, state.week, state.insightDays) }
+    val schedule = state.semester ?: run {
+        InsightEmpty("同步课表后可见")
+        return
+    }
+    val h = InsightEngine.healthIndex(schedule, state.week, state.insightDays)
     if (h == null) {
         InsightEmpty("本周无课，没有作息数据。")
         return
     }
-    val play = playKeyOf(state)
     val col = Ic.health(h.score)
     val bfCol = when {
         h.missRate <= 20 -> Ic.Green
@@ -1094,12 +1081,8 @@ internal fun HealthInsight(state: HomeState) {
     }
     val nightTone = listOf(Ic.Green, Ic.Amber, Ic.Red).getOrElse(h.nightRiskLevel) { Ic.Amber }
 
-    InsightFrame("作息健康指数", InsightGlyph.ECO, Ic.Green, play) {
-        val ringP = remember(play) { Animatable(0f) }
-        LaunchedEffect(play) {
-            ringP.snapTo(0f)
-            ringP.animateTo(1f, tween(InsightMotion.RING_MS, easing = SoftEase))
-        }
+    InsightFrame("作息健康指数", InsightGlyph.ECO, Ic.Green) {
+        val ringP = revealState(InsightMotion.healthRing)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Ring(h.score, "健康分", col, ringP.value)
             Spacer(Modifier.width(16.dp))
@@ -1144,16 +1127,18 @@ internal fun HealthInsight(state: HomeState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PrisonInsight(state: HomeState) {
-    val schedule = state.semester
-    val p = schedule?.let { InsightEngine.prisonIndex(it, state.week, state.insightDays) }
+    val schedule = state.semester ?: run {
+        InsightEmpty("同步课表后可见")
+        return
+    }
+    val p = InsightEngine.prisonIndex(schedule, state.week, state.insightDays)
     if (p == null) {
         InsightEmpty("本周无课，自由度拉满。")
         return
     }
-    val play = playKeyOf(state)
     val col = Ic.degree(p.score)
 
-    InsightFrame("课程坐牢指数", InsightGlyph.SEAT, Ic.Red, play, gap = 10.dp) {
+    InsightFrame("课程坐牢指数", InsightGlyph.SEAT, Ic.Red, gap = 10.dp) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 "${p.score}",
@@ -1187,12 +1172,7 @@ internal fun PrisonInsight(state: HomeState) {
                     1 -> Ic.Sub
                     else -> Ic.OnBlock
                 }
-                val cellP = remember(play, i) { Animatable(0f) }
-                LaunchedEffect(play, i) {
-                    cellP.snapTo(0f)
-                    delay(InsightMotion.prisonCalendarCell(i).delayMs.toLong())
-                    cellP.animateTo(1f, tween(InsightMotion.prisonCalendarCell(i).durationMs, easing = SoftEase))
-                }
+                val cellP = revealState(InsightMotion.prisonCalendarCell(i))
                 Box(
                     Modifier
                         .weight(1f)
@@ -1253,14 +1233,13 @@ internal fun FreeInsight(state: HomeState) {
         InsightEmpty("同步课表后可见")
         return
     }
-    val play = playKeyOf(state)
     val days = state.insightDays
     val f = InsightEngine.freeBlocks(schedule, state.week, days)
     val (windowStart, windowEnd) = InsightEngine.freeWindow()
     val span = max(windowEnd - windowStart, 1)
     val bigs = f.blocks.filter { it.cat == 2 }.sortedByDescending { it.minutes }.take(3)
 
-    InsightFrame("空闲时间块分析", InsightGlyph.CLOCK, Ic.Green, play, gap = 2.dp) {
+    InsightFrame("空闲时间块分析", InsightGlyph.CLOCK, Ic.Green, gap = 2.dp) {
         MiniNote(
             "窗口 ${InsightEngine.fmtClock(windowStart)}–${InsightEngine.fmtClock(windowEnd)} · " +
                 "全周共 ${f.totalMinutes / 60} 小时 ${f.totalMinutes % 60} 分，" +
@@ -1279,12 +1258,7 @@ internal fun FreeInsight(state: HomeState) {
         for (d in 1..days) {
             val dayBlocks = f.blocks.filter { it.day == d }
             val dayMin = dayBlocks.sumOf { it.minutes }
-            val rowP = remember(play, d) { Animatable(0f) }
-            LaunchedEffect(play, d) {
-                rowP.snapTo(0f)
-                delay(InsightMotion.freeTimelineRow(d - 1).delayMs.toLong())
-                rowP.animateTo(1f, tween(InsightMotion.freeTimelineRow(d - 1).durationMs, easing = SoftEase))
-            }
+            val rowP = revealState(InsightMotion.freeTimelineRow(d - 1))
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -71,6 +71,13 @@ class EmptyRoomsPresentationTest {
     }
 
     @Test
+    fun corruptRemoteResponseIsNotAnEmptyBoard() {
+        val notice = EmptyRoomsPresentation.present(Readout.Failed(ReadoutReason.CORRUPT), query) as EmptyRoomsView.Notice
+        assertEquals("空教室数据不完整", notice.title)
+        assertEquals(RoomsAction.RETRY, notice.action)
+    }
+
+    @Test
     fun stale空列表不冒充当前没有空闲教室() {
         val view = EmptyRoomsPresentation.present(
             Readout.Stale(board(), Duration.ofMinutes(30)),

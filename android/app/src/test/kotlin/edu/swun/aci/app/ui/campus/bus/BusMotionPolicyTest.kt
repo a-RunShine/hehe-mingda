@@ -3,6 +3,7 @@ package edu.swun.aci.app.ui.campus.bus
 import edu.swun.aci.campus.bus.BusServiceState
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
@@ -10,6 +11,14 @@ import org.junit.Test
  * 只留短暂透明度变化；信息本身不能少。
  */
 class BusMotionPolicyTest {
+
+    @Test
+    fun directionTurnAccentIsContinuousAtReversalAndAtRestAtBothEnds() {
+        assertEquals(0f, BusMotionPolicy.turnAccent(0f), 0f)
+        assertEquals(1f, BusMotionPolicy.turnAccent(.5f), 0f)
+        assertEquals(0f, BusMotionPolicy.turnAccent(1f), 0f)
+        assertEquals(BusMotionPolicy.turnAccent(.33f), BusMotionPolicy.turnAccent(.67f), .0001f)
+    }
 
     @Test
     fun animatorScaleZeroMeansReducedMotion() {

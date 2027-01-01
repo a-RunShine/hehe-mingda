@@ -44,18 +44,14 @@ object FloatingCardLayoutPolicy {
     }
 }
 
-/**
- * 浮动卡片「向下长高」用的纵向补偿（#240）。
- *
- * 卡片在可用区域里垂直居中，高度 h 变化时顶边会上下移动 `(h - h0) / 2`。
- * 想让顶边固定在打开时的高度，就把卡片额外下移同样的量；于是顶边恒在
- * `(可用高度 - h0) / 2`，内容只向下长。h0 是打开时的第一次实测高度。
- *
- * 纯整数运算，不依赖 Compose / Android：`0` 表示还没有打开高度（首帧），
- * 这时不做补偿，避免用自身高度把自己推走。
- */
-object FloatingCardGrowth {
+/** 卡片能向下长时固定顶边；贴近安全区边缘时让出空间，保证页脚可点击。 */
+internal class FloatingCardGrowth {
+    private var openingHeightPx = 0
 
-    fun verticalOffsetPx(openingHeightPx: Int, currentHeightPx: Int): Int =
-        if (openingHeightPx <= 0) 0 else (currentHeightPx - openingHeightPx) / 2
+    fun verticalOffsetPx(currentHeightPx: Int, usableHeightPx: Int): Int {
+        if (currentHeightPx <= 0) return 0
+        if (openingHeightPx == 0) openingHeightPx = currentHeightPx
+        val halfSlack = ((usableHeightPx - currentHeightPx) / 2).coerceAtLeast(0)
+        return ((currentHeightPx - openingHeightPx) / 2).coerceIn(-halfSlack, halfSlack)
+    }
 }

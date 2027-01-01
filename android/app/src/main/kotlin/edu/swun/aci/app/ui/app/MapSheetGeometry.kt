@@ -110,7 +110,10 @@ fun MapMarkersLayer(
 object MapSheetGuard {
 
     /** 底图加载失败时的唯一文案（界面、无障碍、测试共用同一句）。 */
-    const val LOAD_FAILURE_NOTICE: String = "底图加载失败，这一步没法选点。请重新安装 App 后再试。"
+    const val LOAD_FAILURE_NOTICE: String = "底图加载失败，重试加载后再选点。"
+
+    /** Loading is not a failed map and cannot enable a selection. */
+    const val LOADING_NOTICE: String = "正在加载校园地图…"
 
     /** 还没有选中任何楼栋时的提示。 */
     const val NO_PICK_NOTICE: String = "还没选楼栋。点上面任一栋楼，再按下面的确认。"

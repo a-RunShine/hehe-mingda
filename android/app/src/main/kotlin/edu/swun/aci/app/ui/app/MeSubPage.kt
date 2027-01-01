@@ -306,7 +306,7 @@ fun SubPickRow(
             Spacer(Modifier.width(4.dp))
             LineSvgIcon(
                 pathData = LineIcons.CHEVRON_RIGHT,
-                color = AppColors.Ink5,
+                color = AppColors.Chevron,
                 size = 14.dp,
                 strokeWidth = 1.8.dp,
             )
@@ -780,7 +780,7 @@ fun SubInfoRow(label: String, value: String, warn: Boolean = false, divider: Boo
 fun SubChevron() {
     LineSvgIcon(
         pathData = LineIcons.CHEVRON_RIGHT,
-        color = AppColors.Ink5,
+        color = AppColors.Chevron,
         size = 15.dp,
         strokeWidth = 1.8.dp,
         modifier = Modifier.padding(start = 6.dp),

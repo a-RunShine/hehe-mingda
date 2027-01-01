@@ -7,22 +7,29 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
+internal class EcardBillFormatException(message: String) : IllegalArgumentException(message)
+
 object EcardBillParser {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parse(rawJson: String): Result<List<EcardTransaction>> {
         if (rawJson.isBlank()) {
-            return Result.failure(IllegalArgumentException("账单响应为空"))
+            return Result.failure(EcardBillFormatException("账单响应为空"))
         }
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
-            .getOrElse { return Result.failure(IllegalArgumentException("账单 JSON 解析失败")) }
+            .getOrElse { return Result.failure(EcardBillFormatException("账单 JSON 解析失败")) }
         val billArray = root["bill"]?.let { runCatching { it.jsonArray }.getOrNull() }
-            ?: return Result.failure(IllegalArgumentException("账单响应缺少 bill 字段"))
+            ?: return Result.failure(EcardBillFormatException("账单响应缺少 bill 字段"))
 
-        val items = billArray.mapNotNull { element ->
-            val obj = element as? JsonObject ?: return@mapNotNull null
-            val amountRaw = obj.stringField("consumeAmount") ?: return@mapNotNull null
-            val amountFen = EcardBalanceHtmlParser.parseYuanToFen(amountRaw) ?: return@mapNotNull null
+        // A known count requires every server row to have a valid amount; silently
+        // dropping a broken row would turn corrupt data into false zero/partial totals.
+        val items = billArray.map { element ->
+            val obj = element as? JsonObject
+                ?: return Result.failure(EcardBillFormatException("账单记录格式异常"))
+            val amountRaw = obj.stringField("consumeAmount")
+                ?: return Result.failure(EcardBillFormatException("账单缺少金额"))
+            val amountFen = EcardBalanceHtmlParser.parseYuanToFen(amountRaw)
+                ?: return Result.failure(EcardBillFormatException("账单金额格式异常"))
             EcardTransaction(
                 area = obj.stringField("area").orEmpty().trim(),
                 clientNo = obj.stringField("clientNo").orEmpty().trim(),

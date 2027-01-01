@@ -1,6 +1,6 @@
 package edu.swun.aci.app.ui.app
 
-import kotlin.math.max
+import kotlin.math.abs
 
 /** 二级页逻辑方向：前进从右侧进入，返回从左侧进入、当前页向右退出（镜像）。 */
 enum class SecondaryNavDirection { FORWARD, BACKWARD }
@@ -50,12 +50,21 @@ data class SecondaryScene(
  */
 class SecondaryNavModel(
     /** 系统开启「移除 / 减弱动画」时为真：所有切换直接落位，不跑轨道。 */
-    var reducedMotion: Boolean = false,
+    reducedMotion: Boolean = false,
 ) {
 
     private val stack = mutableListOf<SecondaryPage>()
     private var transition: Transition? = null
     private var gesture: Gesture? = null
+
+    var reducedMotion: Boolean = reducedMotion
+        set(value) {
+            field = value
+            if (value) {
+                transition = null
+                gesture = null
+            }
+        }
 
     /** 当前导航栈的只读快照（从底到顶）。 */
     val stackSnapshot: List<SecondaryPage>
@@ -83,8 +92,9 @@ class SecondaryNavModel(
      */
     private data class Gesture(
         val progress: Float,
-        val eventOrigin: Float = 0f,
-        val progressOrigin: Float = 0f,
+        val eventOrigin: Float,
+        val progressOrigin: Float,
+        val pagesAtTakeover: List<SecondaryPageVisual>,
     )
 
     /**
@@ -161,7 +171,8 @@ class SecondaryNavModel(
 
     /** 预测性返回手势进行中：进度 0..1 直接驱动当前页与下方父页的联动画面。 */
     fun drag(progress: Float) {
-        if (stack.isEmpty() || reducedMotion) return
+        val top = target ?: return
+        if (reducedMotion || !progress.isFinite()) return
         val event = progress.coerceIn(0f, 1f)
         val active = gesture
         if (active != null) {
@@ -169,91 +180,59 @@ class SecondaryNavModel(
             gesture = active.copy(progress = mapped)
             return
         }
-        val disrupted = transition
-        val top = target
-        val currentTop = if (disrupted != null && top != null) {
-            scene().pages.firstOrNull { it.frame == top }
-        } else {
-            null
+
+        // Keep the exact painter order AND offset of every visible page, not just the top one.
+        // A child may still be moving out above its parent when a second back gesture starts.
+        val interrupted = transition != null
+        val atTakeover = currentPages().toMutableList()
+        val parent = parentFrame()
+        if (parent != null && atTakeover.none { it.frame == parent }) {
+            atTakeover.add(0, SecondaryPageVisual(parent, -1f, 1f))
         }
+        val base = atTakeover.first { it.frame == top }.offsetFraction.coerceIn(0f, 1f)
         transition = null
-        gesture = if (currentTop != null && currentTop.offsetFraction > 0f) {
-            val base = currentTop.offsetFraction.coerceIn(0f, 1f)
-            Gesture(progress = base, eventOrigin = event, progressOrigin = base)
-        } else {
-            Gesture(progress = event)
-        }
+        gesture = if (interrupted) Gesture(base, event, base, atTakeover)
+        else Gesture(event, 0f, 0f, atTakeover)
     }
 
-    /** 手势被系统取消：从当前进度按与退场同源的比例时长平滑回到全屏。 */
-    fun cancelDrag() {
-        val active = gesture ?: return
-        gesture = null
-        if (reducedMotion) return
-        val top = target ?: return
+    private fun gesturePages(active: Gesture): List<SecondaryPageVisual> {
+        val top = target
         val parent = parentFrame()
-        val p = active.progress
-        if (p <= 0f) {
-            transition = null
-            return
-        }
-        val tracks = mutableListOf<Track>()
-        if (parent != null) {
-            tracks += Track(
-                frame = parent,
-                from = SecondaryPageVisual(parent, -(1f - p), 1f),
-                to = SecondaryPageVisual(parent, -1f, 1f),
-            )
-        }
-        tracks += Track(
-            frame = top,
-            from = SecondaryPageVisual(top, p, 1f),
-            to = SecondaryPageVisual(top, 0f, 1f),
-        )
-        startTransition(tracks, max(1f, exitMs * p))
-    }
-
-    /**
-     * 手势松手提交：弹掉栈顶，当前页从手势进度继续向右退出；
-     * 下方父页若存在，从手势期间已经露出的位置继续回到正中（不跳回起点）。
-     */
-    fun commitDrag() {
-        val active = gesture ?: return
-        gesture = null
-        if (stack.isEmpty()) return
-        val top = target ?: return
-        val parent = parentFrame()
-        val p = active.progress
-        if (reducedMotion) {
-            stack.removeAt(stack.lastIndex)
-            transition = null
-            return
-        }
-        stack.removeAt(stack.lastIndex)
-        if (p >= 1f) {
-            transition = null
-            return
-        }
-        val tracks = mutableListOf<Track>()
-        val newTarget = target
-        if (newTarget != null) {
-            val start = if (parent != null && newTarget == parent) {
-                SecondaryPageVisual(newTarget, -(1f - p), 1f)
-            } else {
-                SecondaryPageVisual(newTarget, -1f, 1f)
+        val forward = active.progress >= active.progressOrigin
+        val distance = if (forward) 1f - active.progressOrigin else active.progressOrigin
+        val fraction = if (distance == 0f) 0f else abs(active.progress - active.progressOrigin) / distance
+        return active.pagesAtTakeover.map { page ->
+            val end = when (page.frame) {
+                top -> if (forward) 1f else 0f
+                parent -> if (forward) 0f else -1f
+                else -> if (page.offsetFraction < 0f) -1f else 1f
             }
-            tracks += Track(
-                frame = newTarget,
-                from = start,
-                to = SecondaryPageVisual(newTarget, 0f, 1f),
-            )
+            page.copy(offsetFraction = lerp(page.offsetFraction, end, fraction))
         }
-        tracks += Track(
-            frame = top,
-            from = SecondaryPageVisual(top, p, 1f),
-            to = SecondaryPageVisual(top, 1f, 1f),
-        )
-        startTransition(tracks, exitMs.toFloat())
+    }
+
+    fun cancelDrag() = finishDrag(commit = false)
+
+    fun commitDrag() = finishDrag(commit = true)
+
+    private fun finishDrag(commit: Boolean) {
+        val active = gesture ?: return
+        val previous = gesturePages(active)
+        val top = target ?: return
+        val parent = parentFrame()
+        gesture = null
+        if (commit) stack.removeAt(stack.lastIndex)
+        val tracks = previous.map { page ->
+            val end = when (page.frame) {
+                top -> if (commit) 1f else 0f
+                parent -> if (commit) 0f else -1f
+                else -> if (page.offsetFraction < 0f) -1f else 1f
+            }
+            Track(page.frame, page, page.copy(offsetFraction = end))
+        }
+        // Finishing the last 8% of a swipe must not occupy a whole 240ms transition.
+        val remaining = tracks.maxOf { abs(it.to.offsetFraction - it.from.offsetFraction) }.coerceAtMost(1f)
+        startTransition(tracks, exitMs * remaining)
     }
 
     /**
@@ -288,21 +267,7 @@ class SecondaryNavModel(
     fun scene(): SecondaryScene {
         val active = gesture
         if (active != null) {
-            val top = target
-            if (top != null) {
-                val pages = mutableListOf<SecondaryPageVisual>()
-                val parent = parentFrame()
-                if (parent != null) {
-                    pages += SecondaryPageVisual(parent, -(1f - active.progress), 1f)
-                }
-                pages += SecondaryPageVisual(top, active.progress, 1f)
-                return SecondaryScene(
-                    target = top,
-                    pages = pages,
-                    animating = true,
-                    gestureActive = true,
-                )
-            }
+            return SecondaryScene(target, gesturePages(active), animating = true, gestureActive = true)
         }
         val running = transition
         if (running != null) {
@@ -381,13 +346,15 @@ class SecondaryNavModel(
                 to = SecondaryPageVisual(frame, 0f, 1f),
             )
         }
-        val tracks = mutableListOf<Track>()
-        if (direction == SecondaryNavDirection.BACKWARD) {
-            if (targetTrack != null) tracks += targetTrack
-            tracks += outgoing
+        val tracks = if (targetTrack != null && targetTrack.frame in previousByFrame) {
+            // A re-entering visible page is not a new layer: changing its painter order at
+            // the retarget instant would swap page pixels throughout the overlap.
+            val byFrame = (outgoing + targetTrack).associateBy { it.frame }
+            previous.map { byFrame.getValue(it.frame) }
+        } else if (direction == SecondaryNavDirection.BACKWARD) {
+            listOfNotNull(targetTrack) + outgoing
         } else {
-            tracks += outgoing
-            if (targetTrack != null) tracks += targetTrack
+            outgoing + listOfNotNull(targetTrack)
         }
         startTransition(
             tracks,

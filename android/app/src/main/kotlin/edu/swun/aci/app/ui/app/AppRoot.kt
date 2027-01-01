@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +66,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +103,7 @@ import edu.swun.aci.app.ui.campus.rooms.EmptyRoomsPage
 import edu.swun.aci.app.ui.campus.scores.ScoresScreen
 import edu.swun.aci.app.ui.clockin.lateCheckInSheetRequest
 import edu.swun.aci.campus.Readout
+import edu.swun.aci.campus.calendar.CalendarScheduleTarget
 import edu.swun.aci.campus.ReadoutReason
 import edu.swun.aci.campus.rooms.EmptyRoomBoard
 import edu.swun.aci.campus.rooms.EmptyRoomQuery
@@ -212,6 +217,8 @@ interface AppActions {
     fun onOpenJwc()
     fun onSelectTab(tab: MainTab)
     fun onWeekChange(week: Int)
+    /** 校历跨页跳转保留学期和周次，不可退化为当前学期的同一周。 */
+    fun onOpenCalendarScheduleTarget(target: CalendarScheduleTarget) {}
 
     /** 课表顶栏一键开关「隐藏非本周课程」（与「课表配置」共用同一份偏好）。 */
     fun onToggleHideNonCurrentWeek() {}
@@ -395,14 +402,17 @@ fun AppRoot(
     scoreReminderTermId: String = "",
     /** 登录事务真正提交成功的次数；空教室「去验证」等它变化来判断验证是否完成。 */
     loginCommittedCount: Int = 0,
+    calendarToday: java.time.LocalDate = java.time.LocalDate.now(),
+    rootResetEpoch: Int = 0,
 ) {
     // 「我的」二级页的唯一导航句柄：栈、预测性返回手势与转场全在 SecondaryNavigator 内部，
     // 这里只做动作分发（open / push / clear），不再手动同步目标帧或清理退场。
-    val meNav = rememberSecondaryNavigator()
+    val meNav = rememberSecondaryNavigator(root = tab, pending = pendingSub, replaceRestoredRoot = rootResetEpoch != 0)
+    var observedRootResetEpoch by remember { mutableIntStateOf(rootResetEpoch) }
     // 空教室 / 成绩 / 校历（#351 / #353 / #354）与「我的」二级页共用同一个导航句柄，
     // 入口只交出要打开的页；转场、预测性返回与栈都留在 SecondaryNavigator 里。
-    val scoresOpen = meNav.scene.target?.page == SecondaryPage.Campus.SCORES
-    val ecardOpen = meNav.scene.target?.page == SecondaryPage.Campus.ECARD
+    val scoresOpen = meNav.target?.page == SecondaryPage.Campus.SCORES
+    val ecardOpen = meNav.target?.page == SecondaryPage.Campus.ECARD
     // 一卡通付款码翻面与卡面选择状态由根部统一持有：返回手势先关选卡面页/翻回正面，离开一卡通页自动复位。
     var ecardPaymentCodeFlipped by remember { mutableStateOf(false) }
     var ecardFacePickerOpen by remember { mutableStateOf(false) }
@@ -471,9 +481,6 @@ fun AppRoot(
         if (tab != MainTab.ME) {
             meWidgetSheetOpen = false
             meWidgetPreview = null
-            // 切走三页主壳上的「我的」/ 课表时把二级页栈一起清掉，避免值守页或校园页
-            // 盖在新标签上；校园页从首页 / 课表打开时本就不在这里触发（标签没变）。
-            meNav.clear()
             pickupCodeOpen = false
             pickupOfficialOpen = false
             pendingPickupShare = null
@@ -520,10 +527,12 @@ fun AppRoot(
         splashVisible -> LoginReveal.Hidden
         else -> LoginReveal.Normal
     }
-    LaunchedEffect(pendingSub) {
-        val sub = pendingSub ?: return@LaunchedEffect
-        meNav.open(sub)
-        onPendingSubConsumed()
+    LaunchedEffect(tab, pendingSub, rootResetEpoch) {
+        // Switching a root tab (in either direction) retires its old secondary stack.
+        // A notification's destination must be opened after that retirement, not raced by it.
+        val replace = observedRootResetEpoch != rootResetEpoch
+        observedRootResetEpoch = rootResetEpoch
+        if (meNav.reconcileRoot(tab, pendingSub, forceReplace = replace)) onPendingSubConsumed()
     }
     val popups = remember { popupController ?: PopupController() }
     val snackbars = remember { snackbarController ?: SnackbarController() }
@@ -847,7 +856,10 @@ fun AppRoot(
                         // 液态玻璃底栏压在内容上：内容层登记为折射源，滚动内容从玻璃下穿过。
                         // 冷启动盖在首页上时这一层已经在画，淡出时不再补位移，折射源不用重挂。
                         val contentBackdrop = rememberLayerBackdrop()
-                        Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .then(if (meNav.target != null) Modifier.clearAndSetSemantics {} else Modifier),
+                        ) {
                             Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
                             val reducedMotion = rememberReducedMotion()
                             TopTabHost(tab = tab, reducedMotion = reducedMotion) { currentTab ->
@@ -997,7 +1009,8 @@ fun AppRoot(
                 // 「我的」子页与首页 / 课表触发的校园只读页共用同一宿主，方向与动画不在入口判断。
                 // 与旧壳一致：未验证登录时不露出任何二级页（退出登录 / 登录门接管立即隐藏）。
                 if (state.loggedIn) {
-                    SecondaryPageHost(meNav, Modifier.fillMaxSize()) { page, backLabel, onBack ->
+                    OwnedSecondaryPageHost(meNav, Modifier.fillMaxSize()) { page, backLabel, routes ->
+                        val onBack = routes::back
                         when (page) {
                             is SecondaryPage.Me -> MeSubPage(
                                 sub = page.sub,
@@ -1006,11 +1019,8 @@ fun AppRoot(
                             ) {
                                 meSubContent(
                                     page.sub,
-                                    { next -> meNav.push(next) },
-                                    {
-                                        meNav.clear()
-                                        actions.onSelectTab(MainTab.HOME)
-                                    },
+                                    routes::push,
+                                    { routes.closeAllThen { actions.onSelectTab(MainTab.HOME) } },
                                 )
                             }
                             is SecondaryPage.Campus -> when (page) {
@@ -1019,6 +1029,7 @@ fun AppRoot(
                                         load = roomsLoader,
                                         onBack = onBack,
                                         snackbars = snackbars,
+                                        backLabel = backLabel,
                                         onVerify = {
                                             val committedBefore = latestLoginCommitted.value
                                             actions.onOpenLogin()
@@ -1107,77 +1118,14 @@ fun AppRoot(
                                         onBack = onBack,
                                     )
                                 }
-                                SecondaryPage.Campus.EXAMS -> {
-                                    var examTerms by remember { mutableStateOf<List<String>>(emptyList()) }
-                                    var selectedExamTermId by remember { mutableStateOf("") }
-                                    var examState by remember {
-                                        mutableStateOf<edu.swun.aci.app.ui.campus.exams.ExamScreenState>(
-                                            edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loading,
-                                        )
-                                    }
-                                    var examReloadTick by remember { mutableStateOf(0) }
-                                    LaunchedEffect(scoreTermsLoader, state.termBrowser.activeTermId) {
-                                        val loaded = if (scoreTermsLoader != null) {
-                                            try {
-                                                scoreTermsLoader().map { it.id }
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (_: Exception) {
-                                                emptyList()
-                                            }
-                                        } else {
-                                            emptyList()
-                                        }
-                                        val active = state.termBrowser.activeTermId.trim()
-                                        val merged = buildList {
-                                            if (active.isNotEmpty()) add(active)
-                                            loaded.forEach { if (it.isNotBlank() && it !in this) add(it) }
-                                        }
-                                        val filtered = edu.swun.aci.signer.filterTermsByAdmissionYear(
-                                            terms = merged,
-                                            admissionYear = null,
-                                            fallbackUsername = state.username,
-                                        )
-                                        examTerms = filtered
-                                        if (selectedExamTermId.isBlank() || selectedExamTermId !in filtered) {
-                                            selectedExamTermId = filtered.firstOrNull().orEmpty()
-                                        }
-                                    }
-                                    LaunchedEffect(selectedExamTermId, examReloadTick, examsLoader) {
-                                        val termId = selectedExamTermId
-                                        if (termId.isBlank()) {
-                                            examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loaded(
-                                                edu.swun.aci.campus.exams.ExamFetch.NoData,
-                                            )
-                                            return@LaunchedEffect
-                                        }
-                                        examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loading
-                                        val loader = examsLoader
-                                        examState = edu.swun.aci.app.ui.campus.exams.ExamScreenState.Loaded(
-                                            if (loader != null) {
-                                                try {
-                                                    loader(termId)
-                                                } catch (cancelled: CancellationException) {
-                                                    throw cancelled
-                                                } catch (e: Exception) {
-                                                    edu.swun.aci.campus.exams.ExamFetch.TransportFailed(
-                                                        e.message ?: "获取考试安排失败",
-                                                    )
-                                                }
-                                            } else {
-                                                edu.swun.aci.campus.exams.ExamFetch.NoData
-                                            },
-                                        )
-                                    }
-                                    edu.swun.aci.app.ui.campus.exams.ExamScheduleScreen(
-                                        terms = examTerms,
-                                        selectedTermId = selectedExamTermId,
-                                        state = examState,
-                                        onSelectTerm = { selectedExamTermId = it },
-                                        onRetry = { examReloadTick++ },
-                                        onBack = onBack,
-                                    )
-                                }
+                                SecondaryPage.Campus.EXAMS -> ExamRoute(
+                                    activeTermId = state.termBrowser.activeTermId,
+                                    username = state.username,
+                                    loginCommittedCount = loginCommittedCount,
+                                    termsLoader = scoreTermsLoader,
+                                    examsLoader = examsLoader,
+                                    onBack = onBack,
+                                )
                                 SecondaryPage.Campus.ECARD ->
                                     if (ecardFacePickerOpen) {
                                         edu.swun.aci.app.ui.campus.ecard.EcardFacePickerScreen(
@@ -1203,15 +1151,15 @@ fun AppRoot(
                                         )
                                     }
                                 SecondaryPage.Campus.CALENDAR -> CalendarScreen(
-                                    today = java.time.LocalDate.now(),
+                                    today = calendarToday,
                                     build = calendarBuild,
                                     buildAsync = calendarBuildAsync,
                                     reloadSignal = calendarReloadSignal,
                                     onBack = onBack,
                                     onGoToSchedule = { target ->
-                                        onBack()
-                                        actions.onWeekChange(target.week)
-                                        actions.onSelectTab(MainTab.SCHEDULE)
+                                        if (target.termId.isNotBlank()) {
+                                            routes.backThen { actions.onOpenCalendarScheduleTarget(target) }
+                                        }
                                     },
                                     onAction = { kind ->
                                         when (kind) {
@@ -1502,15 +1450,15 @@ internal fun BottomBar(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentReducedMotion by rememberUpdatedState(reducedMotion)
     // 外部切页（首页点「全部」、返回键等）或当前态漂移时也要把药丸拉回合法整数位
-    LaunchedEffect(selected) {
+    LaunchedEffect(selected, reducedMotion) {
         val want = selected.ordinal.toFloat()
-        if (nav.target != want || nav.drag || kotlin.math.abs(nav.v - want) > NavMotionTokens.PillSettlePosition) {
+        if (reducedMotion) nav.jumpTo(want)
+        else if (nav.target != want || nav.drag || kotlin.math.abs(nav.v - want) > NavMotionTokens.PillSettlePosition) {
             nav.releaseTo(want)
-            if (reducedMotion) nav.jumpTo(want)
         }
     }
     // 一次 kick 跑一段 60fps 物理，静止后自己停，不常驻 rAF
-    LaunchedEffect(nav.kick) { runPillFrames(nav) }
+    LaunchedEffect(nav.kick, reducedMotion) { if (!reducedMotion) runPillFrames(nav) }
 
     Box(
         modifier = modifier
@@ -1528,17 +1476,54 @@ internal fun BottomBar(
             val insetTop = with(density) { 1.dp.toPx() }
             val pillH = with(density) { 56.dp.toPx() }
             val pillTop = with(density) { 4.dp.toPx() }
-            val v = nav.v
-            val press = nav.press
 
             // .gwrap：整条按press微放大
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val k = 1f + 0.015f * press
+                        val k = 1f + 0.015f * nav.press
                         scaleX = k
                         scaleY = k
+                    }
+                    // The decorative pill must never shield a different real tab from a quick tap.
+                    // A parent drag detector observes the same three selectable children.
+                    .pointerInput(tabPx) {
+                        try {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    nav.pressTarget = if (currentReducedMotion) 0f else 1f
+                                    nav.grab(nav.v)
+                                    nav.kick++
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val next = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
+                                    val speed = pillDragVelocity(next - nav.v, change.uptimeMillis - change.previousUptimeMillis)
+                                    nav.dragTo(next, speed)
+                                },
+                                onDragEnd = {
+                                    nav.finishDrag()?.let { destination ->
+                                        if (currentReducedMotion) nav.jumpTo(destination.ordinal.toFloat())
+                                        currentOnSelect(destination)
+                                    }
+                                },
+                                onDragCancel = {
+                                    if (nav.drag) {
+                                        val target = currentSelected.ordinal.toFloat()
+                                        nav.releaseTo(target)
+                                        if (currentReducedMotion) nav.jumpTo(target)
+                                    }
+                                },
+                            )
+                        } finally {
+                            // 手势协程被取消（重组、多指中断、移出等）时，无条件复位拖拽态并吸附回当前 Tab
+                            if (nav.drag) {
+                                val target = currentSelected.ordinal.toFloat()
+                                nav.releaseTo(target)
+                                if (currentReducedMotion) nav.jumpTo(target)
+                            }
+                        }
                     },
             ) {
                 // .gbar 玻璃底板
@@ -1562,6 +1547,7 @@ internal fun BottomBar(
                                             1f to Color.Transparent,
                                         ),
                                     )
+                                    drawDockTextSubstrate(glass.dockTextScrim)
                                     drawRect(
                                         Brush.verticalGradient(
                                             listOf(glass.liquidGlint, Color.Transparent),
@@ -1607,7 +1593,8 @@ internal fun BottomBar(
                                         0.88f to glass.barVeil,
                                         1f to Color.Transparent,
                                     ),
-                                ),
+                                )
+                                .drawBehind { drawDockTextSubstrate(glass.dockTextScrim) },
                         )
                         Box(
                             Modifier
@@ -1626,8 +1613,9 @@ internal fun BottomBar(
 
                 // .ghl 跟随药丸的按压高光
                 Canvas(Modifier.fillMaxSize()) {
+                    val press = nav.press
                     if (press > 0.01f) {
-                        val cx = 4.dp.toPx() + v * tabPx + tabPx / 2f
+                        val cx = 4.dp.toPx() + nav.v * tabPx + tabPx / 2f
                         val cy = 32.dp.toPx()
                         val r = 140.dp.toPx()
                         withTransform({ scale(1f, 56f / 140f, pivot = Offset(cx, cy)) }) {
@@ -1655,9 +1643,12 @@ internal fun BottomBar(
                 NavRow(
                     modifier = Modifier.fillMaxSize().padding(4.dp),
                     tint = false,
+                    selected = selected,
                     onPressChange = { pressed ->
-                        nav.pressTarget = if (pressed) 1f else 0f
-                        nav.kick++
+                        if (!currentReducedMotion && !nav.drag) {
+                            nav.pressTarget = if (pressed) 1f else 0f
+                            nav.kick++
+                        }
                     },
                     onSelect = { tab ->
                         val want = tab.ordinal.toFloat()
@@ -1683,7 +1674,7 @@ internal fun BottomBar(
                         .width(tabW)
                         .height(56.dp)
                         .graphicsLayer {
-                            val seg = nav.vel / 60f
+                            val seg = if (reducedMotion) 0f else nav.vel / 60f
                             val sq = (seg * 0.075f).coerceIn(-0.2f, 0.2f)
                             scaleX = (1f + 0.08f * nav.press) / (1f - sq)
                             scaleY = (1f + 0.08f * nav.press) *
@@ -1704,6 +1695,7 @@ internal fun BottomBar(
                                         shadow = { Shadow(alpha = 0.12f) },
                                         onDrawSurface = {
                                             drawRect(glass.liquidPillFill)
+                                            drawDockTextSubstrate(glass.dockTextScrim)
                                             drawInsetHighlight(
                                                 insetTop,
                                                 top = glass.pillInsetTop,
@@ -1732,6 +1724,7 @@ internal fun BottomBar(
                                     )
                                     .border(1.dp, glass.pillEdge, shape)
                                     .drawBehind {
+                                        drawDockTextSubstrate(glass.dockTextScrim)
                                         drawInsetHighlight(
                                             insetTop,
                                             top = glass.pillInsetTop,
@@ -1739,42 +1732,7 @@ internal fun BottomBar(
                                         )
                                     }
                             },
-                        )
-                        .pointerInput(tabPx) {
-                            try {
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        nav.pressTarget = 1f
-                                        nav.grab(nav.v)
-                                        nav.kick++
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val next = (nav.v + dragAmount / tabPx).coerceIn(0f, 2f)
-                                        nav.dragTo(next, dragAmount / tabPx * 60f)
-                                    },
-                                    onDragEnd = {
-                                        val idx = nav.v.roundToInt().coerceIn(0, 2)
-                                        val target = idx.toFloat()
-                                        nav.releaseTo(target)
-                                        if (currentReducedMotion) nav.jumpTo(target)
-                                        currentOnSelect(MainTab.entries[idx])
-                                    },
-                                    onDragCancel = {
-                                        val target = currentSelected.ordinal.toFloat()
-                                        nav.releaseTo(target)
-                                        if (currentReducedMotion) nav.jumpTo(target)
-                                    },
-                                )
-                            } finally {
-                                // 手势协程被取消（重组、多指中断、移出等）时，无条件复位拖拽态并吸附回当前 Tab
-                                if (nav.drag) {
-                                    val target = currentSelected.ordinal.toFloat()
-                                    nav.releaseTo(target)
-                                    if (currentReducedMotion) nav.jumpTo(target)
-                                }
-                            }
-                        },
+                        ),
                 )
 
                 // 上层 tint：同一份内容，被药丸的圆角矩形裁出来再叠药丸的形变
@@ -1785,7 +1743,7 @@ internal fun BottomBar(
                             // 原型 transform-origin: (药丸中心, 32px)，缩放跟着药丸走
                             val cx = 4.dp.toPx() + nav.v * tabPx + tabPx / 2f
                             transformOrigin = TransformOrigin(cx / barPx, 0.5f)
-                            val seg = nav.vel / 60f
+                            val seg = if (reducedMotion) 0f else nav.vel / 60f
                             val sq = (seg * 0.075f).coerceIn(-0.2f, 0.2f)
                             scaleX = (1f + 0.08f * nav.press) / (1f - sq)
                             scaleY = (1f + 0.08f * nav.press) *
@@ -1847,6 +1805,7 @@ internal class PillNavState(initial: Float) {
 
     /** 减弱动画：直接落到目标，不播任何弹簧帧。 */
     fun jumpTo(value: Float) {
+        press = 0f
         pressTarget = 0f
         spring.release(value)
         spring.snap()
@@ -1861,9 +1820,19 @@ internal class PillNavState(initial: Float) {
     }
 
     fun dragTo(position: Float, velocityPerSecond: Float) {
+        // A newer tab or motion setting may have already ended this pointer's ownership.
+        if (!drag) return
         spring.dragTo(position, velocityPerSecond)
         v = position
         vel = velocityPerSecond
+    }
+
+    /** Only an owned drag may commit selection; a cancelled pointer's late UP does nothing. */
+    fun finishDrag(): MainTab? {
+        if (!drag) return null
+        val destination = MainTab.entries[v.roundToInt().coerceIn(0, MainTab.entries.lastIndex)]
+        releaseTo(destination.ordinal.toFloat())
+        return destination
     }
 
     /** 一帧：低过冲弹簧 + 按压缓动（原型 `s.press += (pressT-press)*.25` 是 60fps 口径）。 */
@@ -1908,16 +1877,27 @@ private suspend fun runPillFrames(nav: PillNavState) {
     }
 }
 
-/** 三个 tab 的一行；[tint] = true 时整行画成品牌蓝（会被上层裁切，只留药丸底下那段）。 */
+/** Keep the whole label band legible on either sampled glass path; leave refraction at the rim. */
+private fun DrawScope.drawDockTextSubstrate(scrim: Color) {
+    drawRect(Brush.verticalGradient(
+        0f to Color.Transparent,
+        .18f to scrim,
+        .82f to scrim,
+        1f to Color.Transparent,
+    ))
+}
+
+/** 三个 tab 的一行；染色镜像只负责绘制，不暴露第二套按钮或读屏节点。 */
 @Composable
 private fun NavRow(
     modifier: Modifier,
     tint: Boolean,
     clickable: Boolean = true,
+    selected: MainTab? = null,
     onPressChange: ((Boolean) -> Unit)? = null,
     onSelect: (MainTab) -> Unit,
 ) {
-    Row(modifier) {
+    Row(modifier.then(if (clickable) Modifier.selectableGroup() else Modifier.clearAndSetSemantics {})) {
         MainTab.entries.forEach { t ->
             val interaction = remember { MutableInteractionSource() }
             // 原型 `pointerdown` 挂在整条 nav 上：点格子也会让整条微微放大 + 高光升起，
@@ -1932,9 +1912,11 @@ private fun NavRow(
                     .fillMaxSize()
                     .then(
                         if (clickable) {
-                            Modifier.clickable(
+                            Modifier.selectable(
+                                selected = t == selected,
                                 interactionSource = interaction,
                                 indication = null,
+                                role = Role.Tab,
                             ) { onSelect(t) }
                         } else Modifier,
                     ),
@@ -1945,7 +1927,7 @@ private fun NavRow(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         t.label,
-                        color = if (tint) AppColors.NavActive else AppColors.NavIdle,
+                        color = if (tint) AppColors.PrimaryInk else AppColors.NavIdle,
                         fontSize = 12.sp,
                         fontWeight = if (tint) FontWeight.SemiBold else FontWeight.Medium,
                     )
@@ -1973,7 +1955,7 @@ internal fun AppPopupHost(
 
 @Composable
 private fun NavIcon(tab: MainTab, active: Boolean) {
-    val color = if (active) AppColors.NavActive else AppColors.NavIdle
+    val color = if (active) AppColors.PrimaryInk else AppColors.NavIdle
     Canvas(Modifier.size(21.dp)) {
         val k = size.width / 24f
         val sw = 1.7.dp.toPx() / k

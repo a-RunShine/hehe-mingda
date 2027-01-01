@@ -166,9 +166,15 @@ fun interface CalendarCourseSource {
 
     fun coursesOn(date: LocalDate, week: Int): List<CalendarCourse>
 
+    /** True only when this source can answer the requested term. */
+    fun hasScheduleForTerm(termId: String): Boolean = true
+
     companion object {
-        /** 没有课表时的空来源：有课日判定会得到「没课」，而不是编造课程。 */
-        val NONE: CalendarCourseSource = CalendarCourseSource { _, _ -> emptyList() }
+        /** No schedule has been obtained; an empty result is not evidence of no classes. */
+        val NONE: CalendarCourseSource = object : CalendarCourseSource {
+            override fun coursesOn(date: LocalDate, week: Int): List<CalendarCourse> = emptyList()
+            override fun hasScheduleForTerm(termId: String): Boolean = false
+        }
     }
 }
 
@@ -301,6 +307,8 @@ data class CalendarDayDetail(
     val daysToBreak: Int?,
     /** 有周次时才给「去课表查看第 X 周」。 */
     val scheduleTarget: CalendarScheduleTarget?,
+    /** False when the selected teaching day's timetable is unavailable or belongs to another term. */
+    val coursesKnown: Boolean = true,
 )
 
 /** 月历整卡。 */

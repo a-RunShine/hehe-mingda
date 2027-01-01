@@ -38,6 +38,9 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +103,7 @@ fun SecondaryTopBar(
                     .clickable(
                         interactionSource = backInteraction,
                         indication = null,
+                        role = Role.Button,
                         onClick = onBack,
                     )
                     .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -167,18 +171,17 @@ fun FlowTopBar(onBack: (() -> Unit)?) {
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .padding(start = 8.dp),
+            .padding(start = 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (onBack != null) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onBack,
-                    ),
+                    // 40dp + 8dp 起点改为 48dp + 4dp，视觉折角中心仍在 x=28dp。
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onBack)
+                    .semantics { contentDescription = "返回" },
                 contentAlignment = Alignment.Center,
             ) { ChevronBack() }
         }

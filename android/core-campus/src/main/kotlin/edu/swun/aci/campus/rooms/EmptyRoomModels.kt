@@ -94,6 +94,8 @@ data class EmptyRoomBoard(
     val buildings: List<EmptyRoomBuilding>,
 ) {
 
+    fun matches(query: EmptyRoomQuery): Boolean = campus == query.campus && date == query.date && slot == query.slot
+
     val roomCount: Int get() = buildings.sumOf { it.roomCount }
 
     val isEmpty: Boolean get() = roomCount == 0

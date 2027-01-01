@@ -1,5 +1,7 @@
 package edu.swun.aci.app.ui.app
 
+import androidx.compose.runtime.key
+
 import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import edu.swun.aci.app.ui.app.motion.reflowSize
 import androidx.compose.animation.Crossfade
@@ -17,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -70,13 +74,18 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -345,7 +354,7 @@ fun HomeScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp)) {
+        Column(Modifier.fillMaxWidth().reflowSize().padding(start = 22.dp, end = 22.dp, top = 20.dp)) {
             HomeGreetingRow(
                 state = state,
                 username = username,
@@ -591,7 +600,7 @@ private fun DutyHalf(
             DutyTone.WARN -> AppColors.WarnBg
             else -> Color.Transparent
         },
-        animationSpec = tween(durationMillis = 260),
+        animationSpec = tween(durationMillis = if (rememberReducedMotion()) 0 else 260),
         label = "duty-half-bg",
     )
     val interaction = remember { MutableInteractionSource() }
@@ -632,16 +641,26 @@ private fun DutyHalf(
             DutySwitch(checked = card.enabled, onCheckedChange = onToggle)
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            card.statusLabel,
-            color = statusInk,
-            fontSize = 20.sp,
-            lineHeight = 26.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = NoPadTextStyle,
-        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val statusStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold).merge(NoPadTextStyle)
+            val measurer = rememberTextMeasurer()
+            val fullWidth = with(LocalDensity.current) {
+                measurer.measure(card.statusLabel, style = statusStyle, maxLines = 1, softWrap = false)
+                    .size.width.toDp()
+            }
+            val shownStatus = if (card.actionId == HomeDutyBoard.ACTION_CLASSROOM_TOGGLE && fullWidth + 4.dp > maxWidth) {
+                "已关闭"
+            } else card.statusLabel
+            Text(
+                shownStatus,
+                color = statusInk,
+                style = statusStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = card.statusLabel },
+            )
+        }
         // 把剩余空间让给中间，底行因此始终贴在同一个位置。
         Spacer(Modifier.weight(1f))
         Text(
@@ -702,7 +721,7 @@ internal fun HomeSeatEntry(
                     .background(AppColors.Page).padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(summary.dateText, color = AppColors.Ink3, fontSize = 12.sp)
+                Text("${summary.dateText} · 本机回执", color = AppColors.Ink3, fontSize = 12.sp)
                 val item = summary.items.minByOrNull { when (it.tone) {
                     SeatHomeTone.LIVE -> 0
                     SeatHomeTone.ATTENTION -> 1
@@ -718,11 +737,11 @@ internal fun HomeSeatEntry(
                         SeatHomeTone.DONE -> AppColors.OkInk
                         SeatHomeTone.NEUTRAL -> AppColors.Ink2
                     }
-                    Text("已预约 ${item.timeRange}  ·  ${item.attendance}", color = statusInk,
+                    Text("${item.timeRange}  ·  ${item.attendance}", color = statusInk,
                         fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     if (item.instruction.isNotBlank()) Text(item.instruction,
                         color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-                    if (summary.items.size > 1) Text("另有 ${summary.items.size - 1} 个已订时段，点此查看",
+                    if (summary.items.size > 1) Text("另有 ${summary.items.size - 1} 个本机时段，点此核对",
                         color = AppColors.PrimaryInk, fontSize = 12.sp)
                 }
                 if (summary.issue != null) Row(verticalAlignment = Alignment.Top) {
@@ -979,38 +998,49 @@ private fun HomeGreetingRow(
             isFreshman = isFreshman,
         )
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (displayName == null) state.greeting else "${state.greeting}，$displayName",
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(greetingFocus)
-                .focusable(),
-            color = AppColors.Ink,
-            fontSize = 34.sp,
-            lineHeight = 38.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.7).sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (headline != null && warnings.display.mode != HomeWarningSlotMode.HIDDEN) {
-            Spacer(Modifier.width(10.dp))
-            HomeWarningSlot(
-                display = warnings.display,
-                fallbackFocus = greetingFocus,
-                onClickWithTrigger = { trigger ->
-                    if (warnings.display.mode == HomeWarningSlotMode.SINGLE) {
-                        // 单条：从提醒卡长出一张浮动卡片，卡里的「去处理」才是原来的动作。
-                        onOpenWarningCard(headline, trigger)
-                    } else {
-                        onOpenSheet()
-                    }
-                },
-            )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val hasWarning = headline != null && warnings.display.mode != HomeWarningSlotMode.HIDDEN
+        val measurer = rememberTextMeasurer()
+        val measuredGreeting = with(LocalDensity.current) {
+            measurer.measure(
+                state.greeting, style = HomeGreetingTitleStyle, maxLines = 1, softWrap = false,
+            ).size.width.toDp()
+        }
+        val compactLargeText = displayName != null && LocalDensity.current.fontScale >= 1.15f && maxWidth < 320.dp
+        val stackWarning = hasWarning && (compactLargeText || measuredGreeting + 168.dp > maxWidth)
+        val warningSlot: @Composable () -> Unit = {
+            if (headline != null && warnings.display.mode != HomeWarningSlotMode.HIDDEN) {
+                HomeWarningSlot(
+                    display = warnings.display,
+                    fallbackFocus = greetingFocus,
+                    onClickWithTrigger = { trigger ->
+                        if (warnings.display.mode == HomeWarningSlotMode.SINGLE) {
+                            onOpenWarningCard(headline, trigger)
+                        } else {
+                            onOpenSheet()
+                        }
+                    },
+                )
+            }
+        }
+        if (stackWarning) {
+            // Large system text on a compact display keeps the complete greeting.
+            Column {
+                HomeGreetingTitle(state.greeting, displayName, greetingFocus, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.weight(1f))
+                    warningSlot()
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HomeGreetingTitle(state.greeting, displayName, greetingFocus, Modifier.weight(1f))
+                if (hasWarning) {
+                    Spacer(Modifier.width(10.dp))
+                    warningSlot()
+                }
+            }
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -1038,6 +1068,51 @@ private fun HomeGreetingRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+private val HomeGreetingTitleStyle = TextStyle(
+    fontSize = 34.sp,
+    fontWeight = FontWeight.ExtraBold,
+    letterSpacing = (-0.7).sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
+
+@Composable
+private fun HomeGreetingTitle(
+    greeting: String,
+    displayName: String?,
+    focus: FocusRequester,
+    modifier: Modifier,
+) {
+    BoxWithConstraints(modifier.focusRequester(focus).focusable()) {
+        val fullGreeting = displayName?.let { "$greeting，$it" } ?: greeting
+        val measurer = rememberTextMeasurer()
+        val fits = with(LocalDensity.current) {
+            measurer.measure(fullGreeting, style = HomeGreetingTitleStyle, maxLines = 1, softWrap = false)
+                .size.width.toDp() + 1.dp <= maxWidth
+        }
+        Column {
+            Text(
+                if (fits) fullGreeting else greeting,
+                color = AppColors.Ink,
+                style = HomeGreetingTitleStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!fits && displayName != null) {
+                Text(
+                    displayName,
+                    color = AppColors.Ink3,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -1201,6 +1276,34 @@ private fun HomeWarningRow(entry: HomeWarningEntry, onClick: () -> Unit) {
 
 // 今日课表
 
+private val TodayTimelineInset = 16.dp
+private val TodayNodeWidth = 26.dp
+private val TodayLabelGutter = 2.dp
+private val TodaySectionStyle = TextStyle(
+    fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = MonoFont,
+    lineHeight = 21.sp, letterSpacing = (-0.01).em,
+)
+private val TodayClockStyle = TextStyle(
+    fontSize = 11.sp, fontFamily = MonoFont, lineHeight = 19.sp, letterSpacing = (-0.04).em,
+)
+
+@Composable
+private fun todayLabelWidth(courses: List<TodayCourse>): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val base = LocalTextStyle.current
+    return remember(courses, measurer, density, base) {
+        val sectionStyle = base.merge(TodaySectionStyle)
+        val clockStyle = base.merge(TodayClockStyle)
+        fun pixels(text: String, style: TextStyle) =
+            measurer.measure(text, style = style, softWrap = false, maxLines = 1).size.width
+        val widest = courses.maxOfOrNull {
+            maxOf(pixels("${it.startSection}-${it.endSection}", sectionStyle), pixels(it.startTime, clockStyle))
+        } ?: 0
+        maxOf(44.dp, with(density) { widest.toDp() } + TodayLabelGutter)
+    }
+}
+
 @Composable
 private fun TodaySection(
     state: HomeState,
@@ -1240,6 +1343,16 @@ private fun TodaySection(
         )
     }
 
+    val cachedNotice = state.honesty.todayCacheNotice
+    ReflowSlot(visible = cachedNotice != null, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            cachedNotice.orEmpty(),
+            color = AppColors.Ink3,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
+        )
+    }
+
     val emptyCopy = state.honesty.todayEmpty
     if (emptyCopy != null) {
         Column(
@@ -1269,10 +1382,9 @@ private fun TodaySection(
     }
 
     val nowSec by rememberSecondsOfDay()
-    // 圆点中心在内容区：16dp 内边距 + 44dp 时刻列 + 26dp 节点列的一半 = 73dp。
-    // 原型 .tl-rail 是 left 72px、宽 2px，中线也在 73px。竖线的上下端跟第一枚和最后一枚圆点的实测中心走。
+    val labelWidth = todayLabelWidth(state.todayCourses)
     var railTop by remember { mutableFloatStateOf(0f) }
-    val dotCenterY = remember { mutableStateMapOf<Int, Float>() }
+    val dotCenterY = remember(state.todayCourses) { mutableStateMapOf<Int, Float>() }
     Box(
         Modifier
             .fillMaxWidth()
@@ -1283,7 +1395,8 @@ private fun TodaySection(
             .drawBehind {
                 val ys = dotCenterY.entries.sortedBy { it.key }.map { it.value }
                 if (ys.size > 1) {
-                    val x = 73.dp.toPx()
+                    val start = (TodayTimelineInset + labelWidth + TodayNodeWidth / 2).toPx()
+                    val x = if (layoutDirection == LayoutDirection.Ltr) start else size.width - start
                     drawLine(
                         color = AppColors.TodayRail,
                         start = Offset(x, ys.first()),
@@ -1309,21 +1422,24 @@ private fun TodaySection(
                 dayOfYear = today.dayOfYear,
             )
         }
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(horizontal = TodayTimelineInset)) {
             state.todayCourses.forEachIndexed { index, course ->
-                TodayRow(
-                    course,
-                    nowSec,
-                    peek = peekSpec?.takeIf { it.courseIndex == index },
-                    onClick = { onOpenTodayCourse(course) },
-                    onNodeCenterInRoot = { rootY ->
-                        val local = rootY - railTop
-                        val prev = dotCenterY[index]
-                        if (prev == null || (prev - local).absoluteValue > 0.5f) {
-                            dotCenterY[index] = local
-                        }
-                    },
-                )
+                key(course) {
+                    TodayRow(
+                        course,
+                        nowSec,
+                        labelWidth,
+                        peek = peekSpec?.takeIf { it.courseIndex == index },
+                        onClick = { onOpenTodayCourse(course) },
+                        onNodeCenterInRoot = { rootY ->
+                            val local = rootY - railTop
+                            val prev = dotCenterY[index]
+                            if (prev == null || (prev - local).absoluteValue > 0.5f) {
+                                dotCenterY[index] = local
+                            }
+                        },
+                    )
+                }
                 if (index != state.todayCourses.lastIndex) Spacer(Modifier.height(13.dp))
             }
         }
@@ -1334,6 +1450,7 @@ private fun TodaySection(
 private fun TodayRow(
     course: TodayCourse,
     nowSec: Int,
+    labelWidth: Dp,
     peek: CoursePeekSpec? = null,
     onClick: () -> Unit,
     onNodeCenterInRoot: (Float) -> Unit,
@@ -1347,30 +1464,23 @@ private fun TodayRow(
     val interaction = remember { MutableInteractionSource() }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(44.dp).padding(end = 2.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.width(labelWidth).padding(end = TodayLabelGutter), horizontalAlignment = Alignment.End) {
             Text(
                 "${course.startSection}-${course.endSection}",
                 color = AppColors.Ink2,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = MonoFont,
-                lineHeight = 21.sp,
-                letterSpacing = (-0.01).em,
+                style = LocalTextStyle.current.merge(TodaySectionStyle),
                 maxLines = 1,
                 softWrap = false,
             )
             Text(
                 course.startTime,
                 color = AppColors.Ink4,
-                fontSize = 11.sp,
-                fontFamily = MonoFont,
-                lineHeight = 19.sp,
-                letterSpacing = (-0.04).em,
+                style = LocalTextStyle.current.merge(TodayClockStyle),
                 maxLines = 1,
                 softWrap = false,
             )
         }
-        Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(TodayNodeWidth), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .size(12.dp)

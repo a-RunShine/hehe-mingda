@@ -8,10 +8,10 @@ import edu.swun.aci.signer.session.RequestBody
 import edu.swun.aci.signer.session.SiteReadiness
 import edu.swun.aci.signer.session.SiteRequest
 import edu.swun.aci.signer.session.SiteResponse
-import java.time.LocalDate
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -28,13 +28,18 @@ class SessionEmptyRoomSource(
     private val session: CampusSession,
     private val scrub: (String) -> String,
     private val path: String = DEFAULT_PATH,
-    private val weekProvider: (LocalDate) -> Int = { 1 },
+    private val teachingDay: RoomTeachingDay? = null,
     private val campusCodeMap: Map<Campus, String> = DEFAULT_CAMPUS_CODES,
     private val showCount: Int = DEFAULT_SHOW_COUNT,
     private val maxPages: Int = DEFAULT_MAX_PAGES,
 ) : EmptyRoomSource {
 
     override suspend fun fetch(query: EmptyRoomQuery): EmptyRoomFetch {
+        if (showCount <= 0 || maxPages <= 0) return EmptyRoomFetch.Corrupt("空教室分页配置无效")
+        val campusId = campusCodeMap[query.campus]?.takeIf { it.isNotBlank() }
+            ?: return EmptyRoomFetch.Corrupt("缺少所选校区的查询配置")
+        val day = teachingDay ?: return EmptyRoomFetch.NotSynced
+        if (day.date != query.date) return EmptyRoomFetch.Corrupt("空教室查询日期与教学周不符")
         when (val readiness = session.ensure(CampusSite.JWXT)) {
             SiteReadiness.Ready -> Unit
             is SiteReadiness.NeedsHuman -> {
@@ -47,12 +52,10 @@ class SessionEmptyRoomSource(
             }
         }
 
-        val campusId = campusCodeMap[query.campus].orEmpty()
-        val week = weekProvider(query.date).coerceIn(1, 30)
-        val weekMask = (1L shl (week - 1)).toString()
+        val weekMask = (1L shl (day.week - 1)).toString()
         val dayOfWeek = query.date.dayOfWeek.value.toString()
         val slotMask = slotBitmask(query.slot).toString()
-        val (xnm, xqm) = academicYearAndTerm(query.date)
+        val (xnm, xqm) = day.term
 
         val allRecords = mutableListOf<EmptyRoomRecord>()
         var page = 1
@@ -80,12 +83,18 @@ class SessionEmptyRoomSource(
             when (val response = session.call(CampusSite.JWXT, request)) {
                 is SiteResponse.Ok -> {
                     val json = response.json
-                        ?: return EmptyRoomFetch.TransportFailed("空教室接口未返回 JSON 载荷")
+                        ?: return EmptyRoomFetch.Corrupt("空教室接口未返回 JSON 载荷")
                     val pageResult = parsePage(json)
+                        ?: return EmptyRoomFetch.Corrupt("空教室记录或分页字段不完整")
                     allRecords.addAll(pageResult.records)
-                    val reachedEnd = pageResult.records.size < showCount ||
-                        (pageResult.totalPage != null && page >= pageResult.totalPage)
-                    if (reachedEnd) break
+                    // A short intermediate page is legitimate when the server
+                    // explicitly reports more pages. Only infer EOF without metadata.
+                    val reachedEnd = pageResult.totalPage?.let { page >= it }
+                        ?: (pageResult.records.size < showCount)
+                    if (reachedEnd) return EmptyRoomFetch.Ok(allRecords)
+                    if (pageResult.records.isEmpty()) {
+                        return EmptyRoomFetch.Corrupt("空教室分页提前结束")
+                    }
                     page++
                 }
                 is SiteResponse.SessionExpired,
@@ -102,7 +111,7 @@ class SessionEmptyRoomSource(
                 )
             }
         }
-        return EmptyRoomFetch.Ok(allRecords)
+        return EmptyRoomFetch.Corrupt("空教室分页超过本次读取范围")
     }
 
     internal data class ParsedPage(
@@ -110,10 +119,13 @@ class SessionEmptyRoomSource(
         val totalPage: Int?,
     )
 
-    internal fun parsePage(json: JsonObject): ParsedPage {
-        val items = (json["items"] as? JsonArray) ?: JsonArray(emptyList())
-        val totalPage = (json["totalPage"] as? JsonPrimitive)?.intOrNull
-        val records = items.mapNotNull { elem -> parseRecord(elem) }
+    internal fun parsePage(json: JsonObject): ParsedPage? {
+        val items = json["items"] as? JsonArray ?: return null
+        val pageField = json["totalPage"]
+        val totalPage = if (pageField == null || pageField == JsonNull) null
+            else (pageField as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 } ?: return null
+        if (totalPage == 0 && items.isNotEmpty()) return null
+        val records = items.map { elem -> parseRecord(elem) ?: return null }
         return ParsedPage(records = records, totalPage = totalPage)
     }
 
@@ -167,17 +179,5 @@ class SessionEmptyRoomSource(
             return mask
         }
 
-        /**
-         * 学年学期编码：`xnm` 是学年起始年份，`xqm` 是学期（3 = 秋季，12 = 春季）。
-         *
-         * 8 月到次年 1 月都属于当年秋季学期（1 月是秋季期末），
-         * 2 月到 7 月属于上一年开学的春季学期。
-         */
-        internal fun academicYearAndTerm(date: LocalDate): Pair<String, String> =
-            when {
-                date.monthValue >= 8 -> date.year.toString() to "3"
-                date.monthValue == 1 -> (date.year - 1).toString() to "3"
-                else -> (date.year - 1).toString() to "12"
-            }
     }
 }

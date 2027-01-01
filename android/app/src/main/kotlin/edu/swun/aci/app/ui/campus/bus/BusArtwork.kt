@@ -119,7 +119,7 @@ fun BusTrack(
 
     val nightAlpha by animateFloatAsState(
         targetValue = if (ended) 1f else 0f,
-        animationSpec = tween(durationMillis = if (reducedMotion) 160 else 500),
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 500),
         label = "bus-night",
     )
 

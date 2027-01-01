@@ -1,5 +1,8 @@
 package edu.swun.aci.app.ui.seat
 
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -29,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.motion.ReflowSlot
+import edu.swun.aci.app.ui.app.motion.reflowSpec
+import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.app.ui.app.popup.DialogRequest
@@ -150,26 +157,7 @@ internal fun TomorrowPlanExperience(
             } else {
                 Column {
                     val displayed = if (editing) candidates else candidates.take(2)
-                    displayed.forEachIndexed { index, seat ->
-                        key(seat) {
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
-                                .heightIn(min = 48.dp).padding(horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
-                                    fontSize = 12.sp, color = AppColors.Ink2)
-                                Text(seat.display, Modifier.weight(1f), color = AppColors.Ink,
-                                    fontSize = 16.sp, fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal)
-                                LineSvgIcon(LineIcons.PIN, AppColors.Ink3, size = 16.dp)
-                            }
-                            if (editing) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                PlanTextAction("上移", { onMove(index, index - 1) }, enabled = ready && index > 0, spoken = "上移 ${seat.display}")
-                                PlanTextAction("下移", { onMove(index, index + 1) }, enabled = ready && index < candidates.lastIndex, spoken = "下移 ${seat.display}")
-                                PlanTextAction("移除", { onRemove(seat) }, enabled = ready && (!enabled || candidates.size > 1), spoken = "移除 ${seat.display}")
-                            }
-                            if (index != displayed.lastIndex) HorizontalDivider(color = AppColors.Line)
-                        }
-                    }
+                    RankedSeatStack(displayed, candidates.size, editing, reflow, ready, enabled, onLocate, onMove, onRemove)
                     if (editing) {
                         Text(if (enabled && candidates.size == 1) "暂停自动预约后才能移除最后一个座位。" else
                             "能坐全程的座位优先；时长相同时按这里的顺序选。", Modifier.padding(vertical = 4.dp),
@@ -255,6 +243,45 @@ private fun PlanWarning(text: String, modifier: Modifier = Modifier) {
         LineSvgIcon(PLAN_WARNING, AppColors.WarnInk, size = 16.dp)
         Spacer(Modifier.width(6.dp))
         Text(text, color = AppColors.WarnInk, fontSize = 12.sp, lineHeight = 18.sp)
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun RankedSeatStack(displayed: List<SeatKey>, total: Int, editing: Boolean, reflow: Boolean,
+    ready: Boolean, enabled: Boolean, onLocate: (SeatKey) -> Unit, onMove: (Int, Int) -> Unit,
+    onRemove: (SeatKey) -> Unit) {
+    val placement = reflowSpec<Rect>()
+    val bounds = remember(placement) { BoundsTransform { _, _ -> placement } }
+    val moveRanks = editing && reflow && !rememberSystemReducedMotion()
+    // Scope coordinates to the ranked stack so scrolling never receives a second animation.
+    LookaheadScope {
+        Column {
+            displayed.forEachIndexed { index, seat ->
+                key(seat) {
+                    val row = if (moveRanks) Modifier.animateBounds(this@LookaheadScope, boundsTransform = bounds) else Modifier
+                    Column(row.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
+                            .heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
+                                fontSize = 12.sp, color = AppColors.Ink2)
+                            Text(seat.display, Modifier.weight(1f), color = AppColors.Ink,
+                                fontSize = 16.sp, fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal)
+                            LineSvgIcon(LineIcons.PIN, AppColors.Ink3, size = 16.dp)
+                        }
+                        if (editing) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PlanTextAction("上移", { onMove(index, index - 1) }, enabled = ready && index > 0, spoken = "上移 ${seat.display}")
+                            PlanTextAction("下移", { onMove(index, index + 1) }, enabled = ready && index < total - 1, spoken = "下移 ${seat.display}")
+                            PlanTextAction("移除", { onRemove(seat) }, enabled = ready && (!enabled || total > 1), spoken = "移除 ${seat.display}")
+                        }
+                        // Keep the row height fixed when its rank changes.
+                        HorizontalDivider(color = if (index != displayed.lastIndex) AppColors.Line else Color.Transparent)
+                    }
+                }
+            }
+        }
     }
 }
 

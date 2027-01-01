@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import edu.swun.aci.app.ui.app.motion.reflowSize
 import edu.swun.aci.app.ui.app.AppColors
 import kotlinx.coroutines.delay
 
@@ -208,9 +209,10 @@ fun SnackbarHost(controller: SnackbarController) {
                     slideOutVertically(tween(exitMs, easing = easing)) { it / 3 }
             },
         ) {
-            rendered?.let { message ->
+            (current ?: rendered)?.let { message ->
                 SnackbarCard(
                     message = message,
+                    actionEnabled = current?.id == message.id,
                     onAction = { controller.performAction(message.id) },
                 )
             }
@@ -219,7 +221,7 @@ fun SnackbarHost(controller: SnackbarController) {
 }
 
 @Composable
-private fun SnackbarCard(message: SnackbarMessage, onAction: () -> Unit) {
+private fun SnackbarCard(message: SnackbarMessage, actionEnabled: Boolean, onAction: () -> Unit) {
     val corner = RoundedCornerShape(SnackbarTokens.Corner)
     Row(
         modifier = Modifier
@@ -233,6 +235,7 @@ private fun SnackbarCard(message: SnackbarMessage, onAction: () -> Unit) {
             )
             .clip(corner)
             .background(AppColors.SnackbarSurface)
+            .reflowSize()
             // 读屏用 polite 播报：只在用户空闲时念，不打断当前朗读；不抢焦点。
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .padding(start = 16.dp, end = if (message.actionLabel == null) 16.dp else 6.dp),
@@ -250,6 +253,7 @@ private fun SnackbarCard(message: SnackbarMessage, onAction: () -> Unit) {
         message.actionLabel?.let { label ->
             TextButton(
                 onClick = onAction,
+                enabled = actionEnabled,
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = AppColors.SnackbarAction),
             ) {

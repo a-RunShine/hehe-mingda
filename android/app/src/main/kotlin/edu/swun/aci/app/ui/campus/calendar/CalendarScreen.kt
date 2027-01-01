@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,13 +51,16 @@ import edu.swun.aci.app.ui.app.SecondaryTopBar
 import edu.swun.aci.app.ui.app.toneFor
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.campus.Readout
+import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.campus.requireMatchingScope
 import edu.swun.aci.campus.calendar.CalendarBoard
 import edu.swun.aci.campus.calendar.CalendarDayDetail
 import edu.swun.aci.campus.calendar.CalendarQuery
 import edu.swun.aci.campus.calendar.CalendarScheduleTarget
-import edu.swun.aci.campus.calendar.CalendarTermChoice
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * 校历页的导航入口描述。#356 的首页图标坞打开这一页，标题与返回路径不应各自再写一份。
@@ -96,32 +100,71 @@ fun CalendarScreen(
         )
     }
     var reloadToken by remember { mutableIntStateOf(0) }
-    var asyncReadout by remember(reloadToken, reloadSignal, buildAsync) {
+    val query = state.toQuery()
+    var lastVerifiedReadout by remember(today, buildAsync) {
         mutableStateOf<Readout<CalendarBoard>?>(null)
     }
-    val syncReadout = remember(state, reloadToken, reloadSignal, build) { build(state.toQuery()) }
+    var asyncReadout by remember(query, reloadToken, reloadSignal, buildAsync) {
+        mutableStateOf<Readout<CalendarBoard>?>(null)
+    }
+    val syncReadout = remember(query, reloadToken, reloadSignal, build) { build(query) }.forQuery(query)
     androidx.compose.runtime.LaunchedEffect(
         state.month,
         state.selected,
         state.termId,
+        state.today,
         reloadToken,
         reloadSignal,
         buildAsync,
     ) {
         if (buildAsync != null) {
-            asyncReadout = try {
-                buildAsync(state.toQuery())
+            val result: Readout<CalendarBoard> = try {
+                buildAsync(query)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
             } catch (_: Exception) {
-                Readout.Failed(edu.swun.aci.campus.ReadoutReason.TRANSPORT)
+                Readout.Failed(ReadoutReason.TRANSPORT)
             }
+            currentCoroutineContext().ensureActive()
+            val verified = result.forQuery(query)
+            asyncReadout = verified
+            if (boardOf(verified) != null) lastVerifiedReadout = verified
         }
     }
     val readout = asyncReadout ?: syncReadout
-    val terms = termsOf(readout)
-    val activeTermId = activeTermIdOf(readout)
-    val view = CalendarPageProjector.project(readout, state)
+    val refreshing = buildAsync != null && asyncReadout == null
+    val currentBoard = boardOf(readout)
+    val lastBoard = lastVerifiedReadout?.let(::boardOf)
+    val known = currentBoard ?: lastBoard
+    val terms = known?.terms.orEmpty()
+    val activeTermId = state.termId ?: known?.activeTerm?.id
+
+    // During a date tap, keep the already-verified month grid usable; its detail and navigation
+    // target are retired immediately. A different month never reuses old calendar geometry.
+    val view = when {
+        currentBoard != null -> CalendarPageProjector.project(readout, state)
+        refreshing && lastBoard != null && lastBoard.today == query.today &&
+            lastBoard.month == query.month &&
+            (query.termId == null || lastBoard.activeTerm.id == query.termId) -> {
+            val previous = CalendarPageProjector.project(requireNotNull(lastVerifiedReadout), state)
+                as CalendarPageView.Content
+            previous.copy(
+                staleNotice = null,
+                weeks = previous.weeks.map { row ->
+                    row.copy(days = row.days.map { day -> day.copy(isSelected = day.date == query.selected) })
+                },
+                detail = CalendarDetailView(
+                    title = "${query.selected.monthValue}月${query.selected.dayOfMonth}日",
+                    subtitle = "",
+                    tag = "",
+                    body = CalendarDetailBody.Text("正在读取校历"),
+                    goToSchedule = null,
+                ),
+            )
+        }
+        refreshing -> null
+        else -> CalendarPageProjector.project(readout, state)
+    }
     val goTarget = detailOf(readout)?.scheduleTarget
 
     Column(
@@ -179,7 +222,16 @@ fun CalendarScreen(
                         text = view.progressText,
                         fraction = view.progressFraction,
                     )
-                    if (view.staleNotice != null) {
+                    if (refreshing && currentBoard != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "正在更新 · 暂显示已保存校历",
+                            color = AppColors.Ink3,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                        )
+                    }
+                    if (view.staleNotice != null && !refreshing) {
                         Spacer(Modifier.height(10.dp))
                         StaleNotice(
                             notice = view.staleNotice,
@@ -204,6 +256,26 @@ fun CalendarScreen(
                     Spacer(Modifier.height(12.dp))
                     Footer(view.footer)
                 }
+                null -> {
+                    if (terms.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        ControlRow(
+                            termLabel = terms.firstOrNull { it.id == activeTermId }?.name.orEmpty(),
+                            monthLabel = "${query.month.year} 年 ${query.month.monthValue} 月",
+                            onSwitchTerm = { state = state.nextTerm(terms, activeTermId) },
+                            onPreviousMonth = { state = state.previousMonth(terms) },
+                            onNextMonth = { state = state.nextMonth(terms) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = AppColors.Primary, strokeWidth = 2.dp)
+                        Text("正在读取校历", color = AppColors.Ink3, fontSize = 13.sp)
+                    }
+                }
                 is CalendarPageView.Notice -> {
                     Spacer(Modifier.height(18.dp))
                     NoticeCard(
@@ -221,17 +293,17 @@ fun CalendarScreen(
     }
 }
 
-private fun termsOf(readout: Readout<CalendarBoard>): List<CalendarTermChoice> = when (readout) {
-    is Readout.Fresh -> readout.value.terms
-    is Readout.Stale -> readout.value.terms
-    else -> emptyList()
-}
-
-private fun activeTermIdOf(readout: Readout<CalendarBoard>): String? = when (readout) {
-    is Readout.Fresh -> readout.value.activeTerm.id
-    is Readout.Stale -> readout.value.activeTerm.id
+private fun boardOf(readout: Readout<CalendarBoard>): CalendarBoard? = when (readout) {
+    is Readout.Fresh -> readout.value
+    is Readout.Stale -> readout.value
     else -> null
 }
+
+private fun Readout<CalendarBoard>.forQuery(query: CalendarQuery): Readout<CalendarBoard> =
+    requireMatchingScope(ReadoutReason.TRANSPORT) { board ->
+        board.today == query.today && board.month == query.month && board.selected == query.selected &&
+            (query.termId == null || board.activeTerm.id == query.termId)
+    }
 
 private fun detailOf(readout: Readout<CalendarBoard>): CalendarDayDetail? = when (readout) {
     is Readout.Fresh -> (readout.value.detail as? Readout.Fresh)?.value
@@ -358,7 +430,7 @@ private fun MonthGrid(
             listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { index, label ->
                 Text(
                     label,
-                    color = if (index >= 5) AppColors.Ink5 else AppColors.Ink3,
+                    color = if (index >= 5) AppColors.Ink4 else AppColors.Ink3,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -382,7 +454,7 @@ private fun MonthGrid(
                         week.label,
                         color = when {
                             week.isCurrent -> AppColors.PrimaryInk
-                            week.label == "假" -> AppColors.Ink5
+                            week.label == "假" -> AppColors.Ink4
                             else -> AppColors.Ink4
                         },
                         fontSize = if (week.label == "假") 9.5.sp else 10.5.sp,
@@ -750,7 +822,7 @@ private fun NoticeCard(
 private fun Footer(text: String) {
     Text(
         text,
-        color = AppColors.Ink5,
+        color = AppColors.Ink4,
         fontSize = 9.sp,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,

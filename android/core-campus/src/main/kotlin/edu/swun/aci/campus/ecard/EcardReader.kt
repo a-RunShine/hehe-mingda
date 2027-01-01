@@ -54,23 +54,10 @@ class EcardReader(
             }
             if (generation != currentGen) return
 
-            val billEntry = EcardMenuParser.findBillEntry(menu)
-            val transactions = if (billEntry != null) {
-                source.fetchTransactions(billEntry.url).getOrElse { error ->
-                    if (generation == currentGen) {
-                        _state.value = EcardUiState.Error(scrubMessage(error, "获取一卡通账单失败"))
-                    }
-                    return
-                }
-            } else {
-                emptyList()
-            }
+            val bill = readBill(EcardMenuParser.findBillEntry(menu))
             if (generation != currentGen) return
 
-            _state.value = EcardUiState.Ready(
-                summary = summary,
-                transactions = transactions,
-            )
+            _state.value = EcardUiState.Ready(summary = summary, bill = bill)
         } catch (c: CancellationException) {
             throw c
         } catch (e: Exception) {
@@ -78,6 +65,28 @@ class EcardReader(
                 _state.value = EcardUiState.Error(scrubMessage(e, "一卡通查询失败"))
             }
         }
+    }
+
+    private suspend fun readBill(entry: EcardMenuEntry?): EcardBillReadout {
+        if (entry == null) return EcardBillReadout.Unavailable(EcardBillProblem.MISSING_ENTRY)
+        val result = try {
+            source.fetchTransactions(entry.url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+        return result.fold(
+            onSuccess = { EcardBillReadout.Loaded(it) },
+            onFailure = { error ->
+                if (error is CancellationException) throw error
+                EcardBillReadout.Unavailable(when {
+                    error is EcardBillFormatException -> EcardBillProblem.INVALID_DATA
+                    needsSessionVerification(error) -> EcardBillProblem.SESSION_EXPIRED
+                    else -> EcardBillProblem.READ_FAILED
+                })
+            },
+        )
     }
 
     suspend fun refreshPaymentCode() {
@@ -98,8 +107,9 @@ class EcardReader(
                     )
                 }
                 return
-            }.also { cachedMenu = it }
+            }
             if (paymentCodeGeneration != currentGen) return
+            cachedMenu = menu
 
             val paymentEntry = EcardMenuParser.findPaymentCodeEntry(menu)
             if (paymentEntry == null) {
@@ -177,7 +187,7 @@ class EcardReader(
         cachedMenu = null
         _state.value = EcardUiState.Ready(
             summary = summary,
-            transactions = transactions,
+            bill = EcardBillReadout.Loaded(transactions),
         )
         _paymentCodeState.value = EcardPaymentCodeState.Ready(
             paymentCode = paymentCode,
@@ -195,9 +205,18 @@ class EcardReader(
         _paymentCodeState.value = EcardPaymentCodeState.Idle
     }
 
+    private fun needsSessionVerification(error: Throwable): Boolean =
+        error.message == "原生网关登录已过期" || error.message == "原生网关会话未就绪"
+
+    /** Never display raw upstream details, which may contain account identifiers or tokens. */
     private fun scrubMessage(error: Throwable, fallback: String): String {
-        val raw = error.message?.trim().orEmpty()
-        if (raw.isEmpty()) return fallback
-        return raw.replace(Regex("""\s+"""), " ").take(80)
+        if (error is CancellationException) throw error
+        return when {
+            needsSessionVerification(error) -> "校园登录需要重新验证，完成验证后重试"
+            error.message == "原生网关访问受限" -> "校园接口访问受限，请稍后重试"
+            error.message == "一卡通页面加载超时" -> "一卡通页面加载超时，请重试"
+            error.message == "不支持的一卡通域名" -> "一卡通入口配置异常，暂时无法查询"
+            else -> fallback
+        }
     }
 }

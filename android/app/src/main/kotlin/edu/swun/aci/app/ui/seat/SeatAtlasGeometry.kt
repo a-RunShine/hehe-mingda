@@ -36,6 +36,29 @@ internal class SeatAtlasGeometry(
     fun centerOn(x: Float, y: Float, scale: Float): AtlasCamera =
         clamp(AtlasCamera(x, y, scale.coerceIn(overview.scale, maxScale)))
 
+    // A null bookmark means "fit all desks" rather than a scale tied to the old screen.
+    fun bookmark(camera: AtlasCamera): AtlasCamera? = camera.takeIf { it != overview }
+    fun isVisible(c: AtlasCamera, point: SeatPoint): Boolean =
+        screenX(c, point.x) in 0f..width && screenY(c, point.y) in 0f..height
+
+    fun restore(bookmark: AtlasCamera?, keepVisible: SeatPoint? = null): AtlasCamera {
+        val c = bookmark?.let { centerOn(it.x, it.y, it.scale) } ?: return overview
+        if (keepVisible == null) return c
+        val sx = screenX(c, keepVisible.x)
+        val sy = screenY(c, keepVisible.y)
+        val dx = sx - sx.coerceIn(gutter, width - gutter)
+        val dy = sy - sy.coerceIn(gutter, height - gutter)
+        return if (dx == 0f && dy == 0f) c else centerOn(c.x + dx / c.scale, c.y + dy / c.scale, c.scale)
+    }
+
+    fun between(from: AtlasCamera, to: AtlasCamera, progress: Float): AtlasCamera {
+        val t = progress.coerceIn(0f, 1f)
+        if (t == 0f) return from
+        if (t == 1f) return to
+        return centerOn(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t,
+            from.scale + (to.scale - from.scale) * t)
+    }
+
     fun inspect(c: AtlasCamera, x: Float, y: Float) =
         centerOn(worldX(c, x), worldY(c, y), max(detailScale, c.scale))
 

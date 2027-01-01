@@ -18,23 +18,46 @@ class SeatRecordBook private constructor(
     fun officialOn(date: LocalDate?): List<SeatReservationRecord> = official.filter { it.date == date }
         .sortedBy { it.startMinute ?: Int.MAX_VALUE }
 
+    /**
+     * A read is scoped to the requested day. Missing, stale or ambiguous rows do not prove cancellation.
+     * Exact bounds are deliberate: overlapping time or a matching seat label alone cannot confirm a receipt.
+     */
+    fun verifiedReceiptRow(segment: ReservationSegment): SeatReservationRecord? {
+        val response = school as? SeatReservationsResult.Success ?: return null
+        if (!response.completePage || response.date != segment.date) return null
+        return matchingReceiptRow(segment, officialOn(segment.date))
+    }
+
+    private fun matchingReceiptRow(segment: ReservationSegment, rows: List<SeatReservationRecord>): SeatReservationRecord? {
+        val id = segment.reserveId?.trim()?.takeIf(String::isNotEmpty)
+        if (id != null) {
+            if (official.any { it.reserveId?.trim() == id && it.date != segment.date }) return null
+            rows.singleOrNull { it.reserveId?.trim() == id }?.let { row ->
+                return row.takeIf { it.sameSlot(segment) && it.hasKnownBookingState }
+            }
+        }
+        // With no stable ID on one side, use only a unique, already-accepted, still-active exact slot.
+        // A terminal lookalike cannot cancel a newer booking with no ID.
+        val exact = rows.singleOrNull { it.sameSlot(segment) } ?: return null
+        return exact.takeIf { (id == null || it.reserveId.isNullOrBlank()) &&
+            segment.status == SegmentStatus.RESERVED &&
+            (it.status == SeatReservationRecord.STATUS_PENDING || it.isCheckedInStatus) }
+    }
+
+    private val SeatReservationRecord.hasKnownBookingState: Boolean get() =
+        status == SeatReservationRecord.STATUS_PENDING || isCheckedInStatus || isFinishedStatus || isCancelledStatus
+
+    private fun SeatReservationRecord.sameSlot(segment: ReservationSegment): Boolean =
+        date == segment.date && roomId == segment.room.id && SeatNumbers.normalizeOrNull(seat.orEmpty()) == segment.seat &&
+            startMinute == segment.startMinute && endMinute == segment.endMinute
+
     /** A local-only receipt is evidence of this device's attempt, not of an active school booking. */
     fun localOn(date: LocalDate): SeatTodayResult {
         val saved = device[date] ?: return SeatTodayResult.Missing
         if (saved !is SeatTodayResult.Present) return saved
         val record = saved.record
         val onDay = officialOn(date)
-        val remaining = record.segments.filterNot { segment ->
-            val id = segment.reserveId?.trim()?.takeIf { it.isNotEmpty() }
-            if (id != null && onDay.any { it.reserveId == id }) true else {
-                val candidate = onDay.singleOrNull { it.roomId == segment.room.id && it.seat == segment.seat &&
-                    it.startMinute == segment.startMinute && it.endMinute == segment.endMinute }
-                // A cancelled/older lookalike, or two different IDs, cannot invalidate a local receipt.
-                candidate != null && (id == null || candidate.reserveId.isNullOrBlank()) &&
-                    segment.status == SegmentStatus.RESERVED &&
-                    (candidate.status == SeatReservationRecord.STATUS_PENDING || candidate.isCheckedInStatus)
-            }
-        }
+        val remaining = record.segments.filterNot { it.date == date && matchingReceiptRow(it, onDay) != null }
         return when {
             remaining.size == record.segments.size -> saved
             remaining.isEmpty() -> SeatTodayResult.Missing
@@ -65,6 +88,11 @@ class SeatRecordBook private constructor(
             is SeatTodayResult.Present -> day.record.segments
             else -> emptyList()
         }
+        // An ID claimed against different times/rooms is contradictory, not a free slot.
+        if (local.any { segment -> segment.date == date && segment.status.countsTowardsQuota &&
+                !segment.reserveId.isNullOrBlank() &&
+                official.any { it.reserveId?.trim() == segment.reserveId.trim() && !it.sameSlot(segment) }
+            }) return SeatQuota.Unknown("学校记录与本机回执不一致")
         val quota = SeatQuota.from(date, school, local)
         if (quota is SeatQuota.Unknown) return quota
         // IDs alone prove quota, not which hours are occupied. Conflicting duplicates stay unknown.

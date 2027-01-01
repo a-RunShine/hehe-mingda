@@ -1,6 +1,8 @@
 package edu.swun.aci.app.ui.seat
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
@@ -12,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import edu.swun.aci.app.ui.app.SubCard
 import edu.swun.aci.app.ui.app.SubNote
 import edu.swun.aci.app.ui.app.SubRow
@@ -28,7 +31,9 @@ private fun SeatReservationRecord.timeLabel(): String {
 
 /** Entering this page, returning from the official app or refreshing makes one read-only list request. */
 @Composable
-internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevision: Int, onConnect: () -> Unit) {
+internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevision: Int, onConnect: () -> Unit,
+    onBookObserved: (LocalDate, Int, SeatRecordBook?) -> Unit = { _, _, _ -> }) {
+    val report by rememberUpdatedState(onBookObserved)
     var revision by remember { mutableIntStateOf(0) }
     var book by remember(desk, today, sessionRevision, revision) { mutableStateOf<SeatRecordBook?>(null) }
     var failed by remember(desk, today, sessionRevision, revision) { mutableStateOf(false) }
@@ -38,26 +43,36 @@ internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevisi
         try {
             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { desk.loadReservationBook(today) }
             book = result
+            report(today, sessionRevision, result)
             if (!chosen && today !in result.dates && result.dates.isNotEmpty()) {
                 date = result.dates.filter { it >= today }.minOrNull() ?: result.dates.first()
             } else if (!chosen && result.dates.isEmpty() && result.officialOn(null).isNotEmpty()) {
                 date = null
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+        catch (_: Exception) { failed = true; report(today, sessionRevision, null) }
     }
     SeatReceiptResumeRefresh { revision++ }
-    val index = book
-    if (index == null) {
-        SubNote(if (failed) "预约记录未能读取。" else "正在读取学习通预约…")
-        if (failed) FinderLink("重试") { revision++ }
-        return
+    ReflowSlot(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val index = book
+            if (index == null) {
+                SubNote(if (failed) "预约记录未能读取。" else "正在读取学习通预约…")
+                if (failed) FinderLink("重试") { revision++ }
+            } else SeatRecordList(index, today, date, onChoose = { date = it; chosen = true },
+                onConnect = onConnect, onRetry = { revision++ })
+        }
     }
+}
+
+@Composable
+private fun SeatRecordList(index: SeatRecordBook, today: LocalDate, date: LocalDate?, onChoose: (LocalDate?) -> Unit,
+    onConnect: () -> Unit, onRetry: () -> Unit) {
     val tomorrow = today.plusDays(1)
     val otherDays = index.dates.filter { it != today && it != tomorrow }
     val undated = index.officialOn(null).isNotEmpty()
     var datesOpen by remember { mutableStateOf(false) }
-    fun select(day: LocalDate?) { date = day; chosen = true; datesOpen = false }
+    fun select(day: LocalDate?) { onChoose(day); datesOpen = false }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(today to "今天", tomorrow to "明天").forEach { (day, prefix) ->
             FinderPill("$prefix ${day.monthValue}/${day.dayOfMonth}", date == day) { select(day) }
@@ -87,7 +102,7 @@ internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevisi
         }
         is SeatReservationsResult.TransportFailed, is SeatReservationsResult.BusinessError -> {
             SubNote("学习通预约未能读取，当前状态待核对。")
-            FinderLink("重试") { revision++ }
+            FinderLink("重试", onRetry)
         }
         is SeatReservationsResult.Success -> {
             if (!result.completePage) SubNote("学校列表可能还有其他记录，这里只显示已读到的部分。")
@@ -103,7 +118,7 @@ internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevisi
                     }
                 }
             }
-            FinderLink("刷新学习通记录") { revision++ }
+            FinderLink("刷新学习通记录", onRetry)
         }
     }
     val selected = date

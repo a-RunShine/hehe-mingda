@@ -71,6 +71,55 @@ class SeatAtlasInteractionTest {
         map.assertIsDisplayed()
     }
 
+    @Test fun aTouchDuringLensTravelAndAfterDockResizeSelectsTheActuallyCenteredSeat() {
+        val cx = (area.minX + area.maxX) / 2f
+        val cy = (area.minY + area.maxY) / 2f
+        val centerSeat = area.points.minBy { (it.x - cx) * (it.x - cx) + (it.y - cy) * (it.y - cy) }
+        val key = SeatKey(area.roomId, centerSeat.seatNum)
+        val compact = mutableStateOf(false)
+        val selections = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(area, SeatMapMode.TODAY, emptyMap(), emptyMap(), key, 1, { selections.add(it) },
+                modifier = Modifier.fillMaxWidth().height(if (compact.value) 230.dp else 310.dp))
+        }
+        val map = ui.onNodeWithContentDescription("已定位 ${key.seatNum} 号。", substring = true)
+        ui.waitForIdle()
+        val d = ui.density.density
+        val bounds = map.fetchSemanticsNode().boundsInRoot
+        val g = SeatAtlasGeometry(area, bounds.width, bounds.height, d)
+        val close = g.centerOn(centerSeat.x, centerSeat.y, g.detailScale)
+        assertEquals("fixture must be centered", centerSeat.x, close.x, .01f)
+        assertEquals("fixture must be centered", centerSeat.y, close.y, .01f)
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithContentDescription("放大地图").performSemanticsAction(SemanticsActions.OnClick)
+        ui.mainClock.advanceTimeBy(64)
+        map.performTouchInput { click(center) }
+        ui.mainClock.advanceTimeBy(600)
+        ui.mainClock.autoAdvance = true
+        ui.waitUntil(3_000) { selections.size == 1 }
+        ui.runOnIdle { compact.value = true }
+        map.performTouchInput { click(center) }
+        ui.waitUntil(3_000) { selections.size == 2 }
+        ui.runOnIdle { assertEquals(listOf(key, key), selections) }
+    }
+
+    @Test fun growingTheActionDockDoesNotLoseAnUnfocusedMapZoom() {
+        val compact = mutableStateOf(false)
+        val taps = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(area, SeatMapMode.TODAY, emptyMap(), emptyMap(), null, 0, { taps.add(it) },
+                modifier = Modifier.fillMaxWidth().height(if (compact.value) 240.dp else 315.dp))
+        }
+        ui.onNodeWithText("100%").assertExists()
+        ui.onNodeWithContentDescription("放大地图").performClick()
+        ui.onNodeWithText("180%").assertExists()
+        ui.runOnIdle { compact.value = true }
+        ui.onNodeWithText("100%").assertDoesNotExist()
+        ui.onNodeWithText("全图").performClick()
+        ui.onNodeWithText("100%").assertExists()
+        ui.runOnIdle { assertTrue(taps.isEmpty()) }
+    }
+
     @Test fun alternativesAcrossAreasKeepTheExactSeatKey() {
         val date = LocalDate.of(2027,1,7)
         fun offer(a: SeatArea, n: String): TodaySeatCandidate {

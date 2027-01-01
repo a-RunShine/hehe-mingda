@@ -147,7 +147,7 @@ internal fun PopupSpotlightGuide(
     LaunchedEffect(request.objectId, request.stepLabel) {
         AcceptanceLog.event("guide_show", "step=" + stepForLog)
     }
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, reducedMotion) {
         val target = if (visible) 1f else 0f
         if (reducedMotion) {
             scrim.snapTo(target)
@@ -157,7 +157,7 @@ internal fun PopupSpotlightGuide(
     }
     // 气泡量到高度后才出现；否则第一帧会画在错误的位置再跳一下。
     val measured = bubbleHeightPx > 0
-    LaunchedEffect(visible, measured) {
+    LaunchedEffect(visible, measured, reducedMotion) {
         if (!measured) return@LaunchedEffect
         val target = if (visible) 1f else 0f
         if (reducedMotion) {

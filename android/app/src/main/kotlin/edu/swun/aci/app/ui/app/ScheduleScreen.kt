@@ -1,9 +1,12 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -37,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -54,9 +59,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,6 +75,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
+import edu.swun.aci.app.data.BrowsingUiState
 import edu.swun.aci.app.ui.app.popup.PopupTrigger
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
@@ -194,7 +204,7 @@ fun ScheduleScreen(
     isRefreshing: Boolean = false,
     /** 用户主动下拉刷新课表；null 时不包下拉刷新容器（默认兼容旧调用）。 */
     onRefresh: (() -> Unit)? = null,
-    previewStatus: edu.swun.aci.app.data.BrowsingUiState = edu.swun.aci.app.data.BrowsingUiState.Idle,
+    previewStatus: BrowsingUiState = BrowsingUiState.Idle,
 ) {
     val reducedMotion = rememberReducedMotion()
     val safeMaxWeek = maxOf(1, maxWeek)
@@ -239,6 +249,9 @@ fun ScheduleScreen(
             }
         }
     }
+    // The collector lives for the pager, not a particular host week or callback.
+    val currentHostWeek by rememberUpdatedState(week)
+    val currentOnWeekChange by rememberUpdatedState(onWeekChange)
     LaunchedEffect(pagerState, safeMaxWeek) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
@@ -247,7 +260,7 @@ fun ScheduleScreen(
                 // 落位页必须与 pager 自己的目标页一致：动画被打断时的旧 settle 不算。
                 if (settled != pagerState.targetPage) return@collect
                 val settledWeek = pagerWeekForPage(settled, safeMaxWeek)
-                if (settledWeek != week) onWeekChange(settledWeek)
+                if (settledWeek != currentHostWeek) currentOnWeekChange(settledWeek)
             }
     }
 
@@ -258,7 +271,7 @@ fun ScheduleScreen(
     }
 
     Column(Modifier.fillMaxSize().background(AppColors.Page).statusBarsPadding()) {
-        if (isPreviewingOtherTerm) {
+        ReflowSlot(visible = isPreviewingOtherTerm, modifier = Modifier.fillMaxWidth()) {
             PreviewOtherTermBanner(
                 termLabel = headerTerm,
                 onClick = onReturnActiveTerm,
@@ -302,55 +315,86 @@ fun ScheduleScreen(
                 WeekArrow(LineIcons.CHEVRON_RIGHT, "下一周", week < safeMaxWeek) { onWeekChange(week + 1) }
             }
             Spacer(Modifier.weight(1f))
-            // 右侧操作组：回到本周（仅非本周出现）+ 隐藏非本周 + 空教室。
-            if (returnToCurrentWeekVisible(
-                    isPreviewingOtherTerm = isPreviewingOtherTerm,
-                    week = week,
-                    currentWeek = currentWeek,
-                )
-            ) {
-                ReturnToCurrentWeekPill(onClick = onJumpToday)
-                Spacer(Modifier.width(6.dp))
-            }
-            if (onToggleHideNonCurrentWeek != null) {
-                HideNonCurrentWeekToggle(
-                    hidden = hideNonCurrentWeek,
-                    reducedMotion = reducedMotion,
-                    onClick = onToggleHideNonCurrentWeek,
-                )
-                Spacer(Modifier.width(6.dp))
-            }
             EmptyRoomsCapsule(onClick = onOpenEmptyRooms)
         }
 
-        if (headerTerm.isNotBlank()) {
-            Box(
+        // Primary row is for week navigation; contextual controls have their own row.
+        val canReturn = returnToCurrentWeekVisible(
+            isPreviewingOtherTerm = isPreviewingOtherTerm,
+            week = week,
+            currentWeek = currentWeek,
+        )
+        ReflowSlot(
+            visible = headerTerm.isNotBlank() || canReturn || onToggleHideNonCurrentWeek != null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp),
-                contentAlignment = Alignment.CenterStart,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onOpenTermPicker != null) {
-                    TermPill(
-                        label = headerTerm,
-                        previewing = isPreviewingOtherTerm,
-                        onClick = onOpenTermPicker,
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (headerTerm.isNotBlank()) {
+                        if (onOpenTermPicker != null) {
+                            TermPill(
+                                label = headerTerm,
+                                previewing = isPreviewingOtherTerm,
+                                onClick = onOpenTermPicker,
+                            )
+                        } else {
+                            Text(
+                                headerTerm, color = AppColors.Ink3, fontSize = 12.5.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (canReturn) {
+                    Spacer(Modifier.width(8.dp))
+                    ReturnToCurrentWeekPill(onClick = onJumpToday)
+                }
+                if (onToggleHideNonCurrentWeek != null) {
+                    Spacer(Modifier.width(8.dp))
+                    HideNonCurrentWeekToggle(
+                        hidden = hideNonCurrentWeek,
+                        reducedMotion = reducedMotion,
+                        onClick = onToggleHideNonCurrentWeek,
                     )
-                } else {
-                    Text(headerTerm, color = AppColors.Ink3, fontSize = 12.5.sp, maxLines = 1)
                 }
             }
+        }
+
+        val selectedWeekIncomplete = (previewStatus as? BrowsingUiState.Loaded)
+            ?.weekFailures?.any { it.week == week } == true
+        val showingCachedSync = syncing && semester != null
+        ReflowSlot(
+            visible = selectedWeekIncomplete || showingCachedSync,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            ScheduleStatusBanner(
+                text = if (selectedWeekIncomplete) "第 $week 周查询不完整，可能还有未取得的课程"
+                else "正在同步 · 暂显示已保存课表",
+                warning = selectedWeekIncomplete,
+                onRetry = if (selectedWeekIncomplete && !isRefreshing) onRefresh else null,
+            )
         }
 
         Spacer(Modifier.height(10.dp))
 
         when {
-            previewStatus is edu.swun.aci.app.data.BrowsingUiState.Loading ->
-                ScheduleEmpty("正在读取课表", "请稍候，正在查询所选学期。")
-            previewStatus is edu.swun.aci.app.data.BrowsingUiState.EmptyUnpublished ->
-                ScheduleEmpty("该学期暂无已排课程", "教务系统尚未返回课程，可在学期列表中刷新。")
-            previewStatus is edu.swun.aci.app.data.BrowsingUiState.Error ->
-                ScheduleEmpty("课表查询失败", previewStatus.message)
-            syncing -> ScheduleEmpty("正在同步课表", "请稍后，同步完成后这里就是本学期课表")
-            semester == null -> ScheduleEmpty("还没有你的课表", "到「我的 → 教务账号」登录并同步。")
+            previewStatus is BrowsingUiState.Loading ->
+                ScheduleEmpty("正在读取课表", "请稍候，正在查询所选学期。", loading = true)
+            previewStatus is BrowsingUiState.EmptyUnpublished -> {
+                if (previewStatus.weekFailures.isNotEmpty()) {
+                    ScheduleEmpty("该学期查询不完整", "尚未取得全部周次，不代表没有课程。", onRetry = onRefresh)
+                } else {
+                    ScheduleEmpty("该学期暂无已排课程", "教务尚未返回课程，可稍后刷新。", onRetry = onRefresh)
+                }
+            }
+            previewStatus is BrowsingUiState.Error ->
+                ScheduleEmpty("课表查询失败", previewStatus.message, onRetry = onRefresh)
+            syncing && semester == null ->
+                ScheduleEmpty("正在同步课表", "同步完成后展示本学期课表。", loading = true)
+            semester == null -> ScheduleEmpty("还没有你的课表", "请同步教务课表。", onRetry = onRefresh)
             else -> {
                 // 整学期课表的位置与授课周只解析一次；各页按查看周从同一份计划取课时块，
                 // 页面因翻周重组时不再重复扫描整学期课程。
@@ -414,7 +458,7 @@ private fun RollingWeekTitle(
     }
     Box(
         modifier = Modifier
-            .height(ScheduleWeekMotionTokens.TitleHeightDp.dp)
+            .height(maxOf(ScheduleWeekMotionTokens.TitleHeightDp.dp, with(LocalDensity.current) { 24.sp.toDp() }))
             .clipToBounds()
             .semantics { contentDescription = "第 ${week} 周，打开周次选择" }
             .androidClickable(onClick)
@@ -657,7 +701,7 @@ private fun WeekArrow(pathData: String, label: String, enabled: Boolean, onClick
             .background(AppColors.Card)
             .border(1.dp, AppColors.Line, CircleShape)
             .semantics { contentDescription = label }
-            .androidClickable { if (enabled) onClick() },
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         LineSvgIcon(
@@ -670,17 +714,91 @@ private fun WeekArrow(pathData: String, label: String, enabled: Boolean, onClick
 }
 
 @Composable
-private fun ScheduleEmpty(title: String, detail: String) {
+private fun ScheduleStatusBanner(
+    text: String,
+    warning: Boolean,
+    onRetry: (() -> Unit)?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (warning) AppColors.WarnBg else AppColors.Raised)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = if (warning) AppColors.WarnInk else AppColors.Ink3,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (onRetry != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "刷新课表",
+                color = AppColors.PrimaryInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AppColors.Card)
+                    .androidClickable(onRetry)
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduleEmpty(
+    title: String,
+    detail: String,
+    loading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 34.dp).padding(bottom = 48.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = AppColors.Primary,
+                strokeWidth = 2.5.dp,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         Text(title, color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(detail, color = AppColors.Ink3, fontSize = 13.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+        if (onRetry != null && !loading) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "刷新课表",
+                color = AppColors.OnPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.Primary)
+                    .androidClickable(onRetry)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
     }
 }
+
+/** Match the measured rail text: the complete HH:mm is one typographic unit. */
+private val PeriodRailTimeStyle = TextStyle(
+    fontSize = 9.5.sp,
+    fontFamily = MonoFont,
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+)
 
 /**
  * 课表表头那一周的周一日期。
@@ -733,9 +851,16 @@ private fun WeekGrid(
     val showLiveBadges = liveBadgesVisible(isPreviewingOtherTerm)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val timeCol = 30.dp
+        val timeMeasurer = rememberTextMeasurer()
+        val measuredTimeWidth = with(density) {
+            timeMeasurer.measure("20:40", style = PeriodRailTimeStyle, maxLines = 1, softWrap = false)
+                .size.width.toDp()
+        }
+        val timeCol = maxOf(40.dp * density.fontScale.coerceAtLeast(1f), measuredTimeWidth + 12.dp)
+            .coerceAtMost(maxWidth / 5)
         val colW = (maxWidth - 16.dp - timeCol) / days
-        val rowH = 52.dp
+        val rowH = 52.dp * density.fontScale.coerceAtLeast(1f)
+        val dateHeaderHeight = 34.dp * density.fontScale.coerceAtLeast(1f)
 
         HorizontalPager(
             state = pagerState,
@@ -752,7 +877,7 @@ private fun WeekGrid(
                 ),
                 snapPositionalThreshold = ScheduleWeekMotionTokens.PagerSnapPositionalThreshold,
             ),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("schedule-week-pager"),
             key = { page -> page },
         ) { page ->
             val pageWeek = pagerWeekForPage(page, maxWeek)
@@ -783,7 +908,7 @@ private fun WeekGrid(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(34.dp)
+                            .height(dateHeaderHeight)
                             .padding(horizontal = 8.dp),
                     ) {
                         WeekDatesPage(
@@ -870,13 +995,12 @@ private fun WeekDatesPage(
         (0 until days).forEach { i ->
             val date = monday.plusDays(i.toLong())
             val isToday = showTodayMarks && isThisWeek && (i + 1) == todayIndex
-            val otherMonth = showTodayMarks && date.monthValue != monday.monthValue
             Box(Modifier.width(colW).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         InsightEngine.DAY_CN[i],
                         // 小字用加深档：Today 只做下面的标记点，不承载文字（对比度 3.84:1）。
-                        color = if (isToday) AppColors.PrimaryDeep else AppColors.Ink3.copy(alpha = if (otherMonth) 0.4f else 1f),
+                        color = if (isToday) AppColors.PrimaryDeep else AppColors.Ink3,
                         fontSize = 11.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                         lineHeight = 13.sp,
@@ -884,7 +1008,7 @@ private fun WeekDatesPage(
                     )
                     if (showTodayMarks) Text(
                         "${date.dayOfMonth}",
-                        color = if (isToday) AppColors.PrimaryDeep else AppColors.Ink4.copy(alpha = if (otherMonth) 0.4f else 1f),
+                        color = if (isToday) AppColors.PrimaryDeep else AppColors.Ink4,
                         fontSize = 9.sp,
                         fontFamily = MonoFont,
                         lineHeight = 11.sp,
@@ -981,10 +1105,11 @@ private fun WeekGridPage(
                             if (start != null && end != null) {
                                 Text(
                                     InsightEngine.fmtClock(start),
-                                    color = AppColors.Ink4.copy(alpha = 0.8f),
-                                    fontSize = 8.5.sp,
-                                    fontFamily = MonoFont,
-                                    lineHeight = 9.4.sp,
+                                    color = AppColors.Ink3,
+                                    style = PeriodRailTimeStyle,
+                                    softWrap = false,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -1002,7 +1127,7 @@ private fun WeekGridPage(
             } else {
                 Modifier.matchParentSize()
             }
-            Box(groupModifier) {
+            Box(groupModifier.then(if (hideNonCurrentWeek) Modifier.clearAndSetSemantics {} else Modifier)) {
                 fadedBlocks.forEach { block ->
                     val item = block.item
                     val blockKey = "${item.kcm}|${item.skxq}|${item.ksjc}|${item.jsjc}|${block.active}"
@@ -1024,6 +1149,7 @@ private fun WeekGridPage(
                             showLiveBadges = showLiveBadges,
                             onOpenSignFailures = onOpenSignFailures,
                             onOpenCourse = onOpenCourse,
+                            interactive = !hideNonCurrentWeek,
                         )
                     }
                 }
@@ -1070,6 +1196,7 @@ private fun WeekCourseBlock(
     showLiveBadges: Boolean,
     onOpenSignFailures: (PopupTrigger) -> Unit,
     onOpenCourse: (CourseScheduleItem, FocusRequester?) -> Unit,
+    interactive: Boolean = true,
 ) {
     val item = block.item
     val blockFocus = remember(item.kcm, item.skxq, item.ksjc, item.jsjc) { FocusRequester() }
@@ -1114,7 +1241,7 @@ private fun WeekCourseBlock(
                 },
             )
             .focusRequester(blockFocus)
-            .androidClickable { onOpenCourse(item, blockFocus) }
+            .clickable(enabled = interactive) { onOpenCourse(item, blockFocus) }
             // 只有挂「没签上」入口的课块才需要全局坐标回调；滑动期间其余课块不再逐帧回调。
             .then(
                 if (failed) {
@@ -1160,8 +1287,8 @@ private fun WeekCourseBlock(
                             Text(
                                 item.jsxm,
                                 color = tone.ink,
-                                fontSize = 8.sp,
-                                lineHeight = 9.2.sp,
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1173,8 +1300,8 @@ private fun WeekCourseBlock(
                             Text(
                                 item.jasmc,
                                 color = tone.ink,
-                                fontSize = 7.6.sp,
-                                lineHeight = 8.8.sp,
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,

@@ -2,6 +2,7 @@ package edu.swun.aci.app.ui.campus.rooms
 
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.campus.requireMatchingScope
 import edu.swun.aci.campus.rooms.EmptyRoomBoard
 import edu.swun.aci.campus.rooms.EmptyRoomBuilding
 import edu.swun.aci.campus.rooms.EmptyRoomQuery
@@ -60,14 +61,11 @@ sealed interface EmptyRoomsView {
  */
 object EmptyRoomsPresentation {
 
-    /** 切换条件时骨架屏至少显示这么久，避免「白屏一下又闪旧数据」。 */
-    const val SKELETON_MILLIS: Long = 220L
-
     fun present(readout: Readout<EmptyRoomBoard>, query: EmptyRoomQuery): EmptyRoomsView =
-        when (readout) {
-            is Readout.Fresh -> content(readout.value, staleNote = null)
-            is Readout.Stale -> stale(readout.value, readout.age)
-            is Readout.Missing -> when (readout.reason) {
+        when (val matched = readout.requireMatchingScope { it.matches(query) }) {
+            is Readout.Fresh -> content(matched.value, staleNote = null)
+            is Readout.Stale -> stale(matched.value, matched.age)
+            is Readout.Missing -> when (matched.reason) {
                 ReadoutReason.NO_DATA -> EmptyRoomsView.Notice(
                     title = "还没同步",
                     message = "空闲教室还没同步过，先同步一次。",
@@ -89,8 +87,14 @@ object EmptyRoomsPresentation {
                     action = RoomsAction.RELOAD,
                 )
             }
-            is Readout.Failed -> when (readout.reason) {
+            is Readout.Failed -> when (matched.reason) {
                 ReadoutReason.SESSION -> verifyNotice()
+                ReadoutReason.CORRUPT -> EmptyRoomsView.Notice(
+                    title = "空教室数据不完整",
+                    message = "暂时无法确认哪些教室空闲，请重新读取。",
+                    actionLabel = "重试",
+                    action = RoomsAction.RETRY,
+                )
                 else -> retryNotice()
             }
         }

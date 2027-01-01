@@ -4,10 +4,8 @@ import edu.swun.aci.app.ui.app.motion.reflowPlacementSpec
 import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,13 +22,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -38,8 +37,12 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +55,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +79,7 @@ import edu.swun.aci.app.ui.app.hehe.HeheMascot
 import edu.swun.aci.app.ui.app.hehe.HehePullToRefreshBox
 import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
+import edu.swun.aci.campus.ecard.EcardBillReadout
 import edu.swun.aci.campus.ecard.EcardCardFaceSelection
 import edu.swun.aci.campus.ecard.EcardFacePreset
 import edu.swun.aci.campus.ecard.EcardPaymentCodeState
@@ -130,15 +140,6 @@ fun EcardScreen(
         }
     }
 
-    if (paymentCodeFlipped) {
-        EcardPaymentCodeSecurityEffect(
-            state = paymentCodeState,
-            onRefresh = onRefreshPaymentCode,
-            onTick = onTickPaymentCode,
-            onCheckResumeRefresh = onCheckPaymentCodeResume,
-        )
-    }
-
     val context = LocalContext.current
     val prefs = remember(context) {
         context.getSharedPreferences(ECARD_PREFS_NAME, Context.MODE_PRIVATE)
@@ -160,7 +161,37 @@ fun EcardScreen(
 
     val isLoading = state is EcardUiState.Loading
     val reducedMotion = rememberReducedMotion()
+    val logicalBack = rememberUpdatedState(paymentCodeFlipped)
+    val angleTarget = if (paymentCodeFlipped) 180f else 0f
+    val rotation = if (reducedMotion) rememberUpdatedState(angleTarget) else animateFloatAsState(
+        targetValue = angleTarget,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+        label = "ecardScreenFlipRotation",
+    )
+    val showingBack by remember(rotation) { derivedStateOf { rotation.value > 90f } }
     val balanceFen = (state as? EcardUiState.Ready)?.summary?.balanceFen
+
+    // Never let a frame carrying a payment code outlive protection. Logical closing
+    // immediately retires the sensitive content and session; the retiring surface is
+    // only a decorative silhouette. Hold protection until a clean frame has followed.
+    val needsProtection = paymentCodeFlipped || showingBack
+    var protectionHeld by remember { mutableStateOf(needsProtection) }
+    SideEffect { if (needsProtection) protectionHeld = true }
+    LaunchedEffect(needsProtection) {
+        if (!needsProtection && protectionHeld) {
+            withFrameNanos { }
+            protectionHeld = false
+        }
+    }
+    if (needsProtection || protectionHeld) EcardPaymentCodeWindowProtection()
+    if (paymentCodeFlipped) {
+        EcardPaymentCodeSessionEffect(
+            state = paymentCodeState,
+            onRefresh = { if (logicalBack.value) onRefreshPaymentCode() },
+            onTick = { if (logicalBack.value) onTickPaymentCode() },
+            onCheckResumeRefresh = { if (logicalBack.value) onCheckPaymentCodeResume() },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -181,6 +212,7 @@ fun EcardScreen(
                     onBack()
                 }
             },
+            titleHorizontalPadding = 100.dp,
             trailing = if (!paymentCodeFlipped) {
                 {
                     Row(
@@ -189,14 +221,16 @@ fun EcardScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .pressScale(faceInteraction, pressedScale = 0.92f)
                                 .clickable(
                                     interactionSource = faceInteraction,
                                     indication = ripple(color = AppColors.PressRipple),
+                                    role = Role.Button,
                                     onClick = onOpenFacePicker,
-                                ),
+                                )
+                                .semantics { contentDescription = "更换一卡通卡面" },
                             contentAlignment = Alignment.Center,
                         ) {
                             LineSvgIcon(
@@ -208,15 +242,17 @@ fun EcardScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .pressScale(refreshInteraction, pressedScale = 0.92f)
                                 .clickable(
                                     enabled = !isLoading,
                                     interactionSource = refreshInteraction,
                                     indication = ripple(color = AppColors.PressRipple),
+                                    role = Role.Button,
                                     onClick = onRefresh,
-                                ),
+                                )
+                                .semantics { contentDescription = "刷新一卡通" },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (isLoading) {
@@ -241,79 +277,91 @@ fun EcardScreen(
             },
         )
 
-        if (reducedMotion) {
-            Crossfade(
-                targetState = paymentCodeFlipped,
-                animationSpec = tween(durationMillis = 180),
-                label = "ecardScreenReducedFlip",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { showBack ->
-                if (showBack) {
-                    EcardPaymentCodeBackFace(
-                        state = paymentCodeState,
-                        balanceFen = balanceFen,
-                        onRefresh = onRefreshPaymentCode,
-                        onFlipBack = flipToFront,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .graphicsLayer {
+                    rotationY = if (reducedMotion) 0f else rotation.value
+                    cameraDistance = 12f * density
+                },
+        ) {
+            if (!showingBack) {
+                // Keep the opening front face visible until edge-on, but retire its
+                // targets as soon as the logical payment route owns the interaction.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (paymentCodeFlipped) Modifier.clearAndSetSemantics {} else Modifier),
+                ) {
                     EcardFrontBody(
                         state = state,
                         isLoading = isLoading,
                         showFlipHint = !flipHintSeen,
                         selectedFace = selectedFace,
                         customFaceBitmap = customFaceBitmap,
-                        onRefresh = onRefresh,
-                        onFlipToBack = flipToBack,
+                        onRefresh = { if (!logicalBack.value) onRefresh() },
+                        onFlipToBack = { if (!logicalBack.value) flipToBack() },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (paymentCodeFlipped) {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        })
+                    }
                 }
-            }
-        } else {
-            val rotation by animateFloatAsState(
-                targetValue = if (paymentCodeFlipped) 180f else 0f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
-                label = "ecardScreenFlipRotation",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .graphicsLayer {
-                        rotationY = rotation
-                        cameraDistance = 12f * density
-                    },
-            ) {
-                if (rotation <= 90f) {
-                    EcardFrontBody(
-                        state = state,
-                        isLoading = isLoading,
-                        showFlipHint = !flipHintSeen,
-                        selectedFace = selectedFace,
-                        customFaceBitmap = customFaceBitmap,
-                        onRefresh = onRefresh,
-                        onFlipToBack = flipToBack,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    // 关键：整屏翻转过 90° 后补偿 180°，确保二维码与文字完全正向、绝不镜像。
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { rotationY = 180f },
-                    ) {
+            } else {
+                // Keep both faces legible: the inner 180° cancels the back-face mirror.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationY = if (reducedMotion) 0f else 180f },
+                ) {
+                    if (paymentCodeFlipped) {
                         EcardPaymentCodeBackFace(
                             state = paymentCodeState,
                             balanceFen = balanceFen,
-                            onRefresh = onRefreshPaymentCode,
-                            onFlipBack = flipToFront,
+                            onRefresh = { if (logicalBack.value) onRefreshPaymentCode() },
+                            onFlipBack = { if (logicalBack.value) flipToFront() },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else {
+                        EcardRetiringBackFace()
                     }
                 }
             }
+        }
+    }
+}
+
+/** A visual-only back face: no code, balance, screen-reader nodes, or controls survive closing. */
+@Composable
+private fun EcardRetiringBackFace() {
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .cardShadowLayered(14.dp)
+                .clip(shape)
+                .background(AppColors.Card)
+                .border(1.dp, AppColors.CardLine, shape)
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(37.dp))
+            Box(
+                Modifier
+                    .size(244.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(AppColors.Page),
+            )
+            Spacer(Modifier.height(64.dp))
         }
     }
 }
@@ -335,7 +383,7 @@ private fun EcardFrontBody(
         modifier = modifier,
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("ecard-facts-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -390,6 +438,7 @@ private fun EcardFrontBody(
                 }
 
                 is EcardUiState.Ready -> {
+                    val bill = state.bill
                     item(key = "summary") {
                         EcardBalanceCard(summary = state.summary)
                     }
@@ -409,27 +458,36 @@ private fun EcardFrontBody(
                                 style = EcardNoPadTextStyle,
                             )
                             Text(
-                                text = "${state.transactions.size} 笔",
+                                text = EcardBillPresentation.countLabel(bill),
                                 color = AppColors.Ink3,
                                 fontSize = 12.sp,
                                 style = EcardNoPadTextStyle,
                             )
                         }
                     }
-                    if (state.transactions.isEmpty()) {
-                        item(key = "tx-empty") {
-                            EcardEmptyTransactionsCard()
+                    when (bill) {
+                        is EcardBillReadout.Unavailable -> {
+                            item(key = "tx-unavailable") {
+                                EcardErrorCard(
+                                    message = EcardBillPresentation.errorMessage(bill.reason),
+                                    onRetry = onRefresh,
+                                )
+                            }
                         }
-                    } else {
-                        items(
-                            items = state.transactions,
-                            key = { tx ->
-                                "${tx.consumeTime}|${tx.clientNo}|${tx.consumeAmountFen}|${tx.tradeBranchName}"
-                            },
-                        ) { tx ->
-                            EcardTransactionRow(transaction = tx, modifier = Modifier.animateItem(
-                                fadeInSpec = null, placementSpec = reflowPlacementSpec(), fadeOutSpec = null,
-                            ))
+                        is EcardBillReadout.Loaded -> {
+                            if (bill.transactions.isEmpty()) {
+                                item(key = "tx-empty") { EcardEmptyTransactionsCard() }
+                            } else {
+                                val rowKeys = EcardBillPresentation.rowKeys(bill.transactions)
+                                itemsIndexed(
+                                    items = bill.transactions,
+                                    key = { index, _ -> rowKeys[index] },
+                                ) { _, tx ->
+                                    EcardTransactionRow(transaction = tx, modifier = Modifier.animateItem(
+                                        fadeInSpec = null, placementSpec = reflowPlacementSpec(), fadeOutSpec = null,
+                                    ))
+                                }
+                            }
                         }
                     }
                 }
@@ -461,8 +519,10 @@ private fun EcardFaceCard(
             .clickable(
                 interactionSource = cardInteraction,
                 indication = ripple(color = AppColors.Card.copy(alpha = 0.2f)),
+                role = Role.Button,
                 onClick = onOpenPaymentCode,
-            ),
+            )
+            .semantics { contentDescription = "打开付款码" },
     )
 }
 
@@ -804,15 +864,18 @@ private fun EcardErrorCard(
         Spacer(Modifier.height(14.dp))
         Box(
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.PrimarySoft)
                 .pressScale(retryInteraction, pressedScale = 0.96f)
                 .clickable(
                     interactionSource = retryInteraction,
                     indication = ripple(color = AppColors.PressRipple),
+                    role = Role.Button,
                     onClick = onRetry,
                 )
                 .padding(horizontal = 20.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "重试",

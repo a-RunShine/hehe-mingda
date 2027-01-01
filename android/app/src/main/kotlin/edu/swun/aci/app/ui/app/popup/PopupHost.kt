@@ -1,6 +1,5 @@
 package edu.swun.aci.app.ui.app.popup
 
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
@@ -37,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -77,9 +75,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -97,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
 import edu.swun.aci.app.ui.app.AppColors
 import kotlinx.coroutines.delay
 
@@ -135,7 +134,7 @@ fun PopupHost(
     val hostView = LocalView.current
     val reducedMotion = rememberReducedMotion()
 
-    LaunchedEffect(current) {
+    LaunchedEffect(current, reducedMotion) {
         val next = current
         val previous = host.rendered
         val sameObject = previous != null && next != null && next.objectId == previous.objectId
@@ -144,6 +143,13 @@ fun PopupHost(
         // 同一个对象又被 show」：状态机会把 visible 设回 true，弹窗重新进场，
         // 不会停在「rendered 非空但 visible=false」。
         host = PopupHostStateMachine.onCurrentChange(host, next)
+        // Finish the active morph when motion is disabled; enabling motion again
+        // may animate a future opening, not replay this already visible card.
+        if (reducedMotion && morphStart != null) {
+            if (morphTriggerHidden) previous?.trigger?.onMorphVisibility?.invoke(false)
+            morphTriggerHidden = false
+            morphStart = null
+        }
         if (previous == null || sameObject) {
             if (previous == null) {
                 morphStart = beginMorph(next, reducedMotion, hostView)
@@ -207,6 +213,7 @@ fun PopupHost(
                 motion = planned.asImplementedHostMotion(morphStart),
                 morphStartScreen = morphStart,
                 // 同样的闸门：× / 遮罩 / 返回键与主按钮都只在它仍是当前请求时生效。
+                isStillCurrent = { (controller.current as? FloatingCardRequest)?.objectId == request.objectId },
                 onDismiss = { controller.dismissFloatingCard(request) },
                 onConfirm = { controller.confirmFloatingCard(request) },
                 onSecondary = { controller.secondaryFloatingCard(request) },
@@ -220,6 +227,7 @@ fun PopupHost(
                 reducedMotion = reducedMotion,
                 // 遮罩 / 返回键 / × / 下滑四条路径共用一个受控关闭入口；
                 // 退场期间重复触发只执行一次。
+                isStillCurrent = { (controller.current as? BottomSheetRequest)?.objectId == request.objectId },
                 onDismiss = { controller.dispatchDismiss(request) },
             )
         }
@@ -281,21 +289,9 @@ private fun beginMorph(
     )
 }
 
-/**
- * 减弱动态效果的判定与冷启动共用同一个系统开关（`ANIMATOR_DURATION_SCALE == 0`）。
- * 读一次即可：设置页改完回到 App 时窗口会重建，不需要常驻监听。
- */
+/** Keep the popup entry point while sharing the app's live animator-scale observer. */
 @Composable
-internal fun rememberReducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-}
+internal fun rememberReducedMotion(): Boolean = rememberSystemReducedMotion()
 
 internal fun PopupRequest.motionInput(reducedMotion: Boolean) = PopupMotionInput(
     variant = variant,
@@ -518,6 +514,7 @@ private fun PopupFloatingCardOrSheet(
     reducedMotion: Boolean,
     motion: PopupMotion,
     morphStartScreen: Rect?,
+    isStillCurrent: () -> Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     onSecondary: () -> Unit,
@@ -545,6 +542,7 @@ private fun PopupFloatingCardOrSheet(
                 request = request,
                 visible = visible,
                 reducedMotion = reducedMotion,
+                isStillCurrent = isStillCurrent,
                 onDismiss = onDismiss,
                 onConfirm = onConfirm,
                 onSecondary = onSecondary,
@@ -562,6 +560,7 @@ private fun FloatingCardBottomSheet(
     request: FloatingCardRequest,
     visible: Boolean,
     reducedMotion: Boolean,
+    isStillCurrent: () -> Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     onSecondary: () -> Unit,
@@ -583,6 +582,7 @@ private fun FloatingCardBottomSheet(
         request = sheetRequest,
         visible = visible,
         reducedMotion = reducedMotion,
+        isStillCurrent = isStillCurrent,
         onDismiss = onDismiss,
     )
 }
@@ -869,17 +869,7 @@ private fun FloatingCard(
     var footerHeightPx by remember { mutableIntStateOf(0) }
     val footerHeight = with(LocalDensity.current) { footerHeightPx.toDp() }
     val density = LocalDensity.current
-    // 「向下长高」：记住打开时的第一次高度，内容变高后用纵向偏移抵消居中带来的上下移动。
-    // 打开时的位置不变，所以 #222 的单条卡片看起来和以前一样。
-    var openingHeightPx by remember(request.objectId) { mutableIntStateOf(0) }
-    var currentHeightPx by remember(request.objectId) { mutableIntStateOf(0) }
-    val growthOffset = if (request.growDownward) {
-        with(density) {
-            FloatingCardGrowth.verticalOffsetPx(openingHeightPx, currentHeightPx).toDp()
-        }
-    } else {
-        0.dp
-    }
+    val growth = remember(request.objectId) { FloatingCardGrowth() }
     val scrollState = rememberScrollState()
     val contentGapPx = with(density) { PopupTokens.FloatingCardContentGap.roundToPx() }
     // 内容区滚动状态交给正文（#240）：列表超过最大高度后靠它把新行滚进可见区域，
@@ -898,10 +888,12 @@ private fun FloatingCard(
             // [modifier] 必须放在最外层：神奇动画的 graphicsLayer 要罩住背景、阴影与内容，
             // 否则只会缩放正文，白色卡片本体不动。
             modifier
-                .offset(y = growthOffset)
-                .onSizeChanged {
-                    currentHeightPx = it.height
-                    if (openingHeightPx == 0) openingHeightPx = it.height
+                .layout { measurable, constraints ->
+                    val child = measurable.measure(constraints)
+                    val dy = if (request.growDownward) {
+                        growth.verticalOffsetPx(child.height, maxHeight.roundToPx())
+                    } else 0
+                    layout(child.width, child.height) { child.placeRelative(0, dy) }
                 }
                 .widthIn(max = PopupTokens.MaxContentWidth)
                 .fillMaxWidth()
@@ -1181,7 +1173,7 @@ private fun DialogCard(
     maxHeight: Dp = Dp.Unspecified,
 ) {
     val corner = RoundedCornerShape(PopupTokens.DialogCorner)
-    val messageScroll = rememberScrollState()
+    val contentScroll = key(request.objectId) { rememberScrollState() }
     Box(Modifier.fillMaxWidth().padding(horizontal = PopupTokens.SideMargin)) {
         Column(
             Modifier
@@ -1212,21 +1204,22 @@ private fun DialogCard(
                     .semantics { heading() }
                     .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 8.dp),
             )
-            request.message?.let { text ->
-                // 正文超过可用高度时在卡片内纵向滚动，保证底部动作按钮不被顶出屏幕
-                // （长更新说明或大字体）。正文短时 fill = false 保持原来的自然高度。
-                Text(
-                    text = text,
-                    color = AppColors.Ink3,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(messageScroll)
-                        .padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
-                )
+            if (request.message != null || request.body != null) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(contentScroll),
+                ) {
+                    request.message?.let { text ->
+                        Text(
+                            text = text,
+                            color = AppColors.Ink3,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
+                        )
+                    }
+                    request.body?.invoke()
+                }
             }
-            request.body?.invoke()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -2,6 +2,10 @@ package edu.swun.aci.app.ui.app
 
 import kotlin.math.abs
 
+/** Root tabs are ordinary UI state; unknown or absent saved names mean a fresh Home. */
+internal fun restoreSavedMainTab(savedName: String?): MainTab =
+    MainTab.entries.firstOrNull { it.name == savedName } ?: MainTab.HOME
+
 /**
  * 导航动效令牌与策略（Spec #41）：往返时长 180–260ms、低回弹，唯一参数来源。
  *
@@ -18,7 +22,7 @@ object NavMotionTokens {
     const val TopTabExitMs: Int = 180
 
     /** 顶层三页进入时的起始缩放（Fade Through 的轻微放大感，不过冲）。 */
-    const val TopTabEnterScale: Float = 0.92f
+    const val TopTabEnterScale: Float = 0.985f
 
     /** 二级页水平 Shared Axis 进入时长。 */
     const val SubPageEnterMs: Int = 240
@@ -116,6 +120,32 @@ object NavMotionPolicy {
         )
     }
 }
+
+/**
+ * The active tab owns input immediately, even when it is still fading in. Switching which
+ * surface is on top must not change its *visible contribution*. For source-over compositing
+ * the alpha of this layer is its weight divided by the total weight at or below it.
+ */
+internal inline fun tabCompositeAlpha(
+    layer: MainTab,
+    selected: MainTab,
+    weight: (MainTab) -> Float,
+): Float {
+    val own = weight(layer).coerceIn(0f, 1f)
+    if (own <= 0f) return 0f
+    var under = 0f
+    for (other in MainTab.entries) {
+        if (other != layer && other != selected && (layer == selected || other.ordinal < layer.ordinal)) {
+            under += weight(other).coerceIn(0f, 1f)
+        }
+    }
+    return own / (own + under)
+}
+
+/** Tabs per second, derived from input event timestamps, not an assumed display refresh rate. */
+internal fun pillDragVelocity(deltaSlots: Float, elapsedMs: Long): Float =
+    if (elapsedMs <= 0 || !deltaSlots.isFinite()) 0f
+    else (deltaSlots * 1_000f / elapsedMs).coerceIn(-8f, 8f)
 
 /**
  * 二级页面的逻辑身份。

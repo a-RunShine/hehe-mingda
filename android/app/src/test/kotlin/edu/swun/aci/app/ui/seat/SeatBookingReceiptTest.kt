@@ -22,6 +22,12 @@ class SeatBookingReceiptTest {
         SeatTodayResult.Present(SeatLedgerRecord(plan.date, plan.room, plan.seat, plan.studyPeriod,
             plan.segments, plan.uncovered, status = status, completed = true, updatedAt = now,
             attendance = entries))
+    private fun official(segment: ReservationSegment, status: Int = SeatReservationRecord.STATUS_PENDING) =
+        SeatReservationRecord(segment.reserveId, segment.seat, segment.startMinute, segment.endMinute, segment.date, status, segment.room.id)
+    private fun fresh(vararg rows: SeatReservationRecord) =
+        SeatRecordBook.of(SeatReservationsResult.Success(date, rows.toList()), emptyMap())
+    private fun fresh(p: DayPlan) = fresh(*p.segments.filter { it.status == SegmentStatus.RESERVED }
+        .map(::official).toTypedArray())
     private fun immediate(plan: DayPlan, ledger: SeatTodayResult? = null) =
         bookingReceipt(plan, BookingRunOutcome.Planned(date, plan), ledger, now = now)!!
 
@@ -46,6 +52,7 @@ class SeatBookingReceiptTest {
         val combined = mixed.copy(uncovered = listOf(UncoveredInterval(720, 780, UncoveredReason.BOOKING_FAILED)))
         val receipt = immediate(combined)
         assertEquals(ReceiptKind.PARTIAL, receipt.kind)
+        assertTrue(receipt.requiresReconciliation)
         assertEquals(listOf("已确认", "待核验", "失败"), receipt.slots.map { it.label })
         assertEquals("学校拒绝该时段", receipt.slots.last().detail)
         assertTrue(receipt.blocksResubmit)
@@ -54,6 +61,7 @@ class SeatBookingReceiptTest {
         val p = plan(SegmentStatus.RESERVED)
         val partial = immediate(p.copy(uncovered = listOf(UncoveredInterval(660, 720, UncoveredReason.BOOKING_FAILED))))
         assertEquals(ReceiptKind.PARTIAL, partial.kind)
+        assertFalse(partial.requiresReconciliation)
         assertEquals("未覆盖", partial.slots.last().label)
     }
     @Test fun endpointFailureCanNeverBorrowEarlierSuccess() {
@@ -71,7 +79,8 @@ class SeatBookingReceiptTest {
         assertTrue(bad.blocksResubmit)
     }
     @Test fun reopenedLedgerShowsOriginalRoomPaddedSeatAndActualConfirmedTimes() {
-        val receipt = bookingReceipt(ledger = ledger(plan(SegmentStatus.RESERVED)), now = now)!!
+        val p = plan(SegmentStatus.RESERVED)
+        val receipt = bookingReceipt(ledger = ledger(p), now = now, officialBook = fresh(p))!!
         assertEquals(ReceiptKind.CONFIRMED, receipt.kind)
         assertEquals(room.name, receipt.roomLabel)
         assertEquals("007", receipt.seatLabel)
@@ -81,13 +90,16 @@ class SeatBookingReceiptTest {
     @Test fun matchesAttendanceOnlyForThisBookingAndRefreshesWindowsFromClock() {
         val p = plan(SegmentStatus.RESERVED)
         val stored = ledger(p)
-        val early = bookingReceipt(ledger = stored, now = now)!!
-        val open = bookingReceipt(ledger = stored, now = now.withHour(10))!!
+        val early = bookingReceipt(ledger = stored, now = now, officialBook = fresh(p))!!
+        val open = bookingReceipt(ledger = stored, now = now.withHour(10), officialBook = fresh(p))!!
         assertNotEquals(early.attendanceRows.single().title, open.attendanceRows.single().title)
         assertTrue(early.attendanceRows.single().detail.contains("本机签到参考：09:40–10:20"))
         val checked = SeatAttendanceRecord(date, p.seat, 600, 660, checkInStatus = CheckInStatus.CHECKED_IN)
-        val confirmed = bookingReceipt(ledger = ledger(p, listOf(checked)), now = now)!!
-        assertEquals("已签到", confirmed.attendanceRows.single().title)
+        val confirmed = bookingReceipt(ledger = ledger(p, listOf(checked)), now = now,
+            officialBook = fresh(official(p.segments.single(), SeatReservationRecord.STATUS_IN_USE)))!!
+        assertEquals("学习中", confirmed.attendanceRows.single().title)
+        val changed = bookingReceipt(ledger = ledger(p, listOf(checked)), now = now, officialBook = fresh(p))!!
+        assertNotEquals("已签到", changed.attendanceRows.single().title)
         val stray = ledger(plan(SegmentStatus.RESERVED, seat = "099"), listOf(checked.copy(seat = "099")))
         assertFalse(immediate(p, stray).attendanceRows.any { it.title == "已签到" })
     }
@@ -132,7 +144,7 @@ class SeatBookingReceiptTest {
         fun row(i: CheckInStatus, o: CheckOutStatus = CheckOutStatus.NOT_DUE): ReceiptAttendanceRow {
             val p = plan(SegmentStatus.RESERVED)
             val log = SeatAttendanceRecord(date, p.seat, 600, 660, checkInStatus = i, checkOutStatus = o, roomId = room.id)
-            return bookingReceipt(ledger = ledger(p, listOf(log)), now = now)!!.attendanceRows.single()
+            return immediate(p, ledger(p, listOf(log))).attendanceRows.single()
         }
         assertEquals("签到状态待核对", row(CheckInStatus.STATUS_UNKNOWN).title)
         assertTrue(row(CheckInStatus.OFFICIAL_ACTION_REQUIRED).detail.contains("校方记录仍待履约"))
@@ -152,6 +164,20 @@ class SeatBookingReceiptTest {
         assertEquals(refreshed.kind, bookingReceipt(ledger = ledger(later), now = now)?.kind)
         val unrelated = later.copy(segments = later.segments.map { it.copy(reserveId = "other-confirmation") })
         assertEquals(ReceiptKind.CONFIRMED, immediate(p, ledger(unrelated)).kind)
+    }
+
+    @Test fun historicalCancellationDoesNotClaimACurrentSchoolReadWithoutEvidence() {
+        val base = plan(SegmentStatus.CANCELLED)
+        val p = base.copy(segments = listOf(base.segments.single().copy(reserveId = "cancelled-fixture")))
+        val noCurrentProof = bookingReceipt(ledger = ledger(p), now = now,
+            officialBook = fresh(), requireOfficialEvidence = true)!!
+        assertEquals(ReceiptKind.CANCELLED, noCurrentProof.kind)
+        assertTrue(noCurrentProof.isInactiveHistory(hasCurrentAttempt = false))
+        assertTrue(noCurrentProof.summary.contains("本机记录"))
+        assertFalse(noCurrentProof.summary.contains("学校记录已确认"))
+        val verified = bookingReceipt(ledger = ledger(p), now = now,
+            officialBook = fresh(official(p.segments.single(), SeatReservationRecord.STATUS_CANCELLED)), requireOfficialEvidence = true)!!
+        assertTrue(verified.summary.contains("学校记录已确认"))
     }
 
     @Test fun cancelledMorningIsHistoryButNewRequestStillOwnsItsReceipt() {
@@ -186,7 +212,7 @@ class SeatBookingReceiptTest {
 
     @Test fun cancelledSegmentCannotEndOrRequestCheckInForTheOtherSegment() {
         val p = plan(SegmentStatus.CANCELLED, SegmentStatus.RESERVED)
-        val receipt = bookingReceipt(ledger = ledger(p), now = now)!!
+        val receipt = bookingReceipt(ledger = ledger(p), now = now, officialBook = fresh(p))!!
         assertEquals(ReceiptKind.PARTIAL, receipt.kind)
         assertEquals(listOf("已取消", "已确认"), receipt.slots.map { it.label })
         assertEquals("11:00–12:00", receipt.attendanceRows.single().range)
@@ -214,17 +240,144 @@ class SeatBookingReceiptTest {
         assertNotEquals("已确认", history.slots.single().label)
         val current = bookingReceipt(p, BookingRunOutcome.Planned(date, p), ledger(p), now = at)!!
         assertEquals(history.kind, current.kind)
-        assertEquals(ReceiptKind.CONFIRMED, bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59))!!.kind)
-        assertTrue(bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59))!!.showOnFinder)
+        assertEquals(ReceiptKind.CONFIRMED, bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59), officialBook = fresh(p))!!.kind)
+        assertTrue(bookingReceipt(ledger = ledger(p), now = date.atTime(17, 59), officialBook = fresh(p))!!.showOnFinder)
         assertFalse(bookingReceipt(ledger = ledger(p), now = date.atTime(18, 0))!!.showOnFinder)
     }
 
     @Test fun earlierSegmentDoesNotHideLaterStillValidBooking() {
         val p = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED)
-        val ui = bookingReceipt(ledger = ledger(p), now = date.atTime(11, 15))!!
+        val ui = bookingReceipt(ledger = ledger(p), now = date.atTime(11, 15), officialBook = fresh(p))!!
         assertTrue(ui.showOnFinder)
         assertEquals(listOf("时段已过", "已确认"), ui.slots.map { it.label })
         assertFalse(bookingReceipt(ledger = ledger(p), now = date.plusDays(1).atTime(9, 0))!!.showOnFinder)
     }
 
+
+    @Test fun storedAcceptanceAloneNeverDescribesACurrentSchoolReservation() {
+        val receipt = bookingReceipt(ledger = ledger(plan(SegmentStatus.RESERVED)), now = now)!!
+        assertEquals(ReceiptKind.UNVERIFIED, receipt.kind)
+        assertEquals("本机待核验", receipt.slots.single().label)
+        assertTrue(receipt.requiresReconciliation)
+        assertTrue(receipt.attendanceRows.isEmpty())
+    }
+
+    @Test fun officialLunchOnlyCannotConfirmTheLocalEveningAndDoesNotImportTheMorning() {
+        val basis = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED, seat = "013")
+        val lunch = basis.segments[0].copy(startMinute = 720, endMinute = 1080)
+        val evening = basis.segments[1].copy(startMinute = 1080, endMinute = 1320)
+        val p = basis.copy(studyPeriod = StudyPeriod(720, 1350), segments = listOf(lunch, evening),
+            uncovered = listOf(UncoveredInterval(1320, 1350, UncoveredReason.NOT_AVAILABLE)))
+        val morning = official(lunch).copy(seat = "001", startMinute = 600, endMinute = 720,
+            reserveId = "external-morning", status = SeatReservationRecord.STATUS_IN_USE)
+        val book = fresh(morning, official(lunch))
+        val ui = bookingReceipt(ledger = ledger(p), now = now, officialBook = book)!!
+        assertEquals(ReceiptKind.PARTIAL, ui.kind)
+        assertEquals(listOf("12:00–18:00", "18:00–22:00", "22:00–22:30"), ui.slots.map { it.range })
+        assertEquals(listOf("已确认", "本机待核验", "未覆盖"), ui.slots.map { it.label })
+        assertTrue(ui.summary.contains("1 段已确认"))
+        assertTrue(ui.requiresReconciliation)
+        assertEquals(listOf("12:00–18:00"), ui.attendanceRows.map { it.range })
+        val later = bookingReceipt(ledger = ledger(p), now = now, officialBook = fresh(morning, official(lunch), official(evening)))!!
+        assertEquals(listOf("已确认", "已确认", "未覆盖"), later.slots.map { it.label })
+        assertFalse(later.requiresReconciliation)
+    }
+
+    @Test fun failedWrongDatePartialOrRefreshingReadCannotProveLiveSuccessEvenAfterWriteAcknowledgement() {
+        val p = plan(SegmentStatus.RESERVED)
+        val source = official(p.segments.single())
+        val wrongDate = SeatReservationsResult.Success(date.plusDays(1), listOf(source))
+        val incomplete = SeatReservationsResult.Success(date, listOf(source), completePage = false)
+        val snapshots = listOf(null, SeatReservationsResult.TransportFailed("fixture"), wrongDate, incomplete)
+        for (response in snapshots) {
+            val book = response?.let { SeatRecordBook.of(it, emptyMap()) }
+            val ui = bookingReceipt(p, BookingRunOutcome.Planned(date,p), ledger(p), now = now,
+                officialBook = book, requireOfficialEvidence = true)!!
+            assertEquals(ReceiptKind.UNVERIFIED, ui.kind)
+            assertEquals("本机待核验", ui.slots.single().label)
+            assertTrue(ui.attendanceRows.isEmpty())
+        }
+    }
+
+    @Test fun onlyExactVerifiedIdentityCanRetireACurrentReceipt() {
+        val p = plan(SegmentStatus.RESERVED)
+        val accepted = official(p.segments.single())
+        fun ui(vararg rows: SeatReservationRecord) = bookingReceipt(ledger = ledger(p), now = now,
+            officialBook = fresh(*rows))!!
+        assertEquals(ReceiptKind.CANCELLED, ui(accepted.copy(status = SeatReservationRecord.STATUS_CANCELLED)).kind)
+        val ended = ui(accepted.copy(status = SeatReservationRecord.STATUS_FINISHED))
+        assertEquals(ReceiptKind.EXPIRED, ended.kind)
+        assertEquals("校方已结束", ended.slots.single().label)
+        assertTrue(ended.attendanceRows.isEmpty())
+        for (lookalike in listOf(accepted.copy(roomId = room.id + 1), accepted.copy(startMinute = 570),
+            accepted.copy(reserveId = "other"), accepted.copy(date = date.plusDays(1)), accepted.copy(seat = null))) {
+            assertEquals(ReceiptKind.UNVERIFIED, ui(lookalike.copy(status = SeatReservationRecord.STATUS_CANCELLED)).kind)
+        }
+        assertEquals(ReceiptKind.UNVERIFIED, ui(accepted, accepted.copy(status = SeatReservationRecord.STATUS_CANCELLED)).kind)
+    }
+
+    @Test fun oneMatchingIdCannotGraftOldCancellationOntoIdlessSibling() {
+        val p = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED)
+        val noId = p.segments.last().copy(reserveId = null)
+        val result = p.copy(segments = listOf(p.segments.first(), noId))
+        val old = ledger(result.copy(segments = listOf(result.segments.first(), noId.copy(status = SegmentStatus.CANCELLED))))
+        val current = immediate(result, old)
+        assertEquals(ReceiptKind.CONFIRMED, current.kind)
+        assertTrue(current.slots.none { it.label == "已取消" })
+    }
+
+    @Test fun freshOfficialReadResolvesOnlyAnEntireInterruptedRequest() {
+        val chosen = plan(SegmentStatus.PLANNED, SegmentStatus.PLANNED)
+        val accepted = plan(SegmentStatus.RESERVED, SegmentStatus.RESERVED)
+        val pending = accepted.copy(segments = accepted.segments.map { it.copy(status = SegmentStatus.RESERVED_UNVERIFIED) })
+        val read = fresh(accepted)
+        fun project(matches: DayPlan) = bookingReceipt(chosen, BookingRunOutcome.NeedsHuman("network timeout"),
+            ledger(matches, status = SeatLedgerRunStatus.NEEDS_HUMAN), now = now,
+            attemptStartedAt = now.minusSeconds(1), officialBook = read)!!
+        val resolved = project(pending)
+        assertEquals(ReceiptKind.CONFIRMED, resolved.kind)
+        assertTrue("school acceptance is not proof the local write gate is closed", resolved.requiresReconciliation)
+        val incomplete = project(pending.copy(segments = pending.segments.take(1)))
+        assertEquals(ReceiptKind.PARTIAL, incomplete.kind)
+        assertTrue(incomplete.requiresReconciliation)
+    }
+
+    @Test fun returnedOldPlanOrMixedExtraSegmentNeverBelongsToTheSecondRequest() {
+        val wanted = plan(SegmentStatus.PLANNED, seat = "013")
+        val accepted = plan(SegmentStatus.RESERVED, seat = "013")
+        val old = plan(SegmentStatus.RESERVED, seat = "001")
+        val book = fresh(official(accepted.segments.single()))
+        for (wrong in listOf(BookingRunOutcome.Planned(date, old),
+                BookingRunOutcome.Planned(date.plusDays(1), accepted),
+                BookingRunOutcome.Planned(date, accepted.copy(segments = accepted.segments + old.segments)))) {
+            val ui = bookingReceipt(wanted, wrong, ledger(old), now = now, officialBook = book)!!
+            assertEquals(ReceiptKind.UNVERIFIED, ui.kind)
+            assertEquals("013", ui.seatLabel)
+            assertEquals(listOf("所选时段"), ui.slots.map { it.label })
+            assertTrue(ui.requiresReconciliation)
+        }
+    }
+
+    @Test fun repeatedReceiptIdOnTwoDatesIsNotProofOfEitherBooking() {
+        val p = plan(SegmentStatus.RESERVED)
+        val row = official(p.segments.single())
+        val result = bookingReceipt(ledger = ledger(p), now = now,
+            officialBook = fresh(row, row.copy(date = date.plusDays(1))))!!
+        assertEquals(ReceiptKind.UNVERIFIED, result.kind)
+    }
+
+    @Test fun nextBookingGateStillWarnsAfterTimePassesOrTheOfficialListCatchesUp() {
+        val p = plan(SegmentStatus.RESERVED)
+        val device = ledger(p, status = SeatLedgerRunStatus.NEEDS_HUMAN)
+        val school = fresh(p)
+        val live = bookingReceipt(ledger = device, now = now, officialBook = school)!!
+        assertEquals(ReceiptKind.CONFIRMED, live.kind)
+        assertTrue(live.requiresReconciliation)
+        assertTrue(live.summary.contains("暂不能添加"))
+        val closedWindow = bookingReceipt(ledger = device, now = date.atTime(13, 0), officialBook = school)!!
+        assertTrue(closedWindow.showOnFinder)
+        assertTrue(closedWindow.blocksResubmit)
+        val closedLedger = bookingReceipt(ledger = ledger(p), now = now, officialBook = school)!!
+        assertFalse(closedLedger.requiresReconciliation)
+    }
 }

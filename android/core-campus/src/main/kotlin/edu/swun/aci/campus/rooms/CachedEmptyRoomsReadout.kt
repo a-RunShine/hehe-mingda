@@ -41,6 +41,7 @@ class CachedEmptyRoomsReadout(
             EmptyRoomFetch.NotSynced -> Readout.Missing(ReadoutReason.NO_DATA)
             EmptyRoomFetch.SessionExpired -> Readout.Failed(ReadoutReason.SESSION)
             is EmptyRoomFetch.TransportFailed -> Readout.Failed(ReadoutReason.TRANSPORT)
+            is EmptyRoomFetch.Corrupt -> Readout.Failed(ReadoutReason.CORRUPT)
         }
     }
 

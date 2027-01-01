@@ -1,6 +1,5 @@
 package edu.swun.aci.app.ui.seat
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +11,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -19,9 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -66,18 +65,49 @@ internal data class SeatBookingReceiptUi(
     val summary: String,
     val slots: List<ReceiptSlot>,
     val attendanceRows: List<ReceiptAttendanceRow>,
+    val requiresReconciliation: Boolean,
 ) {
-    val title: String get() = kind.title
-    val blocksResubmit: Boolean get() = kind.blocksResubmit
-    val showOnFinder: Boolean get() = kind != ReceiptKind.EXPIRED
+    val title: String get() = if (kind == ReceiptKind.CONFIRMED && requiresReconciliation) "预约已确认 · 待收尾" else kind.title
+    val blocksResubmit: Boolean get() = requiresReconciliation || kind.blocksResubmit
+    val showOnFinder: Boolean get() = kind != ReceiptKind.EXPIRED || requiresReconciliation
     fun isInactiveHistory(hasCurrentAttempt: Boolean): Boolean =
-        kind == ReceiptKind.CANCELLED || (kind == ReceiptKind.NO_ACTIVE && !hasCurrentAttempt)
+        !requiresReconciliation && (kind == ReceiptKind.CANCELLED || (kind == ReceiptKind.NO_ACTIVE && !hasCurrentAttempt))
 }
 
 private fun dateLabel(date: LocalDate, today: LocalDate): String {
     val relative = when (date) { today -> "今天 · "; today.plusDays(1) -> "明天 · "; else -> "" }
     return "${relative}${date.monthValue}月${date.dayOfMonth}日"
 }
+
+/** Projection only: never write a school response back into the booking or attendance ledger here. */
+private data class ReceiptProof(
+    val segment: ReservationSegment,
+    val official: SeatReservationRecord? = null,
+    val deviceOnly: Boolean = false,
+)
+
+private fun ReservationSegment.proof(book: SeatRecordBook?, currentProofRequired: Boolean): ReceiptProof {
+    if (status != SegmentStatus.RESERVED && status != SegmentStatus.RESERVED_UNVERIFIED && status != SegmentStatus.CANCELLED)
+        return ReceiptProof(this)
+    val row = book?.verifiedReceiptRow(this)
+    return when {
+        row?.isCancelledStatus == true -> ReceiptProof(copy(status = SegmentStatus.CANCELLED, failureReason = null), row)
+        row != null && status != SegmentStatus.CANCELLED -> ReceiptProof(copy(status = SegmentStatus.RESERVED, failureReason = null), row)
+        row != null -> ReceiptProof(copy(status = SegmentStatus.RESERVED_UNVERIFIED), deviceOnly = true)
+        status == SegmentStatus.RESERVED && (currentProofRequired || book != null) ->
+            ReceiptProof(copy(status = SegmentStatus.RESERVED_UNVERIFIED), deviceOnly = true)
+        else -> ReceiptProof(this)
+    }
+}
+
+private fun ReservationSegment.isSameSlot(other: ReservationSegment) =
+    date == other.date && room.id == other.room.id && seat == other.seat &&
+        startMinute == other.startMinute && endMinute == other.endMinute
+
+private fun DayPlan.describes(request: DayPlan): Boolean =
+    date == request.date && room.id == request.room.id && seat == request.seat && studyPeriod == request.studyPeriod &&
+        segments.isNotEmpty() && segments.size == request.segments.size &&
+        request.segments.all { wanted -> segments.count { it.isSameSlot(wanted) } == 1 }
 
 /** A selected candidate is not an accepted booking, even if a previous run chose the same seat. */
 internal fun bookingReceipt(
@@ -88,11 +118,15 @@ internal fun bookingReceipt(
     submitting: Boolean = false,
     now: LocalDateTime,
     attemptStartedAt: LocalDateTime? = null,
+    officialBook: SeatRecordBook? = null,
+    requireOfficialEvidence: Boolean = false,
 ): SeatBookingReceiptUi? {
     val record = (ledger as? SeatTodayResult.Present)?.record
     val historical = !submitting && outcome == null && attempt == null
     if (historical && record == null && ledger !is SeatTodayResult.Corrupt) return null
-    val plan = if (historical) record?.toPlan() else (outcome as? BookingRunOutcome.Planned)?.plan ?: attempt
+    val claimed = outcome as? BookingRunOutcome.Planned
+    val returnedPlan = claimed?.plan?.takeIf { it.date == claimed.date && (attempt == null || it.describes(attempt)) }
+    val plan = if (historical) record?.toPlan() else returnedPlan ?: attempt
     val date = plan?.date ?: when (outcome) {
         is BookingRunOutcome.NoSeat -> outcome.date
         is BookingRunOutcome.Disabled -> outcome.date
@@ -107,18 +141,15 @@ internal fun bookingReceipt(
             it.studyPeriod == attempt.studyPeriod
     }?.let { saved ->
         val scoped = saved.segments.filter { seg -> attempt!!.segments.any { requested ->
-            seg.date == requested.date && seg.room.id == requested.room.id && seg.seat == requested.seat &&
-                seg.startMinute == requested.startMinute && seg.endMinute == requested.endMinute
+            seg.isSameSlot(requested)
         } }
         saved.copy(segments = scoped, uncovered = saved.uncovered.filter { gap ->
             gap.startMinute >= attempt!!.studyPeriod.startMinute && gap.endMinute <= attempt.studyPeriod.endMinute
         }).takeIf { scoped.isNotEmpty() }
     }
-    val returnedPlan = (outcome as? BookingRunOutcome.Planned)?.plan
     val persisted = record?.toPlan()?.let { day ->
         if (returnedPlan == null) day else day.copy(segments = day.segments.filter { saved ->
-            returnedPlan.segments.any { it.date == saved.date && it.seat == saved.seat &&
-                it.room.id == saved.room.id && it.startMinute == saved.startMinute && it.endMinute == saved.endMinute }
+            returnedPlan.segments.any { it.isSameSlot(saved) }
         }, uncovered = day.uncovered.filter { gap -> gap.startMinute >= returnedPlan.studyPeriod.startMinute &&
             gap.endMinute <= returnedPlan.studyPeriod.endMinute })
     }
@@ -127,21 +158,22 @@ internal fun bookingReceipt(
         returnedPlan.seat == persisted.seat && returnedPlan.studyPeriod == persisted.studyPeriod &&
         returnedPlan.segments.size == persisted.segments.size &&
         returnedPlan.segments.zip(persisted.segments).all { (result, saved) ->
-            result.date == saved.date && result.room.id == saved.room.id && result.seat == saved.seat &&
-                result.startMinute == saved.startMinute && result.endMinute == saved.endMinute &&
-                (result.reserveId.isNullOrBlank() || result.reserveId == saved.reserveId) &&
+            result.isSameSlot(saved) &&
+                (if (!result.reserveId.isNullOrBlank()) result.reserveId == saved.reserveId
+                 else saved.reserveId.isNullOrBlank() && attemptStartedAt != null && !record.updatedAt.isBefore(attemptStartedAt)) &&
                 (result.status != SegmentStatus.RESERVED || saved.status in setOf(SegmentStatus.RESERVED, SegmentStatus.CANCELLED))
-        } && (returnedPlan.segments.any { !it.reserveId.isNullOrBlank() } ||
-            (attemptStartedAt != null && !record.updatedAt.isBefore(attemptStartedAt)))
+        } && returnedPlan.segments.isNotEmpty()
     val evidence = when {
         submitting -> null
         sameReservation -> persisted
-        outcome is BookingRunOutcome.Planned -> outcome.plan
+        outcome is BookingRunOutcome.Planned -> returnedPlan
         interruptedRecord != null -> interruptedRecord.toPlan()
         historical -> plan
         else -> null
     }
-    val segments = evidence?.segments.orEmpty()
+    val proofs = evidence?.segments.orEmpty().map { it.proof(officialBook, historical || requireOfficialEvidence) }
+    val segments = proofs.map { it.segment }
+    val finished = proofs.filter { it.official?.isFinishedStatus == true }.map { it.segment }.toSet()
     val confirmed = segments.count { it.status == SegmentStatus.RESERVED }
     val cancelled = segments.count { it.status == SegmentStatus.CANCELLED }
     val unknown = segments.count { it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED }
@@ -149,18 +181,23 @@ internal fun bookingReceipt(
     fun elapsed(segment: ReservationSegment): Boolean =
         !now.isBefore(segment.date.atStartOfDay().plusMinutes(segment.endMinute.toLong()))
     // Expiration is only a presentation fact. It is not a school checkout, cancellation or no-show result.
-    val hasElapsedBooking = segments.isNotEmpty() && (confirmed > 0 || unknown > 0) && segments.all(::elapsed)
+    val hasElapsedBooking = segments.isNotEmpty() && (confirmed > 0 || unknown > 0) && segments.all { elapsed(it) || it in finished }
+    val interrupted = outcome is BookingRunOutcome.NeedsHuman || historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN
+    val coveredAttempt = attempt == null || attempt.segments.all { wanted -> proofs.any { proof ->
+        proof.segment.isSameSlot(wanted)
+    } }
+    val interruptionPending = interrupted && !(proofs.isNotEmpty() && proofs.all { it.official != null } && coveredAttempt)
     val kind = when {
         submitting -> ReceiptKind.SUBMITTING
         outcome == BookingRunOutcome.AlreadyRunning -> ReceiptKind.ALREADY_RUNNING
         hasElapsedBooking -> ReceiptKind.EXPIRED
-        outcome is BookingRunOutcome.NeedsHuman && confirmed > 0 -> ReceiptKind.PARTIAL
-        outcome is BookingRunOutcome.NeedsHuman -> ReceiptKind.NEEDS_HUMAN
+        interruptionPending && confirmed > 0 -> ReceiptKind.PARTIAL
+        interruptionPending && outcome is BookingRunOutcome.NeedsHuman -> ReceiptKind.NEEDS_HUMAN
         outcome is BookingRunOutcome.Disabled -> ReceiptKind.DISABLED
         outcome is BookingRunOutcome.NoSeat -> ReceiptKind.NO_SEAT
         outcome is BookingRunOutcome.QueryFailed -> ReceiptKind.QUERY_FAILED
         historical && ledger is SeatTodayResult.Corrupt -> ReceiptKind.UNREADABLE
-        historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN && confirmed == 0 -> ReceiptKind.NEEDS_HUMAN
+        interruptionPending && confirmed == 0 -> ReceiptKind.NEEDS_HUMAN
         confirmed > 0 && confirmed == segments.size && evidence?.uncovered.isNullOrEmpty() -> ReceiptKind.CONFIRMED
         confirmed > 0 -> ReceiptKind.PARTIAL
         cancelled > 0 && cancelled == segments.size -> ReceiptKind.CANCELLED
@@ -170,14 +207,18 @@ internal fun bookingReceipt(
         allFailed -> ReceiptKind.FAILED
         else -> ReceiptKind.UNVERIFIED
     }
+    val localBlock = record?.takeIf { it.date == date }?.manualBookingAdmission?.blockReason
     val summary = when (kind) {
         ReceiptKind.SUBMITTING -> "正在等待学校返回结果，请勿重复提交。"
-        ReceiptKind.CONFIRMED -> ""
-        ReceiptKind.EXPIRED -> "这是历史预约，原预约时段已过。实际签到、签退或违约结果以学习通预约记录为准。"
-        ReceiptKind.CANCELLED -> "学校记录已确认取消，无需为已取消的时段签到。"
+        ReceiptKind.CONFIRMED -> if (localBlock == null) "" else
+            "学校已确认时段；本机上次提交仍待处理，暂不能添加时段。"
+        ReceiptKind.EXPIRED -> if (finished.isNotEmpty() && segments.all { it in finished }) "学校记录显示预约已结束。" else "这是历史预约，原预约时段已过。实际签到、签退或违约结果以学习通预约记录为准。"
+        ReceiptKind.CANCELLED -> if (proofs.isNotEmpty() && proofs.all { it.official?.isCancelledStatus == true })
+            "学校记录已确认取消，无需为已取消的时段签到。"
+        else "本机记录显示已取消；最新学校状态以学习通预约记录为准。"
         ReceiptKind.NO_ACTIVE -> "部分时段已取消，其他时段未约成。"
         ReceiptKind.PARTIAL -> "${confirmed} 段已确认" + when {
-            interruptedRecord != null || (historical && record?.status == SeatLedgerRunStatus.NEEDS_HUMAN) ->
+            interruptionPending ->
                 "，其余时段需到学习通核对，请勿重复预约。"
             cancelled > 0 && unknown > 0 -> "，${cancelled} 段已取消；另有 ${unknown} 段待核对。"
             cancelled > 0 -> "，${cancelled} 段已取消。"
@@ -199,11 +240,12 @@ internal fun bookingReceipt(
         if (evidence == null && plan != null) {
             plan.segments.forEach { add(it.startMinute to ReceiptSlot(it.timeRangeText, "所选时段", ReceiptTone.NEUTRAL)) }
         } else {
-            segments.forEach { segment ->
+            proofs.forEach { proof ->
+                val segment = proof.segment
                 val (label, tone) = when (segment.status) {
-                    SegmentStatus.RESERVED -> if (elapsed(segment)) "时段已过" to ReceiptTone.NEUTRAL else "已确认" to ReceiptTone.OK
+                    SegmentStatus.RESERVED -> if (segment in finished) "校方已结束" to ReceiptTone.NEUTRAL else if (elapsed(segment)) "时段已过" to ReceiptTone.NEUTRAL else "已确认" to ReceiptTone.OK
                     SegmentStatus.CANCELLED -> "已取消" to ReceiptTone.NEUTRAL
-                    SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING -> if (elapsed(segment)) "时段已过 · 待核验" to ReceiptTone.NOTICE else "待核验" to ReceiptTone.NOTICE
+                    SegmentStatus.RESERVED_UNVERIFIED, SegmentStatus.SUBMITTING -> if (elapsed(segment)) "时段已过 · 待核验" to ReceiptTone.NOTICE else (if (proof.deviceOnly) "本机待核验" else "待核验") to ReceiptTone.NOTICE
                     SegmentStatus.PLANNED -> "未确认" to ReceiptTone.NEUTRAL
                     SegmentStatus.FAILED -> "失败" to ReceiptTone.ERROR
                     SegmentStatus.UNCOVERED -> "未覆盖" to ReceiptTone.NEUTRAL
@@ -227,16 +269,32 @@ internal fun bookingReceipt(
         kind == ReceiptKind.EXPIRED || confirmed == 0 -> emptyList()
         attendance is SeatAttendanceStatus.Corrupt -> listOf(ReceiptAttendanceRow("", "签到记录无法读取",
             "到馆后在学校页面核对签到状态。", ReceiptTone.NOTICE))
+        proofs.any { it.official != null } -> proofs.filter {
+            it.segment.status == SegmentStatus.RESERVED && it.segment !in finished && it.official != null
+        }.flatMap { proof ->
+            val row = requireNotNull(proof.official)
+            if (row.isCheckedInStatus) listOf(ReceiptAttendanceRow(proof.segment.timeRangeText, row.statusLabel,
+                "学习通本次返回的签到状态。", ReceiptTone.LIVE))
+            else SeatAttendancePlanner.project(listOf(proof.segment), emptyList(), now).map(::attendanceReceiptRow)
+        }
         record != null && (historical || sameReservation || interruptedRecord != null) && evidence != null ->
             // Use only the matched receipt's segments, never the whole day for a fresh request.
-            SeatAttendancePlanner.project(evidence.segments, record.attendance, now).map(::attendanceReceiptRow)
+            SeatAttendancePlanner.project(segments, record.attendance, now).map(::attendanceReceiptRow)
         else -> SeatAttendancePlanner.project(segments, emptyList(), now).map { view ->
             ReceiptAttendanceRow(view.timeRangeText, "签到状态待核对",
                 "${referenceWindow(view, checkIn = true)}。只确认了预约，到馆后按校方提示办理。", ReceiptTone.NEUTRAL)
         }
     }
+    val requiresReconciliation = localBlock != null || when (kind) {
+        ReceiptKind.SUBMITTING, ReceiptKind.UNVERIFIED, ReceiptKind.NEEDS_HUMAN,
+        ReceiptKind.UNREADABLE, ReceiptKind.ALREADY_RUNNING -> true
+        ReceiptKind.PARTIAL -> unknown > 0 || interruptionPending
+        else -> false
+    }
+    val summaryWithLocalGuard = if (localBlock != null && kind in setOf(ReceiptKind.EXPIRED, ReceiptKind.CANCELLED, ReceiptKind.NO_ACTIVE))
+        "$summary 本机提交仍待处理，暂不能添加时段。" else summary
     return SeatBookingReceiptUi(kind, date, date?.let { dateLabel(it, now.toLocalDate()) }, plan?.room?.name,
-        plan?.seat?.takeIf(String::isNotBlank), summary, rows, attendanceRows)
+        plan?.seat?.takeIf(String::isNotBlank), summaryWithLocalGuard, rows, attendanceRows, requiresReconciliation)
 }
 
 // A separate, evidence-based status. Never use the booking receipt or an elapsed timer as proof of attendance.
@@ -322,81 +380,96 @@ internal fun SeatBookingReceipt(
     onOfficial: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
     refreshing: Boolean = false,
+    initiallyCollapsed: Boolean = false,
 ) {
     SeatReceiptResumeRefresh(onRefresh)
     val tone = receipt.kind.tone
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AppColors.Card)) {
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("预约回执", color = AppColors.Ink3, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                receipt.dateLabel?.let { Text(" /  $it", color = AppColors.Ink2, fontSize = 12.sp) }
+    val shape = RoundedCornerShape(18.dp)
+    val reveal = rememberSaveable(initiallyCollapsed, receipt.date, receipt.roomLabel, receipt.seatLabel,
+        receipt.kind, receipt.slots) { mutableStateOf(!initiallyCollapsed) }
+    val hasDetails = receipt.roomLabel != null || receipt.slots.isNotEmpty() || receipt.attendanceRows.isNotEmpty() ||
+        onRefresh != null || onOfficial != null || onDismiss != null
+    Column(modifier.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
+        .padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(32.dp).background(tone.tint, CircleShape), contentAlignment = Alignment.Center) {
+                if (receipt.kind == ReceiptKind.SUBMITTING) CircularProgressIndicator(
+                    Modifier.size(18.dp), color = tone.ink, strokeWidth = 2.dp)
+                else LineSvgIcon(tone.icon, tone.ink, size = 18.dp)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(36.dp).background(tone.tint, CircleShape), contentAlignment = Alignment.Center) {
-                    if (receipt.kind == ReceiptKind.SUBMITTING) CircularProgressIndicator(
-                        Modifier.size(20.dp), color = tone.ink, strokeWidth = 2.dp)
-                    else LineSvgIcon(tone.icon, tone.ink, size = 21.dp)
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(listOfNotNull("预约回执", receipt.dateLabel).joinToString(" · "),
+                    color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 16.sp)
                 Text(receipt.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                    color = AppColors.Ink, fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 29.sp)
-            }
-            if (receipt.summary.isNotEmpty()) Text(receipt.summary, color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
-            if (receipt.roomLabel != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(AppColors.Cell,
-                    RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
-                if (receipt.seatLabel != null) Text("${receipt.seatLabel} 号", color = AppColors.Ink,
-                    fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
-                Text(receipt.roomLabel, Modifier.weight(1f), color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 19.sp)
-            }
-            receipt.slots.forEach { slot ->
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(slot.range, modifier = Modifier.weight(1f), color = AppColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text(slot.label, color = slot.tone.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                    slot.detail?.let { Text(it, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp) }
-                }
+                    color = AppColors.Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 24.sp)
             }
         }
-        if (receipt.attendanceRows.isNotEmpty()) {
-            val divider = AppColors.Line
-            Canvas(Modifier.fillMaxWidth().height(1.dp)) {
-                drawLine(divider, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+        if (receipt.summary.isNotBlank()) Text(receipt.summary, color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
+        if (initiallyCollapsed && hasDetails) {
+            SeatAgendaAction(if (reveal.value) "收起时段明细" else "查看时段明细",
+                if (reveal.value) "M6 15l6-6 6 6" else LineIcons.CHEVRON_DOWN, Modifier.fillMaxWidth()) {
+                reveal.value = !reveal.value
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        }
+        if (reveal.value) {
+            if (receipt.roomLabel != null || receipt.slots.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppColors.Cell)
+                    .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    receipt.roomLabel?.let { room ->
+                        Column {
+                            receipt.seatLabel?.let { seat ->
+                                Text("${seat} 号", color = AppColors.Ink, fontSize = 17.sp, lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                            Text(room, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                    }
+                    receipt.slots.forEachIndexed { index, slot ->
+                        if (index > 0 || receipt.roomLabel != null) ReceiptRule()
+                        Column {
+                            SeatAdaptivePair(
+                                leading = { m -> Text(slot.range, m, color = AppColors.Ink, fontSize = 15.sp,
+                                    lineHeight = 21.sp, fontWeight = FontWeight.SemiBold) },
+                                trailing = { m -> Text(slot.label, m, color = slot.tone.ink,
+                                    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium) })
+                            slot.detail?.takeIf(String::isNotBlank)?.let {
+                                Text(it, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (receipt.attendanceRows.isNotEmpty()) {
+                Text("到馆与签到", Modifier.semantics { heading() }, color = AppColors.Ink2,
+                    fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold)
                 receipt.attendanceRows.forEach { row ->
-                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(24.dp).background(row.tone.tint, CircleShape), contentAlignment = Alignment.Center) {
-                            LineSvgIcon(row.tone.icon, row.tone.ink, size = 15.dp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(22.dp).background(row.tone.tint, CircleShape), contentAlignment = Alignment.Center) {
+                            LineSvgIcon(row.tone.icon, row.tone.ink, size = 14.dp)
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(row.title, color = row.tone.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(row.title, color = row.tone.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
                             val prefix = if (receipt.attendanceRows.size > 1) "${row.range} · " else ""
-                            Text(prefix + row.detail, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 19.sp)
+                            Text(prefix + row.detail, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
                         }
                     }
                 }
             }
-        }
-        if (receipt.kind != ReceiptKind.SUBMITTING) {
-            if (onOfficial != null) TextButton(onClick = onOfficial, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("打开学校页面", color = AppColors.PrimaryInk, fontWeight = FontWeight.SemiBold)
-            }
-            if (onDismiss != null || onRefresh != null) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                onRefresh?.let { TextButton({ it() }, Modifier.heightIn(min = 48.dp), enabled = !refreshing) {
-                    Text(if (refreshing) "正在核对…" else "核对学校签到状态",
-                        color = if (refreshing) AppColors.Ink3 else AppColors.PrimaryInk, fontSize = 13.sp)
-                } }
-                onDismiss?.let { TextButton({ it() }, Modifier.heightIn(min = 48.dp)) {
+            if (receipt.kind != ReceiptKind.SUBMITTING) {
+                onOfficial?.let { SeatAgendaAction("打开学校页面", LineIcons.DOOR, Modifier.fillMaxWidth(), onClick = it) }
+                onRefresh?.let { refresh -> SeatAgendaAction(if (refreshing) "正在核对…" else "核对学校签到状态", LineIcons.CLOCK,
+                    Modifier.fillMaxWidth(), enabled = !refreshing, onClick = refresh) }
+                onDismiss?.let { TextButton(it, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("收起回执", color = AppColors.Ink2, fontSize = 13.sp)
                 } }
             }
         }
     }
+}
+
+@Composable
+private fun ReceiptRule() {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
 }
 
 /** A closed booking is history, not the current finding workflow. Its full receipt lives in records. */
@@ -423,12 +496,15 @@ internal fun SeatPastReceiptStrip(receipt: SeatBookingReceiptUi, onRecords: () -
 
 @Composable
 internal fun OfficialAppAction(unavailable: Boolean, onOpen: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        FinderLink("打开学习通办理") { onOpen() }
-        Text(if (unavailable) "未检测到学习通或暂时无法打开，请手动进入学校预约平台。"
-            else "到馆后按学习通「我的预约」提示办理，返回 Hehe 自动核验学校状态。",
-            modifier = Modifier.padding(horizontal = 4.dp), color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-        // The parent finder slot owns reflow here; don't animate the same height twice.
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
+        .padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("到馆办理", Modifier.semantics { heading() }, color = AppColors.Ink,
+            fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+        SeatAgendaAction("打开学习通办理", LineIcons.DOOR, Modifier.fillMaxWidth(), onClick = onOpen)
+        if (unavailable) Text("未能打开学习通，请在学习通「我的预约」办理。",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = AppColors.WarnInk,
+            fontSize = 13.sp, lineHeight = 18.sp)
         SeatArrivalSetup(reflowEnabled = false)
     }
 }

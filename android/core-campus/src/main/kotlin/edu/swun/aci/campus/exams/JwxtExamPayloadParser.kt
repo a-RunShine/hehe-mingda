@@ -43,9 +43,9 @@ object JwxtExamPayloadParser {
         val itemsArray = json["items"] as? JsonArray ?: return ExamFetch.NoData
         val result = ArrayList<ExamItem>(itemsArray.size)
         for (element in itemsArray) {
-            val row = element as? JsonObject ?: continue
+            val row = element as? JsonObject ?: return unreadableRows()
             val courseName = row.str("kcmc")
-            if (courseName.isEmpty()) continue
+            if (courseName.isEmpty()) return unreadableRows()
             val timeText = row.str("kssj")
             val (startAt, endAt) = parseTimeRange(timeText)
             val rawCampus = row.str("cdxqmc").ifEmpty { row.str("xqmc") }
@@ -69,6 +69,8 @@ object JwxtExamPayloadParser {
         }
         return ExamFetch.Ok(result)
     }
+
+    private fun unreadableRows() = ExamFetch.TransportFailed("考试安排未能完整读取，请重试")
 
     internal fun parseTimeRange(raw: String): Pair<LocalDateTime?, LocalDateTime?> {
         val match = TIME_RANGE_REGEX.find(raw.trim()) ?: return null to null

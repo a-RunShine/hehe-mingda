@@ -157,7 +157,73 @@ class AppPaletteContractTest {
         // 小脸底色只做非文字图形块，必须能从页面底 / 卡片面上分辨
         Pair("小脸红底 / 页面底", p.brand.mascotBg, p.surface.page, 3.0),
         Pair("小脸红底 / 卡片面", p.brand.mascotBg, p.surface.card, 3.0),
-    ) + courseTonePairs(p) + courseSurfacePairs(p)
+    ) + courseTonePairs(p) + courseSurfacePairs(p) + supportingInkPairs(p) + dockReadingPairs(p) + disclosurePairs(p)
+
+    /** 小字号的日期、时段、结果数量等不是装饰；在已使用的中性表面都可读。 */
+    private fun supportingInkPairs(p: AppPalette): List<Pair> = listOf(
+        Pair("辅助文字 / 页面底", p.surface.ink4, p.surface.page, 4.5),
+        Pair("辅助文字 / 卡片面", p.surface.ink4, p.surface.card, 4.5),
+        Pair("辅助文字 / 抬升面", p.surface.ink4, p.surface.raised, 4.5),
+        Pair("辅助文字 / 日常大卡", p.surface.ink4, p.surface.hero, 4.5),
+        Pair("辅助文字 / 中性选中底", p.surface.ink4, p.surface.sel, 4.5),
+        Pair("辅助文字 / 格子底", p.surface.ink4, p.surface.cell, 4.5),
+    )
+
+    /**
+     * 底栏衬底只保证文字区域，不假定折射取样一定来自白底或页面底。
+     * 按完整 alpha 在最暗、最亮及品牌按钮底上合成；真实渲染仍须验证渐隐边缘
+     * 不穿过文字，药丸的高光亦不会把文字区域变亮。
+     */
+    private fun dockReadingPairs(p: AppPalette): List<Pair> = listOf(
+        "黑色内容" to Color.Black,
+        "白色内容" to Color.White,
+        "主色内容" to p.surface.primary,
+        "页面内容" to p.surface.page,
+    ).flatMap { (name, backdrop) ->
+        val readingSurface = over(p.surface.glass.dockTextScrim, backdrop)
+        listOf(
+            Pair("底栏闲置文字 / 衬底（$name）", p.surface.navIdle, readingSurface, 4.5),
+            Pair("底栏选中文字 / 衬底（$name）", p.surface.primaryInk, readingSurface, 4.5),
+        )
+    }
+
+    /** 折角表达可进入或展开，不是装饰；非文字控件按 3:1 验中性面。 */
+    private fun disclosurePairs(p: AppPalette): List<Pair> = listOf(
+        Pair("折角 / 页面底", p.surface.chevron, p.surface.page, 3.0),
+        Pair("折角 / 卡片面", p.surface.chevron, p.surface.card, 3.0),
+        Pair("折角 / 抬升面", p.surface.chevron, p.surface.raised, 3.0),
+        Pair("折角 / 日常大卡", p.surface.chevron, p.surface.hero, 3.0),
+        Pair("折角 / 中性选中底", p.surface.chevron, p.surface.sel, 3.0),
+        Pair("折角 / 格子底", p.surface.chevron, p.surface.cell, 3.0),
+    )
+
+    @Test
+    fun `浅深两套旧折角都不可作为可见的交互指示`() {
+        val light = Palettes.Light
+        val dark = Palettes.Dark
+        val oldLight = light.copy(surface = light.surface.copy(chevron = Color(0xFFC4CAD5)))
+        val oldDark = dark.copy(surface = dark.surface.copy(chevron = Color(0xFF6B605E)))
+        assertTrue(contrastViolations(disclosurePairs(oldLight)).any { "折角 / 卡片面" in it })
+        assertTrue(contrastViolations(disclosurePairs(oldDark)).any { "折角 / 抬升面" in it })
+    }
+
+    @Test
+    fun `旧辅助文字和缺失底栏衬底会触发新契约`() {
+        val light = Palettes.Light
+        val oldInk = light.copy(surface = light.surface.copy(ink4 = Color(0xFF7D8798)))
+        assertTrue(contrastViolations(supportingInkPairs(oldInk)).any { "辅助文字 / 卡片面" in it })
+        val dark = Palettes.Dark
+        val oldDarkInk = dark.copy(surface = dark.surface.copy(ink4 = Color(0xFF948785)))
+        assertTrue(contrastViolations(supportingInkPairs(oldDarkInk)).any { "辅助文字 / 抬升面" in it })
+        val oldNav = light.copy(surface = light.surface.copy(navIdle = Color(0xFF9AA3B2)))
+        assertTrue(contrastViolations(dockReadingPairs(oldNav)).any { "底栏闲置文字" in it })
+        for (palette in listOf(light, dark)) {
+            val noScrim = palette.copy(surface = palette.surface.copy(
+                glass = palette.surface.glass.copy(dockTextScrim = Color.Transparent),
+            ))
+            assertTrue(contrastViolations(dockReadingPairs(noScrim)).any { "底栏选中文字" in it })
+        }
+    }
 
     /**
      * 课表协调暖色调色板（Spec #53）：每个色槽逐个验证，不是抽样。
@@ -564,6 +630,8 @@ class AppPaletteContractTest {
      *
      * 深浅两套逐个颜色取 ARGB，按固定顺序拼成确定性字符串再取 SHA-256：色板内部
      * 如何分组都可以改，但门面名与每个颜色值必须逐位不变。任何一格漂移都会让哈希改变。
+     * 本轮可读性调整只改 Ink4 / NavIdle / Chevron 并新增 Glass.dockTextScrim，已逐项核对旧/新快照，
+     * 其余 209 个原有语义色值不变；下列哈希钉住经明确调整后的基线。
      */
     private fun facadeSnapshot(palette: AppPalette): String {
         val previous = Palettes.current
@@ -703,6 +771,7 @@ class AppPaletteContractTest {
                 add("AppColors.Chart.timelineBg" to AppColors.Chart.timelineBg)
                 add("AppColors.Chart.border" to AppColors.Chart.border)
                 add("AppColors.Glass.barFill" to AppColors.Glass.barFill)
+                add("AppColors.Glass.dockTextScrim" to AppColors.Glass.dockTextScrim)
                 add("AppColors.Glass.barEdge" to AppColors.Glass.barEdge)
                 add("AppColors.Glass.barShadow" to AppColors.Glass.barShadow)
                 add("AppColors.Glass.barVeil" to AppColors.Glass.barVeil)
@@ -770,9 +839,9 @@ class AppPaletteContractTest {
     fun `浅色与深色门面颜色值快照逐位不变`() {
         val light = facadeSnapshot(Palettes.Light)
         val dark = facadeSnapshot(Palettes.Dark)
-        assertEquals(212, light.lines().size)
-        assertEquals(212, dark.lines().size)
-        assertEquals("浅色门面色板快照漂移：AppColors / SwunColors 的颜色值必须与基线逐位一致", "fd352e1afc12afdcb86be494290a025133fd900a6a6dfdca09a8e1df70997bf6", sha256(light))
-        assertEquals("深色门面色板快照漂移：AppColors / SwunColors 的颜色值必须与基线逐位一致", "ec5f3a726c960faf6937816f583244b94b0c0971f8d7f209a962d0e2fb6d3900", sha256(dark))
+        assertEquals(213, light.lines().size)
+        assertEquals(213, dark.lines().size)
+        assertEquals("浅色门面色板快照漂移：AppColors / SwunColors 的颜色值必须与基线逐位一致", "8ffdff64c827f733d72bbf96d038966bdbdaf9a03331aa7d8a2f8102f745440a", sha256(light))
+        assertEquals("深色门面色板快照漂移：AppColors / SwunColors 的颜色值必须与基线逐位一致", "a3ac2f91bcf2c2c990523aa892ccc3dcf9c972c21b9771b530df0112da815c97", sha256(dark))
     }
 }

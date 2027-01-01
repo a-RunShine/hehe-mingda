@@ -125,9 +125,9 @@ fun ExamScheduleScreen(
                     }
                 }
                 ExamFetch.NoData -> ExamMessageState(
-                    message = "本学期暂无考试安排",
-                    actionLabel = null,
-                    onAction = null,
+                    message = "暂未取得考试安排",
+                    actionLabel = "重试",
+                    onAction = onRetry,
                 )
                 is ExamFetch.SessionExpired -> ExamMessageState(
                     message = "校园会话已失效，请重新验证后重试",

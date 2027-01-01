@@ -1,9 +1,8 @@
 package edu.swun.aci.app.ui.app
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
+import edu.swun.aci.app.ui.app.motion.reflowSize
+
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,7 +79,6 @@ import edu.swun.aci.app.ui.app.hehe.pressScale
 import edu.swun.aci.signer.LoginFailureKind
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /**
  * 冷启动把图标交到登录页时的相位：
@@ -272,56 +270,58 @@ fun LoginEntryScreen(
                         onSubmit(username.trim(), password)
                     },
                 )
-                if (shownError != null) {
-                    val tone = if (localError != null || credentialMismatch) SwunColors.Error else SwunColors.BackInk
-                    if (!shownTitle.isNullOrBlank() && !credentialMismatch && localError == null) {
-                        Spacer(Modifier.height(10.dp))
+                Column(Modifier.fillMaxWidth().reflowSize()) {
+                    if (shownError != null) {
+                        val tone = if (localError != null || credentialMismatch) SwunColors.Error else SwunColors.BackInk
+                        if (!shownTitle.isNullOrBlank() && !credentialMismatch && localError == null) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                shownTitle,
+                                color = tone,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            )
+                        }
                         Text(
-                            shownTitle,
+                            shownError,
                             color = tone,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        )
-                    }
-                    Text(
-                        shownError,
-                        color = tone,
-                        fontSize = 13.sp,
-                        lineHeight = 19.5.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp, end = 4.dp, top = 8.dp),
-                    )
-                    if (!shownHint.isNullOrBlank()) {
-                        Text(
-                            shownHint,
-                            color = SwunColors.Sub,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
+                            fontSize = 13.sp,
+                            lineHeight = 19.5.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                                .padding(start = 4.dp, end = 4.dp, top = 8.dp),
                         )
+                        if (!shownHint.isNullOrBlank()) {
+                            Text(
+                                shownHint,
+                                color = SwunColors.Sub,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                            )
+                        }
                     }
-                }
-                if (showOfficial) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, SwunColors.Line, RoundedCornerShape(12.dp))
-                            .clickable(enabled = !submitting, onClick = onOpenJwc),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            LoginEntryPresentation.OFFICIAL_ACTION,
-                            color = SwunColors.Ink,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                    if (showOfficial) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, SwunColors.Line, RoundedCornerShape(12.dp))
+                                .clickable(enabled = !submitting, onClick = onOpenJwc),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                LoginEntryPresentation.OFFICIAL_ACTION,
+                                color = SwunColors.Ink,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -423,25 +423,16 @@ private fun rise(delayMs: Long, enabled: Boolean = true): Modifier {
     }
 }
 
+private val LoginRiseEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+
 @Composable
-private fun rememberRiseProgress(
-    delayMs: Long,
-    enabled: Boolean = true,
-): Animatable<Float, AnimationVector1D> {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(enabled) {
-        if (!enabled) return@LaunchedEffect
-        delay(delayMs)
-        progress.animateTo(
-            1f,
-            animationSpec = tween(
-                durationMillis = 600,
-                easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f),
-            ),
-        )
-    }
-    return progress
-}
+private fun rememberRiseProgress(delayMs: Long, enabled: Boolean) = rememberPageReveal(
+    playKey = Unit,
+    enabled = enabled,
+    durationMs = 600,
+    delayMs = delayMs.toInt(),
+    easing = LoginRiseEase,
+)
 
 private enum class FieldIcon { Account, Password }
 

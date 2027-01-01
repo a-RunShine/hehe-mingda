@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app
 
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -104,7 +105,7 @@ internal fun SignFailureCardBody(state: SignFailureDialogState) {
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             }
-            if (detailExpanded) {
+            ReflowSlot(visible = detailExpanded, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     state.detail,
                     color = AppColors.Ink4,

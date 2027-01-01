@@ -140,6 +140,10 @@ import edu.swun.aci.app.ui.app.guide.guideAnchor
 import edu.swun.aci.app.ui.app.LogPageState
 import edu.swun.aci.app.ui.app.LogTimelineProjection
 import edu.swun.aci.app.ui.app.MeSub
+import edu.swun.aci.app.ui.app.MainTab
+import edu.swun.aci.app.ui.app.RootNavigationSnapshot
+import edu.swun.aci.app.ui.app.resolveRootDeepLink
+import edu.swun.aci.app.ui.app.rootPresentationFor
 import edu.swun.aci.app.ui.app.AccountStatusFacts
 import edu.swun.aci.app.ui.app.AccountStatusProjector
 import edu.swun.aci.app.ui.app.AutoGuardConfigEditor
@@ -181,7 +185,6 @@ import edu.swun.aci.app.ui.roomConfirmSummary
 import edu.swun.aci.app.ui.app.buildLogTimeline
 import edu.swun.aci.app.ui.buildDutyStatusCard
 import edu.swun.aci.app.ui.NotifyScreen
-import edu.swun.aci.app.ui.deepLinkTargetFromIntent
 import edu.swun.aci.app.ui.formatDailyEventLine
 import edu.swun.aci.app.ui.formatSignRecordLine
 import edu.swun.aci.app.ui.formatSpanSummary
@@ -456,6 +459,7 @@ class MainActivity : ComponentActivity() {
      */
     private var appearanceState by mutableStateOf(Appearance.SYSTEM)
     private var pendingMeSub by mutableStateOf<MeSub?>(null)
+    private var rootResetEpoch by mutableIntStateOf(0)
 
     /**
      * 系统分享进来的取件通知原文（#13）。
@@ -729,6 +733,14 @@ class MainActivity : ComponentActivity() {
         // 业务会话就是 WebView 的 Cookie + localStorage，进程被杀后靠它恢复。
         CookieManager.getInstance().setAcceptCookie(true)
 
+        val savedNavigation = RootNavigationSnapshot.read(savedInstanceState)
+        mainTab = savedNavigation.tab
+        pendingMeSub = savedNavigation.pending
+        val hasNotificationDeepLink = intent?.let {
+            it.hasExtra(NotificationDeepLinks.EXTRA_TARGET_KIND) ||
+                it.hasExtra(AndroidClockInNotifier.EXTRA_OPEN_LATE_CLOCK_IN)
+        } == true
+        val fromWidget = intent?.hasExtra(WidgetClicks.EXTRA_FROM_WIDGET) == true
         applyDeepLink(intent)
         applySharedText(intent)
         refreshWidgetState()
@@ -744,11 +756,8 @@ class MainActivity : ComponentActivity() {
         loggedIn = edu.swun.aci.signer.LoginPolicy.admitsHome(uiPrefs.loginVerified)
         playColdStart = edu.swun.aci.app.ui.app.ColdStartPolicy.decide(
             isFreshProcessLaunch = savedInstanceState == null,
-            // 系统分享（#13）与通知深链一样是「外部带着目的地进来」：不再播冷启动揭幕，
-            // 避免用户分享后先看一遍首页动画才到快递驿站。普通冷启动路径不受影响。
-            hasNotificationDeepLink = intent?.hasExtra(NotificationDeepLinks.EXTRA_TARGET_KIND) == true ||
-                pickupSharedText != null,
-            isFromWidget = intent?.hasExtra(WidgetClicks.EXTRA_FROM_WIDGET) == true,
+            hasNotificationDeepLink = hasNotificationDeepLink || pickupSharedText != null,
+            isFromWidget = fromWidget,
             animatorDurationScale = Settings.Global.getFloat(
                 contentResolver,
                 Settings.Global.ANIMATOR_DURATION_SCALE,
@@ -769,6 +778,12 @@ class MainActivity : ComponentActivity() {
         insightDaysState = uiPrefs.insightDays.takeIf { it == 5 || it == 7 } ?: 7
         courseOverridesState = parseCourseOverrides(uiPrefs.courseOverrides)
         reloadSemesterCache()
+        if (loggedIn && !hasNotificationDeepLink && !fromWidget) {
+            savedNavigation.viewWeek?.let { viewWeek = it.coerceIn(1, maxWeekState) }
+            if (mainTab == MainTab.SCHEDULE) savedNavigation.previewTermId?.let {
+                selectScheduleTerm(it, savedNavigation.previewWeek, startImmediately = true)
+            }
+        }
 
         // 冷启动检查更新只给正式包：调试包 applicationId 带 .debug，签名也不同，
         // 弹出正式版更新提示只会误导测试者装不上；调试包仍可在「关于」手动检查。
@@ -1000,6 +1015,14 @@ class MainActivity : ComponentActivity() {
 
         override fun onSelectTerm(termId: String) {
             selectScheduleTerm(termId)
+        }
+
+        override fun onOpenCalendarScheduleTarget(target: edu.swun.aci.campus.calendar.CalendarScheduleTarget) {
+            val term = target.termId.trim()
+            if (term.isBlank()) return
+            if (term == termBrowserState.activeTermId) viewWeek = target.week.coerceIn(1, maxWeekState)
+            selectScheduleTerm(term, target.week, startImmediately = true)
+            mainTab = MainTab.SCHEDULE
         }
 
         override fun onRefreshScheduleTerm() {
@@ -1697,11 +1720,12 @@ class MainActivity : ComponentActivity() {
         scope.launch { termBrowser.refreshCatalog(termNameState, force = force) }
     }
 
-    private fun selectScheduleTerm(termId: String) {
+    private fun selectScheduleTerm(termId: String, initialWeek: Int = 1, startImmediately: Boolean = false) {
         browsingJob?.cancel()
         val maxWeek = maxWeekState.coerceIn(20, 30)
-        browsingJob = scope.launch {
-            termBrowser.selectTerm(termId, maxWeek, termNameState)
+        val start = if (startImmediately) kotlinx.coroutines.CoroutineStart.UNDISPATCHED else kotlinx.coroutines.CoroutineStart.DEFAULT
+        browsingJob = scope.launch(start = start) {
+            termBrowser.selectTerm(termId, maxWeek, termNameState, initialWeek)
         }
     }
 
@@ -2145,6 +2169,7 @@ class MainActivity : ComponentActivity() {
             pickupCodeEntryVisible = pickupEntryVisible,
             seatStatus = seatStatusState,
             pendingSub = pendingMeSub,
+            rootResetEpoch = rootResetEpoch,
             onPendingSubConsumed = { pendingMeSub = null },
             coldStart = playColdStart && !coldStartConsumed,
             popupController = popups,
@@ -2190,28 +2215,23 @@ class MainActivity : ComponentActivity() {
             onSignFailureOpenConsumed = { pendingSignFailureOpen = false },
             // 空闲教室、成绩、校历均已接生产数据源与缓存（#365 / #366）；校车在 MeSub.BUS 装配。
             roomsLoader = { query, now ->
-                val readout = edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(
-                    source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(
+                edu.swun.aci.campus.rooms.RoomTeachingDay.load(
+                    query.date, (snapshotState ?: yesterdaySnapshotState)?.let {
+                        edu.swun.aci.campus.rooms.RoomTeachingDay.CalendarAnchor(it.date, it.term, it.week)
+                    }, maxWeekState,
+                ) { day ->
+                    val source = edu.swun.aci.campus.rooms.SessionEmptyRoomSource(
                         session = campusReadout.jwxtSession,
                         scrub = edu.swun.aci.signer.RedactedSummary::scrub,
-                        weekProvider = { date ->
-                            val snap = snapshotState
-                            if (snap != null) {
-                                edu.swun.aci.signer.TeachingWeek.resolve(
-                                    syncedAt = snap.date,
-                                    syncedWeek = snap.week,
-                                    today = date,
-                                    maxWeek = maxWeekState,
-                                )
-                            } else {
-                                1
-                            }
-                        },
-                    ),
-                    cache = edu.swun.aci.app.data.FileEmptyRoomCache(applicationContext),
-                )
-                withContext(Dispatchers.IO) {
-                    readout.emptyRooms(query, now)
+                        teachingDay = day,
+                    )
+                    // Legacy date-only entries may have been produced from a guessed week.
+                    val cache = edu.swun.aci.app.data.FileEmptyRoomCache(
+                        java.io.File(applicationContext.filesDir, "empty-rooms-v2/${day.cachePartition}"),
+                    )
+                    withContext(Dispatchers.IO) {
+                        edu.swun.aci.campus.rooms.CachedEmptyRoomsReadout(source, cache).emptyRooms(query, now)
+                    }
                 }
             },
             // 加载器引用必须稳定：宿主每次重组都新建 lambda 会让 ScoresScreen / CalendarScreen
@@ -2470,12 +2490,12 @@ class MainActivity : ComponentActivity() {
         widgetPendingState = inventory.unsettledPending(widgetPendingState)
     }
 
-    /**
-     * 点通知回到已打开的 Activity 时走这里（清单里 launchMode 是 singleTop）。
-     *
-     * 必须同时覆写 onCreate 与它：只写 onCreate 时，应用已在后台的情况下点通知
-     * **不会**重新走 onCreate，深链就被静默丢弃。
-     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        RootNavigationSnapshot(mainTab, pendingMeSub, viewWeek, termBrowserState.previewedTermId, termBrowserState.browsingWeek).write(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    /** singleTop: 通知回到已打开的 Activity 也要分发，不重播已消费的目的地。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -2483,77 +2503,39 @@ class MainActivity : ComponentActivity() {
         applySharedText(intent)
     }
 
-    /**
-     * 把通知里的深链 extra 落到界面上。
-     *
-     * 解析本身是纯函数（[deepLinkTargetFromIntent]），所以三种目标都能在 JVM 单测里
-     * 断言，不需要真机点通知。教室类深链还必须**预选**那一条教室（否则用户点进来
-     * 还得自己在一堆行里找）。
-     */
     private fun applyDeepLink(intent: Intent?) {
         if (intent == null) return
-        if (intent.hasExtra(AndroidClockInNotifier.EXTRA_OPEN_LATE_CLOCK_IN)) {
-            // 晚打卡通知没有独立的页面，落到首页同一张详情弹层（#355 US 51 / 52）。
+        val openedLateClockIn = intent.hasExtra(AndroidClockInNotifier.EXTRA_OPEN_LATE_CLOCK_IN)
+        if (openedLateClockIn) {
             lateCheckInOpenRequested = true
-            // 消费掉：配置变更重建 Activity 时不再重复弹。
             intent.removeExtra(AndroidClockInNotifier.EXTRA_OPEN_LATE_CLOCK_IN)
         }
-        // debug 指令（#264）与通知深链共用同一个入口，但只有 debug 构建会解析。
         if (BuildConfig.DEBUG) {
             if (handleDebugCommand(intent)) return
         }
-        val kind = intent.getStringExtra(NotificationDeepLinks.EXTRA_TARGET_KIND)
-        val arg = intent.getStringExtra(NotificationDeepLinks.EXTRA_TARGET_ARG)
-        val target = deepLinkTargetFromIntent(kind, arg)
+        val target = resolveRootDeepLink(
+            kind = intent.getStringExtra(NotificationDeepLinks.EXTRA_TARGET_KIND),
+            arg = intent.getStringExtra(NotificationDeepLinks.EXTRA_TARGET_ARG),
+            fromWidget = intent.hasExtra(WidgetClicks.EXTRA_FROM_WIDGET),
+            openedLateClockIn = openedLateClockIn,
+        ) ?: return
+        val presentation = rootPresentationFor(target)
+        rootResetEpoch++
         selectedTab = target.tab
         pioneerVisible = false
-        when (target.screen) {
-            NotifyScreen.LOGIN -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.ME
-                overlay = edu.swun.aci.app.ui.app.Overlay.LOGIN
-                pendingMeSub = null
-            }
-            NotifyScreen.PERMISSIONS -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.ME
-                overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = MeSub.PERMS
-            }
-            NotifyScreen.SETTINGS -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.ME
-                overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = edu.swun.aci.app.ui.seat.SeatRoutes.fromNotification(target.section) ?: MeSub.GUARD
-            }
-            NotifyScreen.ROOMS -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.ME
-                overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = MeSub.ROOMS
-                val roomName = target.roomName
-                if (roomName != null) openBuildingMap(roomName, fromCourseSheet = false)
-            }
-            NotifyScreen.TODAY -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.HOME
-                overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = null
-            }
-            NotifyScreen.SIGN_FAILURES -> {
-                mainTab = edu.swun.aci.app.ui.app.MainTab.HOME
-                overlay = edu.swun.aci.app.ui.app.Overlay.NONE
-                pendingMeSub = null
-                // 失败事实由 AppRoot 在读到之后决定：还有 OPEN 失败就展开浮窗，
-                // 全部解决/过期则显示「已补签成功」。
-                pendingSignFailureOpenSource = edu.swun.aci.app.ui.app.SignFailurePopupSource.NOTIFICATION
-                pendingSignFailureOpen = target.openSignFailures
-            }
+        mainTab = presentation.tab
+        overlay = presentation.overlay
+        pendingMeSub = presentation.pending
+        target.roomName?.let { openBuildingMap(it, fromCourseSheet = false) }
+        if (target.screen == NotifyScreen.SIGN_FAILURES) {
+            pendingSignFailureOpenSource = edu.swun.aci.app.ui.app.SignFailurePopupSource.NOTIFICATION
+            pendingSignFailureOpen = target.openSignFailures
         }
-        statusText = when (target.screen) {
-            NotifyScreen.LOGIN -> "来自通知：请到登录页核对账号。"
-            NotifyScreen.PERMISSIONS -> "来自通知：请检查权限。"
-            NotifyScreen.SETTINGS -> edu.swun.aci.app.ui.seat.SeatRoutes.description(target.section) ?: "来自通知：请检查自动值守。"
-            NotifyScreen.ROOMS -> ServiceRuntimeLogic.roomPickerPrompt(target.roomName ?: "未知教室")
-            NotifyScreen.TODAY -> "来自通知：今日值守状态已刷新。"
-            NotifyScreen.SIGN_FAILURES -> "来自通知：签到失败列表。"
-        }
+        statusText = presentation.status
         logRefreshTick++
+        intent.removeExtra(NotificationDeepLinks.EXTRA_TARGET_KIND)
+        intent.removeExtra(NotificationDeepLinks.EXTRA_TARGET_ARG)
+        intent.removeExtra(WidgetClicks.EXTRA_FROM_WIDGET)
     }
 
     /**
@@ -3202,6 +3184,11 @@ class MainActivity : ComponentActivity() {
             creditsByName = creditsByNameState,
             insightDays = insightDaysState,
             courseOverrides = courseOverridesState,
+            syncFailure = syncFailureState?.kind,
+            syncFailureTitle = syncFailureState?.title,
+            syncFailureMessage = syncFailureState?.message,
+            syncFailureHint = syncFailureState?.hint,
+            creditSyncDegraded = creditSyncDegradedState,
         )
 
     /** 「关于」走和其它二级页同一层。版本用壳上已经从 BuildConfig 读好的那一份。 */

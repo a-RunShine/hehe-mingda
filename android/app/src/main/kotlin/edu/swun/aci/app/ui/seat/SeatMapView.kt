@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
+import edu.swun.aci.app.ui.app.motion.reflowSpec
+import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
 import edu.swun.aci.seat.*
 import kotlin.math.max
 import kotlin.math.min
@@ -72,15 +74,25 @@ fun SeatMapView(
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val geometry = remember(area.id, viewport, density) { SeatAtlasGeometry(area,
         viewport.width.coerceAtLeast(1).toFloat(), viewport.height.coerceAtLeast(1).toFloat(), density) }
-    var camera by remember(geometry) { mutableStateOf(geometry.overview) }
+    val lens = remember(area.id, density) { SeatMapLens() }
+    val scope = rememberCoroutineScope()
+    val reduced = rememberSystemReducedMotion()
+    val spec = reflowSpec<Float>(0.001f)
+    fun moveTo(target: AtlasCamera) = lens.fly(scope, geometry, target, reduced, spec)
+    val currentMove by rememberUpdatedState(::moveTo)
     val focus by rememberUpdatedState(focused)
-    // Only an explicit locate or a viewport change jumps the lens, not an ordinary tap in the map.
-    LaunchedEffect(geometry, focusTick) {
+    DisposableEffect(lens) { onDispose { lens.takeControl() } }
+    SideEffect {
+        lens.resized(geometry, focused?.point)
+        if (reduced) lens.settle(geometry)
+    }
+    // Resizing the actions below a selected seat is not a second locate command.
+    val measured = viewport.width > 0 && viewport.height > 0
+    LaunchedEffect(lens, measured, focusTick) {
         val p = focus?.point
-        if (p != null && focusTick > 0) camera = geometry.centerOn(p.x, p.y, geometry.detailScale)
+        if (measured && p != null && focusTick > 0) currentMove(geometry.centerOn(p.x, p.y, geometry.detailScale))
     }
     val measurer = rememberTextMeasurer(cacheSize = 64)
-    val scaleFraction = camera.scale / geometry.overview.scale
     val informativeMarks = remember(mode, todayAreaEvaluated) {
         when {
             mode == SeatMapMode.TOMORROW -> listOf(AtlasMark.POSITION, AtlasMark.SAVED)
@@ -114,25 +126,29 @@ fun SeatMapView(
                 }
                 .pointerInput(geometry) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
-                        camera = geometry.transform(camera, centroid.x, centroid.y, pan.x, pan.y, zoom)
+                        lens.place(geometry, geometry.transform(lens.displayed(geometry), centroid.x, centroid.y, pan.x, pan.y, zoom))
                     }
                 }
                 .pointerInput(geometry) {
                     detectTapGestures(
+                        onPress = { lens.takeControl() },
                         onDoubleTap = { p ->
-                            camera = if (geometry.canPick(camera)) geometry.overview else geometry.inspect(camera, p.x, p.y)
+                            val current = lens.displayed(geometry)
+                            currentMove(if (geometry.canPick(current)) geometry.overview else geometry.inspect(current, p.x, p.y))
                         },
                         onTap = { p ->
-                            if (geometry.canPick(camera)) {
-                                geometry.nearest(camera, p.x, p.y)?.let { onTap(SeatKey(area.roomId, it.seatNum)) }
+                            val current = lens.displayed(geometry)
+                            if (geometry.canPick(current)) {
+                                geometry.nearest(current, p.x, p.y)?.let { onTap(SeatKey(area.roomId, it.seatNum)) }
                             } else {
                                 // A map tap is reversible inspection; never toggle a tiny overview dot.
-                                camera = geometry.inspect(camera, p.x, p.y)
+                                currentMove(geometry.inspect(current, p.x, p.y))
                             }
                         },
                     )
                 },
         ) {
+            val camera = lens.displayed(geometry)
             fun project(p: SeatPoint) = Offset(geometry.screenX(camera, p.x), geometry.screenY(camera, p.y))
             val pitch = area.seatSize * camera.scale
             val side = max(1.4.dp.toPx(), pitch * .82f)
@@ -191,24 +207,29 @@ fun SeatMapView(
                 drawText(label, topLeft = Offset(x + (w - label.size.width)/2, y + (h - label.size.height)/2))
             }
         }
-        if (showControls) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { camera = geometry.overview }
-                    .heightIn(min = 48.dp).padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Locator(area, geometry.normalizedWindow(camera))
-                    Text("全图", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                Spacer(Modifier.weight(1f))
-                ZoomKey("−", "缩小地图", scaleFraction > 1.001f) {
-                    camera = geometry.transform(camera, geometry.width/2, geometry.height/2, 0f, 0f, 1f / 1.8f)
-                }
-                Text("${(scaleFraction * 100).roundToInt()}%", color = AppColors.Ink2,
-                    fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                ZoomKey("+", "放大地图", camera.scale < geometry.maxScale - .001f) {
-                    camera = geometry.transform(camera, geometry.width/2, geometry.height/2, 0f, 0f, 1.8f)
-                }
-            }
+        if (showControls) AtlasControls(area, lens, geometry, ::moveTo)
+    }
+}
+
+@Composable
+private fun AtlasControls(area: SeatArea, lens: SeatMapLens, geometry: SeatAtlasGeometry, moveTo: (AtlasCamera) -> Unit) {
+    val camera = lens.displayed(geometry)
+    val scaleFraction = camera.scale / geometry.overview.scale
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { moveTo(geometry.overview) }
+            .heightIn(min = 48.dp).padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Locator(area, geometry.normalizedWindow(camera))
+            Text("全图", color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        Spacer(Modifier.weight(1f))
+        ZoomKey("−", "缩小地图", scaleFraction > 1.001f) {
+            moveTo(geometry.transform(lens.intended(geometry), geometry.width/2, geometry.height/2, 0f, 0f, 1f / 1.8f))
+        }
+        Text("${(scaleFraction * 100).roundToInt()}%", color = AppColors.Ink2,
+            fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        ZoomKey("+", "放大地图", camera.scale < geometry.maxScale - .001f) {
+            moveTo(geometry.transform(lens.intended(geometry), geometry.width/2, geometry.height/2, 0f, 0f, 1.8f))
         }
     }
 }

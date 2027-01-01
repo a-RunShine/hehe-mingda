@@ -40,11 +40,15 @@ class EcardReaderTest {
             ),
         ),
         var balanceCallCount: Int = 0,
+        var menuCallCount: Int = 0,
+        var paymentCallCount: Int = 0,
         var gate: CompletableDeferred<Unit>? = null,
     ) : EcardSource {
         override suspend fun fetchMenu(): Result<List<EcardMenuEntry>> {
+            menuCallCount++
+            val result = menuResult
             gate?.await()
-            return menuResult
+            return result
         }
 
         override suspend fun fetchBalance(menuUrl: String): Result<EcardSummary> {
@@ -55,8 +59,10 @@ class EcardReaderTest {
         override suspend fun fetchTransactions(menuUrl: String): Result<List<EcardTransaction>> =
             transactionsResult
 
-        override suspend fun fetchPaymentCode(menuUrl: String): Result<EcardPaymentCode> =
-            paymentCodeResult
+        override suspend fun fetchPaymentCode(menuUrl: String): Result<EcardPaymentCode> {
+            paymentCallCount++
+            return paymentCodeResult
+        }
     }
 
     @Test
@@ -70,8 +76,62 @@ class EcardReaderTest {
         val ready = state as EcardUiState.Ready
         assertEquals(1234L, ready.summary.balanceFen)
         assertEquals("正常", ready.summary.statusText)
-        assertEquals(1, ready.transactions.size)
-        assertEquals(850L, ready.transactions[0].consumeAmountFen)
+        val bill = ready.bill as EcardBillReadout.Loaded
+        assertEquals(1, bill.transactions.size)
+        assertEquals(850L, bill.transactions[0].consumeAmountFen)
+    }
+
+    @Test
+    fun `missing bill entry is not a known empty bill`() = runBlocking {
+        val source = FakeEcardSource(menuResult = Result.success(
+            listOf(EcardMenuEntry("1", "余额信息", "https://example.com/menu?menu=data")),
+        ))
+        val reader = EcardReader(source)
+        reader.refresh()
+        val ready = reader.state.value as EcardUiState.Ready
+        assertEquals(1234L, ready.summary.balanceFen)
+        assertEquals(EcardBillReadout.Unavailable(EcardBillProblem.MISSING_ENTRY), ready.bill)
+    }
+
+    @Test
+    fun `failed bill query retains the verified balance and reports unknown bill`() = runBlocking {
+        val reader = EcardReader(FakeEcardSource(
+            transactionsResult = Result.failure(IllegalStateException("FIXTURE_UNTRUSTED_SERVER_DETAIL")),
+        ))
+        reader.refresh()
+        val ready = reader.state.value as EcardUiState.Ready
+        assertEquals(1234L, ready.summary.balanceFen)
+        assertEquals(EcardBillReadout.Unavailable(EcardBillProblem.READ_FAILED), ready.bill)
+    }
+
+    @Test
+    fun `malformed bill response retains balance but never claims no transactions`() = runBlocking {
+        val invalidBill = EcardBillParser.parse("""{"bill": [{"consumeAmount": "not-a-number"}]}""")
+        val reader = EcardReader(FakeEcardSource(transactionsResult = invalidBill))
+        reader.refresh()
+        val ready = reader.state.value as EcardUiState.Ready
+        assertEquals(1234L, ready.summary.balanceFen)
+        assertEquals(EcardBillReadout.Unavailable(EcardBillProblem.INVALID_DATA), ready.bill)
+    }
+
+    @Test
+    fun `successfully read empty bill is known zero transactions`() = runBlocking {
+        val reader = EcardReader(FakeEcardSource(transactionsResult = Result.success(emptyList())))
+        reader.refresh()
+        val ready = reader.state.value as EcardUiState.Ready
+        assertEquals(EcardBillReadout.Loaded(emptyList()), ready.bill)
+    }
+
+    @Test
+    fun `raw upstream failure details are not shown and expired session remains actionable`() = runBlocking {
+        val source = FakeEcardSource(menuResult = Result.failure(IllegalStateException("FIXTURE_UNTRUSTED_SERVER_DETAIL")))
+        val reader = EcardReader(source)
+        reader.refresh()
+        val error = reader.state.value as EcardUiState.Error
+        assertEquals("获取一卡通菜单失败", error.message)
+        source.menuResult = Result.failure(IllegalStateException("原生网关登录已过期"))
+        reader.refresh()
+        assertTrue((reader.state.value as EcardUiState.Error).message.contains("重新验证"))
     }
 
     @Test
@@ -102,6 +162,25 @@ class EcardReaderTest {
         gate.complete(Unit)
         job.await()
         assertEquals(EcardUiState.Idle, reader.state.value)
+    }
+
+    @Test
+    fun `reset prevents a late old menu from populating a new account payment session`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeEcardSource(gate = gate)
+        val reader = EcardReader(source, nowMillis = { 1_000L })
+        val old = async { reader.refreshPaymentCode() }
+        while (source.menuCallCount == 0) kotlinx.coroutines.yield()
+        reader.reset()
+        source.gate = null
+        source.menuResult = Result.success(emptyList())
+        gate.complete(Unit)
+        old.await()
+        assertEquals(EcardPaymentCodeState.Idle, reader.paymentCodeState.value)
+        reader.refreshPaymentCode()
+        assertTrue(reader.paymentCodeState.value is EcardPaymentCodeState.Error)
+        assertEquals(2, source.menuCallCount)
+        assertEquals(0, source.paymentCallCount)
     }
 
     @Test

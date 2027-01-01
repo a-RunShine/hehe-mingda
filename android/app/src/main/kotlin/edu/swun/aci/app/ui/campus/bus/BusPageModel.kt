@@ -89,10 +89,18 @@ private val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d�
 /** 页面唯一的「board → 文案」入口。 */
 fun busPageView(readout: Readout<BusBoard>): BusPageView = when (readout) {
     is Readout.Fresh -> BusPageView.Content(modelOf(readout.value), staleText = null)
-    is Readout.Stale -> BusPageView.Content(
-        model = modelOf(readout.value),
-        staleText = "数据较旧 · ${ageText(readout.age)}",
-    )
+    is Readout.Stale -> if (readout.value.slots.isEmpty()) {
+        BusPageView.Notice(
+            title = "数据较旧",
+            detail = "上次同步未找到该方向班次，刷新后才能确认。",
+            action = BusNoticeAction.SYNC,
+        )
+    } else {
+        BusPageView.Content(
+            model = modelOf(readout.value),
+            staleText = "数据较旧 · ${ageText(readout.age)}",
+        )
+    }
 
     is Readout.Missing -> noticeFor(readout.reason)
     is Readout.Failed -> noticeFor(readout.reason)
@@ -117,9 +125,15 @@ private fun noticeFor(reason: ReadoutReason): BusPageView.Notice = when (reason)
         action = BusNoticeAction.VERIFY,
     )
 
-    ReadoutReason.TRANSPORT, ReadoutReason.CORRUPT -> BusPageView.Notice(
+    ReadoutReason.TRANSPORT -> BusPageView.Notice(
         title = "校车时刻获取失败",
-        detail = "网络或接口没有返回；重试只会重新取数，不会编造班次。",
+        detail = "网络或接口没有返回，请重试。",
+        action = BusNoticeAction.RETRY,
+    )
+
+    ReadoutReason.CORRUPT -> BusPageView.Notice(
+        title = "校车数据不完整",
+        detail = "暂不能确认班次，请重新读取。",
         action = BusNoticeAction.RETRY,
     )
 }

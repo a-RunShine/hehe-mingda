@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.R
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import androidx.compose.animation.core.CubicBezierEasing
 import kotlin.math.roundToInt
 
@@ -136,6 +137,7 @@ internal fun ColdStartLayer(
     loginLogoAt: () -> Rect?,
     onLoginRevealed: () -> Unit,
     onFinished: () -> Unit,
+    reducedMotion: Boolean = rememberReducedMotion() || !ValueAnimator.areAnimatorsEnabled(),
 ) {
     val density = LocalDensity.current
     val anim = remember { SplashAnim() }
@@ -149,13 +151,12 @@ internal fun ColdStartLayer(
     val logoNow = rememberUpdatedState(loginLogoAt)
     val revealNow = rememberUpdatedState(onLoginRevealed)
     val finishNow = rememberUpdatedState(onFinished)
+    val reducedNow = rememberUpdatedState(reducedMotion)
 
     LaunchedEffect(Unit) {
         val easeBrand = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
         val easeFlight = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
         val easeBar = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-        // 「减弱动态效果」开着就只停一帧，别让用户等 3.7 秒
-        val instant = !ValueAnimator.areAnimatorsEnabled()
         val startNs = withFrameNanos { it }
         var branched = false
         var branchRaw = 0f
@@ -166,7 +167,8 @@ internal fun ColdStartLayer(
                 // 原型是纯看效果的 3.7s；真机上每天要开好几次，入场段按 [SplashSpeed] 压缩时长：
                 // 这里把真实毫秒换算成原型时间轴上的毫秒（除以压缩比），后面的关键帧一个字都不用改。
                 val t = raw / SplashSpeed
-                if (instant) {
+                // The preference may change while the custom frame clock is already running.
+                if (reducedNow.value) {
                     anim.bgAlpha = 0f
                     done = true
                     if (targetNow.value() == ColdStartRoute.LOGIN) revealNow.value()

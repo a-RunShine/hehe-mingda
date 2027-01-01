@@ -77,23 +77,15 @@ def bottom_sheet_state_problems(sources: dict[str, str]) -> list[str]:
     problems: list[str] = []
     if not re.search(r"remember\s*\(\s*request\.objectId\s*\)\s*\{\s*ScrollState\s*\(", code):
         problems.append("PopupBottomSheet 的 scroll 未按 request.objectId 复位")
-    if not re.search(r"remember\s*\(\s*request\.objectId\s*\)\s*\{\s*mutableFloatStateOf\s*\(\s*0f\s*\)\s*\}", code):
+    if not re.search(r"var\s+pullPx\s+by\s+remember\s*\(\s*request\.objectId\s*\)\s*\{\s*mutableFloatStateOf\s*\(\s*0f\s*\)\s*\}", code):
         problems.append("PopupBottomSheet 的 pullPx 未按 request.objectId 复位")
-    # 两条下滑结束分支（拖拽松手 settle 与嵌套滚动 onPreFling）在 latestDismiss() 前后都要清零。
-    settle_at = code.find("val settle")
-    if settle_at < 0:
-        problems.append("PopupBottomSheet 缺少拖拽松手 settle")
-    else:
-        settle_body = _extract_block(code[settle_at:], "val settle")
-        if "pullPx = 0f" not in settle_body:
-            problems.append("PopupBottomSheet 拖拽松手分支没有清零 pullPx")
-    prefling_at = code.find("override suspend fun onPreFling")
-    if prefling_at < 0:
-        problems.append("PopupBottomSheet 缺少 onPreFling 分支")
-    else:
-        window = code[prefling_at : code.find("return if (shouldClose)", prefling_at)]
-        if "pullPx = 0f" not in window:
-            problems.append("PopupBottomSheet 嵌套滚动 onPreFling 分支没有清零 pullPx")
+    # Shared release handoff: nested fling and grip must use the same reset + display offset.
+    settle = _extract_block(code, "val settle: (Float) -> Boolean")
+    if not all(token in settle for token in ("val released = pullPx + tailPx", "pullPx = 0f", "else released", "latestDismiss()")):
+        problems.append("PopupBottomSheet 松手没有在清零 pullPx 时保留画面位置")
+    fling = _extract_block(code, "override suspend fun onPreFling")
+    if "latestSettle(available.y)" not in fling or "latestSettle(it)" not in code:
+        problems.append("PopupBottomSheet 的 onPreFling 和把手未走同一松手处理")
     return problems
 
 
@@ -289,9 +281,15 @@ def test_红证明_pullPx未按objectId复位会红():
     assert any("pullPx" in p for p in bottom_sheet_state_problems(sources))
 
 
-def test_红证明_下滑关闭不清零pullPx会红():
+def test_红证明_下滑清零却丢失画面位置会红():
     sources = _real_sources()
-    sources[SHEET] = sources[SHEET].replace("                        pullPx = 0f\n                        if (shouldClose) latestDismiss()", "                        if (shouldClose) latestDismiss()")
+    sources[SHEET] = sources[SHEET].replace("if (latestReduced) 0f else released", "0f")
+    assert any("保留画面位置" in p for p in bottom_sheet_state_problems(sources))
+
+
+def test_红证明_嵌套滚动跳过统一松手会红():
+    sources = _real_sources()
+    sources[SHEET] = sources[SHEET].replace("latestSettle(available.y)", "false")
     assert any("onPreFling" in p for p in bottom_sheet_state_problems(sources))
 
 

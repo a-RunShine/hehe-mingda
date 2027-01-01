@@ -20,6 +20,14 @@ sealed class Readout<out T> {
     data class Failed<T>(val reason: ReadoutReason) : Readout<T>()
 }
 
+/** A successful transport is not proof that the payload belongs to this request. */
+fun <T> Readout<T>.requireMatchingScope(reason: ReadoutReason = ReadoutReason.CORRUPT,
+    matches: (T) -> Boolean): Readout<T> = when (this) {
+    is Readout.Fresh -> if (matches(value)) this else Readout.Failed(reason)
+    is Readout.Stale -> if (matches(value)) this else Readout.Failed(reason)
+    is Readout.Missing, is Readout.Failed -> this
+}
+
 /** 为什么没有数据 / 为什么失败。每一种对应不同的用户动作。 */
 enum class ReadoutReason {
     /** 还没同步过。动作是「重新同步」。 */

@@ -104,7 +104,7 @@ _Avoid_: 预约记录、抢座条目
 _Avoid_: 超星账号、学习通登录
 
 **座位签到状态 (SeatAttendanceStatus)**：
-签到 / 签退状态：未到窗口、窗口开放、已签到待核验、已签到、签到失败、未到时间、已签退待核验、已签退、签退失败、错过；围绕预约段起止各 20 分钟弹性窗口计算，阶段 3 由 `advanceAttendance` 真实写入账本并投影到页面。见 `SeatModels.kt`、`SeatAttendanceScheduler.kt`。
+签到 / 签退状态：未到窗口、窗口开放、签到结果待核验、已签到、签到失败、未到时间、已签退待核验、已签退、签退失败、错过、待按校方提示；围绕预约段起止各 20 分钟弹性窗口计算，由 `advanceAttendance` / 页面「立即签到」真实写入账本并投影到页面。见 `SeatModels.kt`、`SeatAttendanceScheduler.kt`。
 _Avoid_: 座位考勤、图书馆签到
 
 **预约账本 (SeatLedger)**：
@@ -124,7 +124,7 @@ _Avoid_: 签到定时器、自动打卡任务
 _Avoid_: 抢座提醒、座位推送
 
 **签到与签退编排 (SeatAttendanceAutomation)**：
-`SeatAutomation.advanceAttendance(now)` 的真实实现：读取昨天 / 今天 / 明天账本，按 `SeatAttendancePlanner` 推导连续组与到点状态；只对组首段签到、组尾段签退，一次运行最多处理一个动作；写成功用 `myReservations` 的服务端预约状态（0 / 1 / 2 / 3 / 5 / 7）核验，核验不到记 `CHECKED_IN_UNVERIFIED` / `CHECKED_OUT_UNVERIFIED` 且不重复提交；服务端「还没到时间」按 60 秒间隔返回 `RetryLater` 并在窗口结束转 `MISSED`；会话过期 / 风控停止并高优通知，已成功状态保留；窗口过期检查点补记 `MISSED` 且每种只提醒一次。见 `DefaultSeatAutomation.kt`、`SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+`SeatAutomation.advanceAttendance(now)` 与 `SeatDesk.checkInNow(now, target)` 的唯一真实实现（`OfficialSeatAttendance`）：读取昨天 / 今天 / 明天账本，按 `SeatAttendancePlanner` 推导连续组与到点状态；签到先以校方只读预约列表确认待履约，再调用 `GET /data/apps/seat/sign?id=<reserveId>`，写后按服务端预约状态（0 / 1 / 2 / 3 / 5 / 7）核验，核验不到记 `CHECKED_IN_UNVERIFIED` 且不重复提交；服务端「还没到时间」或可重试失败按 60 秒间隔返回 `RetryLater` 并在窗口结束转 `MISSED`；会话过期 / 风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED` 并高优通知且节流重试；窗口过期检查点补记 `MISSED` 且每种终态只提醒一次；签退保持只读观察与提醒、不自动签退；自动与手动共用串行门 `seatCheckInGate`。见 `OfficialSeatAttendance.kt`、`DefaultSeatAutomation.kt`、`SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 座位考勤机器人、自动打卡
 
 ### 位置

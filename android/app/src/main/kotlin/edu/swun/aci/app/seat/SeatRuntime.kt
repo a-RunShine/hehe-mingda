@@ -362,7 +362,7 @@ object SeatRuntime {
         syncAttendanceSchedule(appContext, now, zoneId, deferOpenWindowForBoot = false)
         if (needs && !isAttendanceRunning()) {
             try {
-                withContext(Dispatchers.IO) { automation(appContext).advanceAttendance(now) }
+                withContext(Dispatchers.IO) { automation(appContext).advanceAttendance(now, resumeBlocked = true) }
             } finally {
                 syncAttendanceSchedule(appContext, LocalDateTime.now(zoneId), zoneId)
             }

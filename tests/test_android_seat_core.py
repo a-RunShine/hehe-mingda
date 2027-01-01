@@ -296,11 +296,18 @@ def _attendance_dispatch_thin(sample: dict) -> list[str]:
     ))
     if "OfficialSeatAttendance(" not in code or "read.myReservations(" not in observer:
         problems.append("签到投影必须核对官方只读记录")
-    if any(needle in observer for needle in ("SeatWritePort", "SeatHttp", "ChaoxingSeatWriteAdapter")):
-        problems.append("履约核验不得持有写端口或底层网络传输")
+    if any(needle in observer for needle in ("SeatHttp", "ChaoxingSeatWriteAdapter")):
+        problems.append("履约执行器不得持有底层网络传输：写操作只能走 SeatWritePort")
+    observer_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/OfficialSeatAttendance.kt"
     for name, source in sample["core"].items():
-        if name != WRITE_ADAPTER_REL and re.search(r"\.check(?:In|Out)\s*\(", strip_comments(source)):
-            problems.append(f"{name} 自动任务不得直接提交签到或签退")
+        core_code = strip_comments(source)
+        if name not in (WRITE_ADAPTER_REL, observer_rel) and re.search(r"\.checkIn\s*\(", core_code):
+            problems.append(f"{name} 不得绕过核心签到执行器直接提交签到")
+        if name != WRITE_ADAPTER_REL and re.search(r"\.checkOut\s*\(", core_code):
+            problems.append(f"{name} 不得自动提交签退：签退保持只读观察与提醒")
+    for needle in ("seatCheckInGate", "checkInNow", "checkIn("):
+        if needle not in observer:
+            problems.append(f"核心签到执行器缺少自动/手动共用要素 {needle}")
     service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
     if "SeatRuntime.runScheduledAttendance" not in service:
         problems.append("前台服务必须只调 SeatRuntime.runScheduledAttendance")
@@ -355,7 +362,7 @@ def _attendance_page_status(sample: dict) -> list[str]:
     planner = strip_comments(sample["core"].get(
         "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt", ""
     ))
-    for needle in ("本机签到提醒", "本机签退提醒"):
+    for needle in ("自动签到", "本机签退提醒"):
         if needle not in planner:
             problems.append(f"核心状态投影缺少下一次动作提示 {needle}")
     for stale in ("签到与签退会在后续阶段接入", "签到与签退将在阶段 3 自动执行", "本阶段只预览不提交"):
@@ -546,7 +553,7 @@ def _stage3_docs(sample: dict) -> list[str]:
             problems.append(f"ADR-0020 缺少阶段 3 文档决策 {needle}")
     if "(SeatAttendanceAutomation)" not in sample["glossary"]:
         problems.append("GLOSSARY 缺少阶段 3 术语 SeatAttendanceAutomation")
-    if "library-seat-attendance" not in sample["feature"] or "本机签到提醒" not in sample["feature"]:
+    if "library-seat-attendance" not in sample["feature"] or "立即签到" not in sample["feature"]:
         problems.append("verify 技能 library-seat.md 缺少阶段 3 签到签退子功能")
     for needle in ("SeatAttendanceAutomationTest", "loadAttendanceStatus", "needsAttention"):
         if needle not in sample["code_map"]:

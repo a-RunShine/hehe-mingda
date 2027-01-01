@@ -18,6 +18,18 @@
 - 查询与每次预约提交共用校方有效预约额度及时间重叠核对；本机成功或未核实记录保守占用额度，学校记录未知时停在只读查询，不把未知当作空档或可提交。规则仍受学校实际限制，不能承诺无限预约。
 - 18:00 自动预约仍是独立偏好与运行入口；手动添加时段不触发自动提交或代签到，既有 12 月 29 日现场履约边界保持不变。
 
+## 2027-01-01 修订：#116 自动签到与页面「立即签到」
+
+图书馆座位的签到改回真实自动写入（取代 2026-12-29 修订中「不自动提交签到」的部分，仅限签到；签退、暂离、暂离回座仍保持只读观察与提醒，不代签）：
+
+- 签到窗口 = 连续组组首开始前 20 分钟到开始后 20 分钟；窗口一开就尝试。先以校方只读预约列表确认「待履约」（0）才调用 `GET /data/apps/seat/sign?id=<reserveId>`，写后仍以校方列表核验，只有校方记录确认（学习中 / 暂离 / 被监督）才记「已签到」。不校验定位、不扫码。
+- 服务端「还没到时间」或可重试的传输失败在窗口内按 60 秒间隔重试；窗口结束立即停止并记「已错过」，每个连续组每种终态只提醒一次。校内取消 / 记录不存在 / 已过期或已结束不再提交；会话过期、验证码风控与无法唯一核实记「待按校方提示」并高优提醒，保留窗口内恢复（重新登录后继续）与手动入口。
+- 写成功但校方列表暂未更新记「签到结果待核验」，窗口内只继续核验、不重复提交。传输失败先核验列表：已签到记成功，确认未签到且在窗口内安排重试，无法确认记待核验。
+- 候选连续组来自本机预约账本已预约段与本次读取到的校方待履约列表的并集；校方列表只作为只读输入，不写进预约账本段，只为需要跟踪的连续组记录签到状态。
+- 自动入口 `advanceAttendance(now)` 与页面手动入口 `SeatDesk.checkInNow(now, target)` 共用同一套执行、结果分类、核验、账本记录、通知与串行门 `seatCheckInGate`；自动正在提交时手动返回「正在签到中」，绝不双发。
+- 「图书馆座位」页预约结果区只在「可签到窗口内且仍需签到」的连续组旁显示「立即签到」；投影字段 `SeatAttendanceGroupView.canCheckInNow` 由核心计算，页面不重算窗口或合并。点击后同一步不可重复点，结果直接显示在页面。
+- 自动签到始终开启，不读任何开关，也不依赖自动预约开关；复用 2302/2303 精确闹钟、前台服务、兜底 Worker、现有安静 / 高优通知渠道与深链，不新增接收器 / 服务 / 渠道。
+
 ## 背景
 
 阶段 1 只做到 App 内超星登录、只读余座、偏好设置与选座分段预览。阶段 2 要落地每天 18:00 的自动预约：查询实时余座、按规则选座拆段、逐段提交、提交结果核验、按日账本、幂等重入、部分成功保留、通知与今日结果展示。写操作（提交预约）非幂等，传输失败或超时必须先核验服务端状态，绝不能直接重提。
@@ -65,16 +77,17 @@
 - `SeatRuntime.syncAttendanceSchedule` 读取今天 ±1 天账本，调用核心 `SeatAttendancePlanner.nextAction` 排下一次精确闹钟与 WorkManager 兜底（`SeatAttendanceFallbackWorker`），没有待执行动作或账本损坏时取消 2302/2303 与到点兜底（不碰 18:00 预约闹钟）；预约成功（含部分成功）、App 回前台 / 页面进出、开机后都会对齐；开机窗口已开放时只排 2303 补跑闹钟，不直接拉起服务。
 - 到点闹钟拉起前台服务的新座位签到模式，服务只调用 `SeatAutomation.advanceAttendance(now)`；阶段 3 该入口执行真实签到 / 签退编排并把下一次闹钟/兜底按账本里的下一次动作（含 `RetryLater` 写入的 `retryAt`）重排。
 
-### 3.6 签到 / 签退编排 `advanceAttendance(now)`
+### 3.6 签到 / 签退编排 `advanceAttendance(now)`（2027-01-01 #116 修订后）
 
-- 规则与状态全部在 `:core-seat` 的 `DefaultSeatAutomation.advanceAttendance`：读取昨天 / 今天 / 明天账本（覆盖跨日签到与跨日签退窗口），用 `SeatAttendancePlanner` 推导连续组与到点状态；账本损坏时停止并走高优 `ledgerCorrupt` 通知，不发起任何写请求。
-- 每次运行最多处理一个到点动作（串行），只对连续组锚点调用 `SeatWritePort.checkIn/checkOut`：签到取组首段、签退取组尾段；中间段不重复签到 / 签退；部分段失败不影响成功段合并。
-- 窗口与重试：弹性窗口保持前后 20 分钟（跨日安全）；服务端明确「还没到时间」时保持窗口开放，按 `SeatRules.ATTENDANCE_RETRY_INTERVAL_SECONDS`（60 秒）间隔写入 `retryAt` 并返回 `AttendanceRunOutcome.RetryLater(retryAt, reason)`，调度把下一次 2302 闹钟与兜底排到 `retryAt`，不热循环；到窗口结束仍失败转 `MISSED` 并高优提醒。
-- 结果处理显式分类：写成功用 `myReservations` 对照服务端预约状态核验（0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消，字段解析宽松）——核验通过记 `CHECKED_IN` / `CHECKED_OUT`（安静通知）；回包成功但核验不到记 `CHECKED_IN_UNVERIFIED` / `CHECKED_OUT_UNVERIFIED`，窗口内只继续核验、不重复提交，并高优提醒；业务拒绝且提示「已签到 / 已签退」视为成功并核验记账；其它业务拒绝记 `CHECK_IN_FAILED` / `CHECK_OUT_FAILED` 并高优通知、停止该动作；传输失败先查预约列表核验，已成功记成功、确认未完成且窗口内安排稍后重试、无法确认记待核验并高优通知；会话过期 / 验证码风控 / 安全页停止自动动作并高优通知（当前动作记失败终态，已成功状态保留）；预约列表暂不可用但写入明确成功时保留成功状态并记录核验失败。
-- 窗口过期检查点：`advanceAttendance` 在前台同步 / 服务拉起时把已过期未终态的签到或签退补记 `MISSED`（高优通知未签到 / 未签退的违规风险，每种只提醒一次，终态不重复通知 / 不重复排程）；`SeatAttendancePlanner.needsAttention` 供 App 前台决定是否拉起现有座位到点服务。
-- 账本每条 `SeatAttendanceRecord` 持久化签到 / 签退状态、失败或核验说明、`retryAt` 与提醒标记；状态变化更新账本 `updatedAt` 并落盘，与调度一致。
-- 通知继续走核心 `SeatNotifier` 端口与既有渠道：签到 / 签退成功安静（`QUIET_RESULT` → 现有 `SIGN_RESULT`），待核验 / 失败 / 错过 / 会话过期 / 风控高优（`HIGH_ALERT` → 现有 `GUARD_ACTION`）；文案含日期、保留前导零的座位号、时间段、状态与下一步，不含 Cookie 或学号。
-- 页面只读投影：`SeatDesk.loadAttendanceStatus()` 返回 `SeatAttendancePlanner.project` 算好的每个连续组状态（待履约 / 已签到 / 待核验 / 已签退 / 失败 / 已错过）与下一次自动动作提示；`SeatScreen` 在「最近一次预约结果」卡片内只渲染，不写规则、不新增交互。
+- 规则与状态全部在 `:core-seat` 的 `OfficialSeatAttendance`（由 `DefaultSeatAutomation.advanceAttendance` 调用）：读取昨天 / 今天 / 明天账本（覆盖跨日签到与跨日签退窗口），用 `SeatAttendancePlanner` 推导连续组与到点状态；账本损坏时停止并走高优 `ledgerCorrupt` 通知，不发起任何写请求。
+- 每个到期的连续组独立处理（同一轮内串行写）：签到只对组首锚点调用 `SeatWritePort.checkIn`，提交前用校方只读预约列表确认「待履约」，写后用同一列表核验；连续同座相邻段合并为一组只签一次；不同座位、不连续段各按自己的窗口处理。
+- 窗口与重试：弹性窗口为组首前后各 20 分钟（跨日安全）；服务端明确「还没到时间」或校方列表传输失败时保持窗口开放，按 `SeatRules.ATTENDANCE_RETRY_INTERVAL_SECONDS`（60 秒）写入 `checkInRetryAt` 并返回 `AttendanceRunOutcome.RetryLater(retryAt, reason)`，调度把下一次 2302 闹钟与兜底排到 `retryAt`；窗口结束仍失败转 `MISSED` 并高优提醒一次。
+- 结果处理显式分类：写成功（或业务拒绝提示「已签到」）后以 `myReservations` 核验（0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消）——核验通过记 `CHECKED_IN`（安静通知）；暂核验不到记 `CHECKED_IN_UNVERIFIED`，窗口内只继续核验并高优提醒一次，不重复提交；传输失败先核验列表：已签到记成功，确认未签到且窗口内安排重试，无法确认记待核验；业务拒绝「已取消 / 记录不存在 / 已过期 / 已结束」停止该动作并记 `CHECK_IN_FAILED`（已取消同时把预约段标为已取消）；会话过期 / 验证码风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED`（待按校方提示）并高优提醒，按 60 秒节流保留窗口内恢复机会。
+- 窗口过期检查点：`advanceAttendance` 把已过期未终态（含待按校方提示）的签到补记 `MISSED`（高优通知，每种终态只提醒一次，终态不重复通知 / 不重复排程）；签退保持既有「提醒 + 观察校方状态」规则，不自动提交签退。
+- 页面手动入口：`SeatDesk.checkInNow(now, target)` 与自动共用同一执行器、结果分类、核验、账本、通知与串行门 `seatCheckInGate`；返回 `CheckedIn / Unverified / Failed / OutOfWindow / NotNeeded / Busy` 等显式结果，页面如实显示。
+- 账本每条 `SeatAttendanceRecord` 持久化签到 / 签退状态、失败或核验说明、`retryAt` 与提醒标记（`checkInMissedAlerted` 单独记录错过提醒）；状态变化更新账本 `updatedAt` 并落盘，与调度一致。
+- 通知继续走核心 `SeatNotifier` 端口与既有渠道：签到成功安静（`QUIET_RESULT` → 现有 `SIGN_RESULT`），待核验 / 失败 / 错过 / 会话过期 / 风控高优（`HIGH_ALERT` → 现有 `GUARD_ACTION`）；文案含日期、保留前导零的座位号、时间段、状态与下一步，不含 Cookie 或学号。通知栏不提供直接提交按钮，手动按钮只在页面。
+- 页面只读投影：`SeatDesk.loadAttendanceStatus()` 返回 `SeatAttendancePlanner.project` 算好的每个连续组状态（未到窗口 / 窗口开放 / 待按校方提示 / 待核验 / 已签到 / 失败 / 已错过 / 已签退 / 待核验签退）与下一次自动动作提示，并给出 `canCheckInNow` 供页面决定是否显示「立即签到」；`SeatScreen` 在预约结果区只渲染，不写规则、不重算窗口。
 
 ### 4. 通知与今日结果
 

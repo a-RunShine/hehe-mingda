@@ -252,7 +252,16 @@ interface SeatAutomation {
     ): BookingRunOutcome = BookingRunOutcome.NeedsHuman("当前不支持确认提交")
 
     /** 推进签到 / 签退状态到当前时刻：窗口内执行、核验、重试、记错过与通知。 */
-    suspend fun advanceAttendance(now: java.time.LocalDateTime): AttendanceRunOutcome
+    suspend fun advanceAttendance(
+        now: java.time.LocalDateTime,
+        resumeBlocked: Boolean = false,
+    ): AttendanceRunOutcome
+
+    /** 页面「立即签到」手动入口：与自动签到共用同一套执行、核验、账本、通知与串行门。 */
+    suspend fun checkInNow(
+        now: java.time.LocalDateTime,
+        target: SeatCheckInTarget? = null,
+    ): SeatManualCheckInOutcome = SeatManualCheckInOutcome.Failed(null, null, null, "当前不支持立即签到")
 }
 
 /** 一轮自动预约的结果。 */

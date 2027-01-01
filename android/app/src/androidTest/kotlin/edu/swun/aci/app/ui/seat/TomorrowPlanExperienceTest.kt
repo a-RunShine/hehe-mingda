@@ -97,17 +97,17 @@ class TomorrowPlanExperienceTest {
         compose.runOnIdle { assertEquals(1,logins); assertEquals(0,previewReads); assertTrue(toggles.isEmpty()) }
     }
 
-    @Test fun managingHiddenBackupsDoesNotSubmitOrChangeThePlan() {
+    @Test fun managingVisibleBackupsDoesNotSubmitOrChangeThePlan() {
         val third = SeatKey(SeatAreas.ALL.first().roomId, "002")
         show(keys=listOf(primary,backup,third))
-        compose.onNodeWithText(third.display).assertDoesNotExist()
+        compose.onNodeWithText(third.display).assertExists()
         compose.onNodeWithText("去地图加座").assertDoesNotExist()
-        compose.onNodeWithText("另有 1 个备用座").assertExists()
+        compose.onNodeWithText("备用 2").assertExists()
         tap("管理座位")
         compose.onNodeWithText(third.display).assertExists()
         compose.onNodeWithText("去地图加座").assertExists()
         tap("完成编辑")
-        compose.onNodeWithText(third.display).assertDoesNotExist()
+        compose.onNodeWithText(third.display).assertExists()
         compose.runOnIdle { assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
     }
 

@@ -460,11 +460,12 @@ def _official_records_projection(sample: dict) -> list[str]:
     screen = strip_comments(sample["ui_seat"].get(SCREEN_REL, ""))
     records = strip_comments(sample["ui_seat"].get(RECORDS_REL, ""))
     desk = strip_comments(sample["core"].get(DESK_REL, ""))
-    receipt_panel = re.search(
-        r"FinderPanel\.RECEIPT\s*->\s*\{(?P<body>.*?)(?=\n\s*FinderPanel\.[A-Z_]+\s*->)",
+    receipt_page = re.search(
+        r"if \(!mapExpanded && recordsVisible\)\s*\{(?P<body>.*?)(?=\n\s*\} else if \(!mapExpanded && mode\.isManual\))",
         screen, re.S,
     )
-    if not receipt_panel or not re.search(r"\bSeatOfficialRecords\(", receipt_panel.group("body")):
+    if ("val recordsVisible = panel == FinderPanel.RECEIPT" not in screen or
+            not receipt_page or not re.search(r"\bSeatOfficialRecords\(", receipt_page.group("body"))):
         problems.append("我的预约未接入 SeatOfficialRecords")
     for needle in ("desk.loadReservationBook(today)", "index.officialOn(date)", "index.localOn(selected)"):
         if needle not in records:

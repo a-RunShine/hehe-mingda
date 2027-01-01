@@ -112,8 +112,8 @@ fun MeSubPage(
                 ?: remember(sub) { SeatFinderNavigation(initialReservations = sub == MeSub.SEAT_RECEIPTS) }
             SecondaryTopBar(
                 title = if (nav.mapExpanded) "座位地图" else sub.title,
-                backLabel = if (nav.mapExpanded) nav.mapBackLabel else backLabel,
-                onBack = { if (!nav.backFromMap() && nav.panel == null) onBack() },
+                backLabel = if (nav.mapExpanded) nav.mapBackLabel else if (nav.handlesNestedBack) "订座" else backLabel,
+                onBack = { if (!nav.backFromNested() && nav.panel == null) onBack() },
             )
             CompositionLocalProvider(LocalSeatFinderNavigation provides nav) {
                 Column(Modifier.fillMaxSize(), content = content)

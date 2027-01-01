@@ -108,19 +108,6 @@ internal fun TomorrowPlanExperience(
     Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AppColors.Hero)) {
-            Column(Modifier.fillMaxWidth().clickable(enabled = ready, role = Role.Button, onClick = onEditTime)
-                .heightIn(min = 48.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
-                Text(next.studyDay, Modifier.semantics { heading() }, fontSize = 14.sp,
-                    color = AppColors.Ink2, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val big = if (LocalDensity.current.fontScale > 1.3f) 22.sp else 28.sp
-                    Text("${period.startText}–${period.endText}", Modifier.weight(1f), fontSize = big,
-                        color = AppColors.Ink, fontWeight = FontWeight.SemiBold, lineHeight = big * 1.2f)
-                    Text("改时段", color = AppColors.PrimaryInk, fontSize = 13.sp)
-                    LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.PrimaryInk, size = 14.dp)
-                }
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppColors.Line)
             val canToggle = ready && !pendingChange && (enabled || gate == PlanGate.READY)
             Row(Modifier.fillMaxWidth().toggleable(value = enabled, enabled = canToggle, role = Role.Switch,
                 onValueChange = { if (it) confirm = true else update(false) })
@@ -142,6 +129,20 @@ internal fun TomorrowPlanExperience(
                     uncheckedBorderColor = Color.Transparent, disabledUncheckedTrackColor = AppColors.SwitchTrackOff,
                     disabledUncheckedThumbColor = AppColors.SwitchThumb, disabledUncheckedBorderColor = Color.Transparent))
             }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppColors.Line)
+            Column(Modifier.fillMaxWidth().clickable(enabled = ready, role = Role.Button, onClick = onEditTime)
+                .heightIn(min = 48.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+                Text(next.studyDay, Modifier.semantics { heading() }, fontSize = 14.sp,
+                    color = AppColors.Ink2, fontWeight = FontWeight.Medium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val big = if (LocalDensity.current.fontScale > 1.3f) 22.sp else 28.sp
+                    Text("${period.startText}–${period.endText}", Modifier.weight(1f), fontSize = big,
+                        color = AppColors.Ink, fontWeight = FontWeight.SemiBold, lineHeight = big * 1.2f)
+                    Text("改时段", color = AppColors.PrimaryInk, fontSize = 13.sp)
+                    LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.PrimaryInk, size = 14.dp)
+                }
+            }
+
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -156,7 +157,7 @@ internal fun TomorrowPlanExperience(
                     color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
             } else {
                 Column {
-                    val displayed = if (editing) candidates else candidates.take(2)
+                    val displayed = candidates
                     RankedSeatStack(displayed, candidates.size, editing, reflow, ready, enabled, onLocate, onMove, onRemove)
                     if (editing) {
                         Text(if (enabled && candidates.size == 1) "暂停自动预约后才能移除最后一个座位。" else
@@ -166,8 +167,6 @@ internal fun TomorrowPlanExperience(
                             PlanTextAction("去地图加座", onPickSeats, enabled = ready)
                             onSearch?.let { PlanTextAction("输入座号", it, enabled = ready) }
                         }
-                    } else if (candidates.size > 2) {
-                        Text("另有 ${candidates.size - 2} 个备用座", color = AppColors.Ink2, fontSize = 12.sp)
                     }
                 }
             }
@@ -261,9 +260,9 @@ private fun RankedSeatStack(displayed: List<SeatKey>, total: Int, editing: Boole
                 key(seat) {
                     val row = if (moveRanks) Modifier.animateBounds(this@LookaheadScope, boundsTransform = bounds) else Modifier
                     Column(row.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppColors.Card)
                             .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
-                            .heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                            .heightIn(min = 56.dp).padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
                                 fontSize = 12.sp, color = AppColors.Ink2)

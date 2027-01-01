@@ -1,0 +1,29 @@
+package edu.swun.aci.app.ui.seat
+
+import edu.swun.aci.seat.MinuteRange
+import org.junit.Assert.*
+import org.junit.Test
+
+class SeatLinkedSlotsTest {
+    @Test fun rangesIncludeBothEndpointsAndAllowReverse() {
+        val allowed = SeatLinkedSlots.starts(0, null)
+        assertEquals(MinuteRange(630, 870), SeatLinkedSlots.select(630, 840, allowed))
+        assertEquals(MinuteRange(630, 870), SeatLinkedSlots.select(840, 630, allowed))
+        assertEquals(MinuteRange(630, 660), SeatLinkedSlots.select(630, 630, allowed))
+    }
+
+    @Test fun closingTimeIsNotCopiedFromPrototype() {
+        assertEquals(MinuteRange(1320, 1350), SeatLinkedSlots.select(1320, 1320, SeatLinkedSlots.starts(0, null)))
+        val early = SeatLinkedSlots.starts(0, listOf(MinuteRange(480, 1320)))
+        assertFalse(1320 in early)
+        assertNull(SeatLinkedSlots.select(1320, 1320, early))
+    }
+
+    @Test fun cannotChoosePastSlotsOrBridgeExistingBooking() {
+        val slots = SeatLinkedSlots.starts(601, listOf(MinuteRange(600, 660), MinuteRange(720, 780)))
+        assertFalse(600 in slots)
+        assertEquals(listOf(630, 720, 750), slots)
+        assertNull(SeatLinkedSlots.select(630, 750, slots))
+        assertEquals(MinuteRange(720, 780), SeatLinkedSlots.select(750, 720, slots))
+    }
+}

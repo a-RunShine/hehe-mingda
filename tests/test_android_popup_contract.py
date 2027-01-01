@@ -372,7 +372,8 @@ def test_页面不自己处理弹窗的返回键():
 def _nested_navigation_problems(source: str) -> list[str]:
     code = strip_comments(source)
     return [] if ("PredictiveBackHandler(enabled = scene.target != null && popups.current == null)" in code
-                  and "seatNavigation?.takeIf { it.handlesMapBack }" in code and "nested.backFromMap()" in code) else [
+                  and "seatNavigation?.takeIf { it.handlesNestedBack }" in code and "nested.backFromNested()" in code
+                  and "currentNested?.nestedBackTarget == session.nestedTarget" in code) else [
         "二级导航的嵌套返回必须让位于当前弹窗"
     ]
 
@@ -383,6 +384,10 @@ def test_二级导航返回让位于弹窗():
     broken = source.replace("scene.target != null && popups.current == null", "scene.target != null", 1)
     assert broken != source
     assert _nested_navigation_problems(broken)
+    wrong_leaf = source.replace("currentNested?.nestedBackTarget == session.nestedTarget", "true", 1)
+    assert wrong_leaf != source
+    assert _nested_navigation_problems(wrong_leaf)
+
 
 
 def test_宿主只在两个互斥的根部各挂一次():

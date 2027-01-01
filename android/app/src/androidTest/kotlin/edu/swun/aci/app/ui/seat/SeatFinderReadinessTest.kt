@@ -139,7 +139,7 @@ class SeatFinderReadinessTest {
             "refresh-pending", "history-exit-pending" -> "上次记录 · 待核对"
             "refresh-failed" -> "预约状态待核实，请核对后再添加。"
             "session-expired" -> "先连接学校图书馆"
-            "date-tomorrow-ready" -> "明天的学习时段"
+            "date-tomorrow-ready" -> "优先推荐能连续学习的座位"
             else -> "正在核对预约"
         }
         val anchorCount = ui.onAllNodesWithText(anchor).fetchSemanticsNodes().size
@@ -289,7 +289,7 @@ class SeatFinderReadinessTest {
 
         val reconcile = f.replace(day)
         val beforeExit = f.reads.size
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        ui.onNodeWithText("订座").performClick()
         ui.waitForIdle()
         // Capture even the old behavior's red state before asserting on request count.
         capture("history-exit-pending", "loading", f)
@@ -308,7 +308,7 @@ class SeatFinderReadinessTest {
         complete(identical, cancellation)
         ui.waitUntil(8_000) { ui.onAllNodesWithText("已取消", substring = true).fetchSemanticsNodes().isNotEmpty() }
         val afterHistory = f.reads.size
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        ui.onNodeWithText("订座").performClick()
         ui.waitForIdle()
         advance(650)
         assertEquals("identical history doesn't trigger another request", afterHistory, f.reads.size)
@@ -375,11 +375,13 @@ class SeatFinderReadinessTest {
         ui.onNodeWithText("020 号", substring = true).assertDoesNotExist()
         capture("date-tomorrow-pending", "loading", f)
         complete(next, book(tomorrow))
-        await("明天的学习时段")
+        await("优先推荐能连续学习的座位")
+        ui.onNodeWithText("明天手选").assertIsSelected()
         capture("date-tomorrow-ready", "empty", f)
 
         ui.onNodeWithText("今天找座").performClick()
-        await("今天的学习时段")
+        await("优先推荐能连续学习的座位")
+        ui.onNodeWithText("今天找座").assertIsSelected()
         val midnight = f.replace(tomorrow)
         val priorReads = f.reads.count { it == tomorrow }
         time.set(tomorrow.atTime(0, 1))

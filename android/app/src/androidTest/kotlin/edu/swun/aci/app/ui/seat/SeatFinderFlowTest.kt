@@ -1,6 +1,7 @@
 package edu.swun.aci.app.ui.seat
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isEnabled
@@ -226,7 +227,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
         screenshot("initial")
         compose.onNodeWithText("找五区推荐座位").performClick()
-        compose.onNodeWithText("推荐座位 · 同座全程").assertIsDisplayed()
+        compose.onNodeWithText("推荐座位").assertIsDisplayed()
         compose.onNodeWithText("10:00–14:00 · 连续 4小时").assertIsDisplayed()
         compose.runOnIdle { assertEquals(SeatAreas.ALL.map { it.id }, desk.query?.areaIds); assertEquals(0, desk.writes) }
         compose.onNodeWithText("在图上看 ›").performClick()
@@ -288,7 +289,7 @@ class SeatFinderFlowTest {
             compose.onNodeWithText("自动预约").performClick()
             compose.onNodeWithText("预览可用时段").performScrollTo().performClick()
             compose.waitUntil(5_000) { calls.get() == 1 }
-            compose.onNodeWithText("今天找座").performClick()
+            compose.onNodeWithText("订座").performClick()
             compose.onNodeWithText("自动预约").performClick()
             compose.onNodeWithText("预览可用时段").performScrollTo().assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { calls.get() == 2 }
@@ -316,9 +317,12 @@ class SeatFinderFlowTest {
         show(desk)
         compose.onNodeWithText("找五区推荐座位").performClick()
         compose.onNodeWithText("002").assertDoesNotExist()
-        compose.onNodeWithText("备用 · 002 号").assertIsDisplayed()
+        compose.onNodeWithText("002 号", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("换一批").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("004 号", substring = true).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
         screenshot("today-many")
-        compose.onNodeWithText("其他座位").performClick()
+        compose.onNodeWithText("其他座位").performScrollTo().performClick()
         compose.onNodeWithText("首推 · 同座全程").assertIsDisplayed()
         compose.onNodeWithText("10:00–14:00 · 4小时 · 1 段").assertIsDisplayed()
         compose.onNodeWithText("002").assertDoesNotExist()
@@ -397,9 +401,10 @@ class SeatFinderFlowTest {
     @Test fun dismissingTimeSheetDiscardsUnconfirmedEdits() {
         val desk = Desk()
         show(desk)
-        compose.onNodeWithText("改时段").performClick()
-        compose.onNodeWithContentDescription("到推后半小时").performClick()
-        compose.onNodeWithText("14:30").assertIsDisplayed()
+        compose.onNodeWithText("改时段").performScrollTo().performClick()
+        compose.onNodeWithText("10:00–10:30").performScrollTo().performClick()
+        compose.onNodeWithText("14:00–14:30").performScrollTo().performClick()
+        compose.onNodeWithText("10:00–14:30", substring = true).assertExists()
         androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.onNodeWithText("找五区推荐座位").performClick()
         compose.runOnIdle { assertEquals(840, desk.query?.endMinute); assertEquals(0, desk.writes) }
@@ -421,8 +426,9 @@ class SeatFinderFlowTest {
     @Test fun applyingTimeSheetCommitsOnlyOnExplicitApply() {
         val desk = Desk()
         show(desk)
-        compose.onNodeWithText("改时段").performClick()
-        compose.onNodeWithContentDescription("到推后半小时").performClick()
+        compose.onNodeWithText("改时段").performScrollTo().performClick()
+        compose.onNodeWithText("10:00–10:30").performScrollTo().performClick()
+        compose.onNodeWithText("14:00–14:30").performScrollTo().performClick()
         compose.onNodeWithText("应用时段").assertIsDisplayed()
         screenshot("time-edit")
         compose.onNodeWithText("应用时段").performClick()
@@ -430,17 +436,46 @@ class SeatFinderFlowTest {
         compose.runOnIdle { assertEquals(870, desk.query?.endMinute); assertEquals(0, desk.writes) }
     }
 
-    @Test fun areaChoicesOnlyExpandOnDemandAndApplyChosenArea() {
+    @Test fun inlineAreaChoicesUpdateTheRealQueryWithoutWriting() {
         val desk = Desk()
         val area = SeatAreas.ALL.first()
         show(desk)
-        compose.onNodeWithText("改时段").performClick()
-        compose.onNodeWithText(area.shortName).assertDoesNotExist()
-        compose.onNodeWithText("自选区域").performClick()
-        compose.onNodeWithText(area.shortName).performScrollTo().performClick()
-        compose.onNodeWithText("应用时段").assertIsDisplayed().performClick()
+        SeatAreas.ALL.filter { it != area }.forEach {
+            compose.onNodeWithContentDescription(it.shortName).performScrollTo().performClick()
+        }
         compose.onNodeWithText("找1 区推荐座位").performClick()
         compose.runOnIdle { assertEquals(listOf(area.id), desk.query?.areaIds); assertEquals(0, desk.writes) }
+    }
+
+    @Test fun recordsTabBackUsesTheSharedNavigationAndNeverBooks() {
+        val desk = Desk()
+        showSeatRoute(desk, fromHome = false)
+        compose.onNodeWithText("我的预约").performClick().assertIsSelected()
+        compose.onNodeWithText("预约记录").assertIsDisplayed()
+        androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.onNodeWithText("订座").assertIsSelected()
+        compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, desk.writes) }
+    }
+
+    @Test fun recordDateFooterNeverAddsToTheWrongDay() {
+        val desk = Desk()
+        val day = fixed.toLocalDate()
+        val area = SeatAreas.ALL.first()
+        desk.schoolRows = listOf(
+            SeatReservationRecord("fixture-live", "013", 660, 720, day, SeatReservationRecord.STATUS_PENDING, area.roomId),
+            SeatReservationRecord("fixture-done", "002", 480, 540, day, SeatReservationRecord.STATUS_FINISHED, area.roomId)
+        )
+        show(desk, initialReservations = true)
+        compose.onNodeWithText("当前预约").assertIsDisplayed()
+        compose.onNodeWithText("013号座").assertIsDisplayed()
+        compose.onNodeWithText("其他记录").assertIsDisplayed()
+        screenshot("records-current")
+        compose.onNodeWithText("明天 1/8").performClick()
+        compose.onNodeWithText("学习通返回的列表里没有这一天的预约。").assertExists()
+        compose.onNodeWithText("去订座").performClick()
+        compose.onNodeWithText("明天手选").assertIsSelected()
+        compose.runOnIdle { assertEquals(0, desk.writes); assertNull(desk.query) }
     }
 
     private fun screenshot(name: String) {

@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /** Map entry remembers its caller. Looking up another seat on an open map is not a new visit. */
+internal enum class SeatNestedBack { MAP, RECORDS }
+
 @Stable
 internal class SeatFinderNavigation(initialReservations: Boolean = false) {
     var panel by mutableStateOf<FinderPanel?>(if (initialReservations) FinderPanel.RECEIPT else null)
@@ -15,6 +17,20 @@ internal class SeatFinderNavigation(initialReservations: Boolean = false) {
     val mapExpanded get() = visit != null
     val mapBackLabel get() = visit?.from?.title ?: "图书馆座位"
     val handlesMapBack get() = mapExpanded && panel == null
+    val nestedBackTarget: SeatNestedBack? get() = when {
+        handlesMapBack -> SeatNestedBack.MAP
+        !mapExpanded && panel == FinderPanel.RECEIPT -> SeatNestedBack.RECORDS
+        else -> null
+    }
+    val handlesNestedBack get() = nestedBackTarget != null
+    // The current workspace owns reconciliation; the root owns the system/header back dispatch.
+    var onRecordsBack: (() -> Unit)? = null
+
+    fun backFromNested(): Boolean = when (nestedBackTarget) {
+        SeatNestedBack.MAP -> backFromMap()
+        SeatNestedBack.RECORDS -> onRecordsBack?.let { it(); true } ?: false
+        null -> false
+    }
 
     fun openMap() {
         if (visit == null) visit = MapVisit(panel)

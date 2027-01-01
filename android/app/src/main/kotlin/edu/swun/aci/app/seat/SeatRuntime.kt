@@ -26,6 +26,8 @@ import edu.swun.aci.seat.SeatAttendancePlanner
 import edu.swun.aci.seat.SeatAttendanceRecord
 import edu.swun.aci.seat.SeatLedgerLoad
 import edu.swun.aci.seat.SeatLedgerStore
+import edu.swun.aci.seat.SeatLedgerWindow
+import edu.swun.aci.seat.SeatOfficialSnapshotStore
 import edu.swun.aci.seat.SeatPreferencesLoad
 import edu.swun.aci.seat.ReservationSegment
 import edu.swun.aci.seat.SeatRules
@@ -59,6 +61,7 @@ object SeatRuntime {
             clock = now,
             writePort = writePort(appContext),
             notifier = AndroidSeatNotifier(appContext),
+            snapshotPort = SharedPreferencesSeatOfficialSnapshotPort(appContext),
         )
     }
 
@@ -76,6 +79,7 @@ object SeatRuntime {
             notifier = AndroidSeatNotifier(appContext),
             clock = now,
             sleeper = sleeper,
+            snapshotPort = SharedPreferencesSeatOfficialSnapshotPort(appContext),
         )
     }
 
@@ -222,22 +226,31 @@ object SeatRuntime {
             }
     }
 
-    /** 读取今天 ±1 天账本里的已预约段与到点状态（本地读取，不碰网络）。 */
+    /** 读取今天 ±1 天账本与校方只读快照合并后的已预约段与到点状态（本地读取，不碰网络）。 */
     internal fun attendanceSnapshot(context: Context, now: LocalDateTime): AttendanceLedgerSnapshot {
         val appContext = context.applicationContext
         val store = SeatLedgerStore(SharedPreferencesSeatLedgerPort(appContext))
+        val snapshotStore = SeatOfficialSnapshotStore(SharedPreferencesSeatOfficialSnapshotPort(appContext))
         val today = now.toLocalDate()
+        val window = store.loadAround(today)
+        if (window is SeatLedgerWindow.Corrupt) {
+            return AttendanceLedgerSnapshot(true, emptyList(), emptyList())
+        }
+        val records = (window as SeatLedgerWindow.Loaded).records
+        val snapshots = snapshotStore.loadAround(today)
+        val dates = (records.keys + snapshots.keys).distinct().sorted()
         val segments = mutableListOf<ReservationSegment>()
         val attendance = mutableListOf<SeatAttendanceRecord>()
-        for (date in listOf(today.minusDays(1), today, today.plusDays(1))) {
-            when (val load = store.load(date)) {
-                is SeatLedgerLoad.Corrupt -> return AttendanceLedgerSnapshot(true, emptyList(), emptyList())
-                SeatLedgerLoad.Missing -> Unit
-                is SeatLedgerLoad.Loaded -> {
-                    segments += load.record.segments
-                    attendance += load.record.attendance
-                }
-            }
+        for (date in dates) {
+            val record = records[date]
+            val merged = SeatOfficialSnapshotStore.mergeCandidates(
+                date = date,
+                ledgerSegments = record?.segments.orEmpty(),
+                ledgerAttendance = record?.attendance.orEmpty(),
+                snapshot = snapshots[date],
+            )
+            segments += merged.segments
+            attendance += merged.attendance
         }
         return AttendanceLedgerSnapshot(false, segments, attendance)
     }

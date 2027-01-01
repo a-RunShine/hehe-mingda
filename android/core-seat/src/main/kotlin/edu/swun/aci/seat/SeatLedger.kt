@@ -427,6 +427,12 @@ internal object SeatLedgerCodec {
         runCatching { LocalDateTime.parse(text) }.getOrNull()
 }
 
+/** 昨天 / 今天 / 明天三日账本批量加载结果（#116 S7 统一收口）。 */
+sealed interface SeatLedgerWindow {
+    data class Loaded(val records: Map<LocalDate, SeatLedgerRecord>) : SeatLedgerWindow
+    data class Corrupt(val date: LocalDate, val reason: String) : SeatLedgerWindow
+}
+
 /** 账本存储的模块内部实现；外部只通过 [SeatDesk] / 自动化编排读写。 */
 class SeatLedgerStore(private val port: SeatLedgerPort) {
 
@@ -434,6 +440,20 @@ class SeatLedgerStore(private val port: SeatLedgerPort) {
         is SeatLedgerLoad.Loaded -> if (loaded.record.date == date) loaded
             else SeatLedgerLoad.Corrupt("账本与查询目标日期不一致")
         else -> loaded
+    }
+
+    fun loadAround(today: LocalDate, requested: LocalDate? = null): SeatLedgerWindow {
+        val dates = listOf(today.minusDays(1), today, today.plusDays(1))
+            .filter { requested == null || it == requested }
+        val records = LinkedHashMap<LocalDate, SeatLedgerRecord>()
+        for (date in dates) {
+            when (val loaded = load(date)) {
+                is SeatLedgerLoad.Corrupt -> return SeatLedgerWindow.Corrupt(date, loaded.reason)
+                SeatLedgerLoad.Missing -> Unit
+                is SeatLedgerLoad.Loaded -> records[date] = loaded.record
+            }
+        }
+        return SeatLedgerWindow.Loaded(records)
     }
 
     fun save(record: SeatLedgerRecord) {

@@ -104,7 +104,16 @@ class SeatAttendanceAutomationTest {
             return automation.advanceAttendance(at)
         }
 
-        suspend fun manual(at: LocalDateTime, target: SeatCheckInTarget? = null): SeatManualCheckInOutcome {
+        suspend fun manual(
+            at: LocalDateTime,
+            target: SeatCheckInTarget = SeatCheckInTarget(
+                date = LocalDate.of(2026, 12, 29),
+                roomId = SeatRooms.NAN_GUAN_2F_B.id,
+                seat = "001",
+                groupStartMinute = 8 * 60,
+                groupEndMinute = 12 * 60,
+            ),
+        ): SeatManualCheckInOutcome {
             clock.now = at
             return automation.checkInNow(at, target)
         }
@@ -677,11 +686,12 @@ class SeatAttendanceAutomationTest {
         assertInstanceOf(AttendanceRunOutcome.CheckedIn::class.java, k.advance(at(7, 40)))
         assertEquals(listOf("R-A", "R-B"), k.write.checkInCalls.map { it.reserveId })
         val record = k.record()!!
-        // 校方列表只是只读输入：不把 013 座位写进预约账本段。
+        // 校方列表只是只读输入：不把 013 座位写进预约账本段或账本履约列表。
         assertEquals(1, record.segments.size)
         assertEquals("001", record.segments.single().seat)
-        assertEquals(2, record.attendance.size)
-        assertTrue(record.attendance.any { it.seat == "013" && it.checkInStatus == CheckInStatus.CHECKED_IN })
+        assertEquals(1, record.attendance.size)
+        assertEquals("001", record.attendance.single().seat)
+        assertEquals(CheckInStatus.CHECKED_IN, record.attendance.single().checkInStatus)
     }
 
     @Test
@@ -707,8 +717,7 @@ class SeatAttendanceAutomationTest {
         k.read.reservationResults += reservations(reservation(0))
         k.write.checkInResults += SeatWriteResult.Ok()
         k.read.reservationResults += reservations(reservation(1))
-        val target = SeatAttendancePlanner.project(k.record()!!.segments, k.record()!!.attendance, at(7, 45)).single().checkInTarget()
-        assertNotNull(target)
+        val target = SeatAttendancePlanner.project(k.record()!!.segments, k.record()!!.attendance, at(7, 45)).single().checkInTarget()!!
         val outcome = k.manual(at(7, 45), target)
         assertInstanceOf(SeatManualCheckInOutcome.CheckedIn::class.java, outcome)
         assertEquals(1, k.write.checkInCalls.size)
@@ -761,11 +770,27 @@ class SeatAttendanceAutomationTest {
         val k = kit()
         k.read.reservationResults += SeatReservationsResult.SessionExpired("重新登录")
         val outcome = k.manual(at(7, 45))
-        assertInstanceOf(SeatManualCheckInOutcome.Failed::class.java, outcome)
-        assertTrue(outcome.message.contains("重新登录"))
+        assertInstanceOf(SeatManualCheckInOutcome.SessionExpired::class.java, outcome)
         noRemoteWrite(k)
         assertEquals(CheckInStatus.OFFICIAL_ACTION_REQUIRED, k.attendance()!!.checkInStatus)
         assertEquals(SeatNotificationKind.ATTENDANCE_SESSION_EXPIRED, k.notifier.notifications.single().kind)
+    }
+
+    @Test
+    fun manualCheckInReportsTypedOutcomeForRiskAndRetryableReject() = runTest {
+        val risk = kit()
+        risk.read.reservationResults += reservations(reservation(0))
+        risk.write.checkInResults += SeatWriteResult.NeedsHuman("captcha", "验证码")
+        val riskOutcome = risk.manual(at(7, 45))
+        assertInstanceOf(SeatManualCheckInOutcome.RiskBlocked::class.java, riskOutcome)
+        assertEquals(CheckInStatus.OFFICIAL_ACTION_REQUIRED, risk.attendance()!!.checkInStatus)
+
+        val retry = kit()
+        retry.read.reservationResults += reservations(reservation(0))
+        retry.write.checkInResults += SeatWriteResult.BusinessError("500", "系统繁忙")
+        val retryOutcome = retry.manual(at(7, 45))
+        assertInstanceOf(SeatManualCheckInOutcome.RetryableFailed::class.java, retryOutcome)
+        assertEquals(CheckInStatus.WINDOW_OPEN, retry.attendance()!!.checkInStatus)
     }
 
     @Test
@@ -790,7 +815,10 @@ class SeatAttendanceAutomationTest {
         val auto = async { k.automation.advanceAttendance(at(7, 40)) }
         k.write.checkInStarted!!.await()
         k.clock.now = at(7, 40, 10)
-        val manual = k.automation.checkInNow(k.clock.now, null)
+        val manual = k.automation.checkInNow(
+            k.clock.now,
+            SeatCheckInTarget(date, SeatRooms.NAN_GUAN_2F_B.id, "001", 8 * 60, 12 * 60),
+        )
         assertInstanceOf(SeatManualCheckInOutcome.Busy::class.java, manual)
         assertTrue(manual.message.contains("正在签到中"))
         k.write.checkInGate!!.complete(Unit)
@@ -819,7 +847,10 @@ class SeatAttendanceAutomationTest {
             writePort = k.write,
             notifier = k.notifier,
         )
-        val outcome = desk.checkInNow(at(7, 45))
+        val outcome = desk.checkInNow(
+            at(7, 45),
+            SeatCheckInTarget(date, SeatRooms.NAN_GUAN_2F_B.id, "001", 8 * 60, 12 * 60),
+        )
         assertInstanceOf(SeatManualCheckInOutcome.CheckedIn::class.java, outcome)
         assertEquals(1, k.write.checkInCalls.size)
         assertEquals(CheckInStatus.CHECKED_IN, desk.loadAttendanceStatus()
@@ -893,5 +924,228 @@ class SeatAttendanceAutomationTest {
         assertEquals(dayAfter, (desk.loadTodayResult() as SeatTodayResult.Present).record.date)
         assertEquals(date, (desk.loadResultFor(date) as SeatTodayResult.Present).record.date)
         assertEquals(SeatTodayResult.Missing, desk.loadResultFor(dayBefore))
+    }
+
+    @Test
+    fun refreshBeforeCheckOutWindowDoesNotWriteCheckOutOrAlert() = runTest {
+        val k = kit()
+        k.read.reservationResults += reservations(reservation(0))
+        OfficialSeatAttendance(k.read, SeatLedgerStore(k.ledger), k.notifier::notify).refresh(at(7, 0), date)
+        assertNull(k.attendance())
+        assertTrue(k.notifier.notifications.isEmpty())
+
+        k.read.reservationResults += reservations(reservation(1))
+        OfficialSeatAttendance(k.read, SeatLedgerStore(k.ledger), k.notifier::notify).refresh(at(8, 5), date)
+        assertEquals(CheckInStatus.CHECKED_IN, k.attendance()!!.checkInStatus)
+        assertEquals(CheckOutStatus.NOT_DUE, k.attendance()!!.checkOutStatus)
+        assertTrue(k.notifier.notifications.none { it.title.contains("签退") })
+
+        k.read.reservationResults += reservations(reservation(1))
+        OfficialSeatAttendance(k.read, SeatLedgerStore(k.ledger), k.notifier::notify).refresh(at(11, 35), date)
+        assertEquals(CheckOutStatus.NOT_DUE, k.attendance()!!.checkOutStatus)
+        assertTrue(k.notifier.notifications.none { it.title.contains("签退") })
+    }
+
+    @Test
+    fun businessRejectUnknownInWindowRetriesAndKeepsManualButton() = runTest {
+        val k = kit()
+        k.read.reservationResults += reservations(reservation(0))
+        k.write.checkInResults += SeatWriteResult.BusinessError("500", "系统繁忙，请稍后再试")
+        val outcome = k.advance(at(7, 50))
+        assertInstanceOf(AttendanceRunOutcome.RetryLater::class.java, outcome)
+        val entry = k.attendance()!!
+        assertEquals(CheckInStatus.WINDOW_OPEN, entry.checkInStatus)
+        assertEquals(at(7, 51), entry.checkInRetryAt)
+        val view = SeatAttendancePlanner.project(k.record()!!.segments, k.record()!!.attendance, at(7, 50)).single()
+        assertTrue(view.canCheckInNow)
+    }
+
+    @Test
+    fun officialPendingRowWithoutRoomIdOrNonAlignedTimeIsIncluded() = runTest {
+        val k = kit()
+        val nonAligned = SeatReservationRecord(
+            reserveId = "R-EXT-1",
+            seat = "025",
+            startMinute = 12 * 60 + 15,
+            endMinute = 14 * 60 + 45,
+            date = date,
+            status = SeatReservationRecord.STATUS_PENDING,
+            roomId = null,
+            roomName = "北馆1F",
+        )
+        k.read.reservationResults += reservations(reservation(1), nonAligned)
+        k.write.checkInResults += SeatWriteResult.Ok()
+        k.read.reservationResults += reservations(reservation(1), nonAligned.copy(status = 1))
+        k.advance(at(12, 0))
+        assertEquals(1, k.write.checkInCalls.size)
+        assertEquals("R-EXT-1", k.write.checkInCalls.single().reserveId)
+    }
+
+    @Test
+    fun nextActionTextAfterWindowEndDoesNotPromptCheckInButton() = runTest {
+        val segments = listOf(segment())
+        val group = SeatAttendancePlanner.groups(segments).single()
+        val blocked = SeatAttendanceRecord.of(group, CheckInStatus.OFFICIAL_ACTION_REQUIRED)
+        val after = SeatAttendancePlanner.project(segments, listOf(blocked), at(8, 25)).single()
+        assertFalse(after.canCheckInNow)
+        assertFalse(after.nextActionText.orEmpty().contains("立即签到"))
+    }
+
+    @Test
+    fun nextActionTextInWindowShowsConcreteRetryTime() = runTest {
+        val segments = listOf(segment())
+        val group = SeatAttendancePlanner.groups(segments).single()
+        val retry = SeatAttendanceRecord.of(group, CheckInStatus.WINDOW_OPEN).copy(checkInRetryAt = at(7, 52))
+        val view = SeatAttendancePlanner.project(segments, listOf(retry), at(7, 51)).single()
+        assertTrue(view.nextActionText.orEmpty().contains("07:52"))
+    }
+
+    @Test
+    fun checkOutWindowOpenKeepsBaselineLabel() = runTest {
+        val segments = listOf(segment())
+        val group = SeatAttendancePlanner.groups(segments).single()
+        val checkedIn = SeatAttendanceRecord.of(group, CheckInStatus.CHECKED_IN)
+        val view = SeatAttendancePlanner.project(segments, listOf(checkedIn), at(11, 45)).single()
+        assertEquals("已到本机签退提醒时间", view.statusLabel)
+    }
+
+    @Test
+    fun officialOnlyPendingRowEntersScheduleRetryAndUiWithoutTouchingLedger() = runTest {
+        val prefs = MemoryPreferencesPort()
+        val ledger = MemoryLedgerPort()
+        val snapshot = InMemorySeatOfficialSnapshotPort()
+        val read = FakeReadPort()
+        val write = FakeWritePort()
+        val notifier = RecordingNotifier()
+        val clock = MutableClock(at(10, 0))
+        val session = object : ChaoxingSessionPort {
+            override fun hasCookie() = true
+            override fun clear(): ChaoxingClearOutcome = error("unexpected")
+        }
+        val external = SeatReservationRecord(
+            reserveId = "R-ONLY-1",
+            seat = "019",
+            startMinute = 12 * 60,
+            endMinute = 15 * 60,
+            date = date,
+            status = SeatReservationRecord.STATUS_PENDING,
+            roomId = SeatRooms.NAN_GUAN_2F_B.id,
+            roomName = SeatRooms.NAN_GUAN_2F_B.name,
+        )
+        val desk = DefaultSeatDesk(prefs, read, session, ledger, { clock.now }, writePort = write, notifier = notifier, snapshotPort = snapshot)
+        val automation = DefaultSeatAutomation(prefs, read, write, ledger, notifier, { clock.now }, snapshotPort = snapshot)
+
+        // 前台刷新只读预约列表后，独有待履约记录进入快照，但绝不写入预约账本。
+        read.reservationResults += reservations(external)
+        desk.loadReservationBook(date)
+        assertNull(ledger.readRaw(date))
+
+        // 进入窗口后，页面投影给出可手动签到按钮。
+        clock.now = at(11, 45)
+        val status = desk.loadAttendanceStatus() as SeatAttendanceStatus.Present
+        assertEquals("019", status.groups.single().seat)
+        assertTrue(status.groups.single().canCheckInNow)
+
+        // 首次自动签到遇到未知业务拒绝，写入快照 retryAt，跨轮仍能保留并按 60s 重试。
+        read.reservationResults += reservations(external)
+        write.checkInResults += SeatWriteResult.BusinessError("500", "系统繁忙")
+        val first = automation.advanceAttendance(at(11, 45))
+        assertInstanceOf(AttendanceRunOutcome.RetryLater::class.java, first)
+        assertNull(ledger.readRaw(date))
+        val retryAt = (first as AttendanceRunOutcome.RetryLater).retryAt
+        assertEquals(at(11, 46), retryAt)
+
+        // 下一轮到重试时刻成功签到并核验通过。
+        read.reservationResults += reservations(external)
+        write.checkInResults += SeatWriteResult.Ok()
+        read.reservationResults += reservations(external.copy(status = SeatReservationRecord.STATUS_IN_USE))
+        val second = automation.advanceAttendance(at(11, 46))
+        assertInstanceOf(AttendanceRunOutcome.CheckedIn::class.java, second)
+        assertNull(ledger.readRaw(date))
+        val after = (desk.loadAttendanceStatus() as SeatAttendanceStatus.Present).groups.single()
+        assertEquals(CheckInStatus.CHECKED_IN, after.checkInStatus)
+        assertFalse(after.canCheckInNow)
+    }
+
+    @Test
+    fun checkOutRetryAtIsCappedToWindowEnd() = runTest {
+        val k = kit(attendance = listOf(
+            SeatAttendanceRecord.of(
+                SeatAttendancePlanner.groups(listOf(segment())).single(),
+                checkInStatus = CheckInStatus.CHECKED_IN,
+            ),
+        ))
+        k.read.reservationResults += reservations(reservation(1))
+        val outcome = k.advance(at(12, 18))
+        assertInstanceOf(AttendanceRunOutcome.RetryLater::class.java, outcome)
+        assertEquals(at(12, 20), (outcome as AttendanceRunOutcome.RetryLater).retryAt)
+        assertEquals(at(12, 20), k.attendance()!!.checkOutRetryAt)
+        assertTrue(k.write.checkOutCalls.isEmpty())
+    }
+
+    @Test
+    fun sameSeatAndTimeDifferentRoomsCannotShareAttendanceEvenOnOldLedgers() = runTest {
+        val a = segment()
+        val b = a.copy(room = SeatRoom(999, "其它区域"), reserveId = "R-2")
+        val legacy = SeatAttendanceRecord(date, a.seat, a.startMinute, a.endMinute, CheckInStatus.CHECKED_IN)
+        val k = kit(segments = listOf(a, b), attendance = listOf(legacy))
+        k.read.reservationResults += reservations(
+            reservation(0).copy(roomId = a.room.id),
+            reservation(1, id = "R-2").copy(roomId = b.room.id),
+        )
+        k.write.checkInResults += SeatWriteResult.SessionExpired("expired")
+        k.advance(at(8, 0))
+        val rec = k.record()!!
+        val views = SeatAttendancePlanner.project(rec.segments, rec.attendance, at(8, 0)).associateBy { it.roomId }
+        assertEquals(CheckInStatus.CHECKED_IN, views[b.room.id]!!.checkInStatus)
+        assertEquals(CheckInStatus.OFFICIAL_ACTION_REQUIRED, views[a.room.id]!!.checkInStatus)
+    }
+
+    @Test
+    fun adjacentIndependentOrdersDoNotInheritFirstCheckIn() = runTest {
+        val second = segment(startMinute = 12 * 60, endMinute = 16 * 60, reserveId = "R-2")
+        val k = kit(segments = listOf(segment(), second))
+        k.read.reservationResults += reservations(
+            reservation(1),
+            reservation(0, startMinute = 12 * 60, endMinute = 16 * 60, id = "R-2"),
+        )
+        k.advance(at(8, 1))
+        val rec = k.record()!!
+        val views = SeatAttendancePlanner.project(rec.segments, rec.attendance, at(8, 1))
+        assertEquals(listOf(CheckInStatus.CHECKED_IN, CheckInStatus.NOT_YET_WINDOW), views.map { it.checkInStatus })
+        noRemoteWrite(k)
+    }
+
+    @Test
+    fun incompleteConflictingOrAmbiguousListNeverChecksInOrMarksSuccess() = runTest {
+        val ok = reservation(1)
+        for ((index, r) in listOf(
+            reservations(ok).copy(completePage = false),
+            reservations(ok, ok.copy(status = 0)),
+            reservations(ok.copy(reserveId = "different")),
+            reservations(ok.copy(roomId = 123)),
+            reservations(ok.copy(date = null)),
+            reservations(ok.copy(status = null)),
+            reservations(ok.copy(reserveId = null, roomId = null)),
+            reservations(ok.copy(reserveId = null, roomId = segment().room.id, startMinute = 481)),
+        ).withIndex()) {
+            val k = kit()
+            k.read.reservationResults += r
+            k.advance(at(8, 0))
+            val att = k.record()!!.attendance.singleOrNull()
+            assertNotNull(att, "case #$index attendance=${k.record()!!.attendance}")
+            assertTrue(att!!.checkInStatus != CheckInStatus.CHECKED_IN, "case #$index status=${att.checkInStatus}")
+            noRemoteWrite(k)
+        }
+    }
+
+    @Test
+    fun explicitOfficialRefreshCanDiscoverEarlySchoolChangeButNeverChecksIn() = runTest {
+        val k = kit()
+        k.read.reservationResults += reservations(reservation(7))
+        OfficialSeatAttendance(k.read, SeatLedgerStore(k.ledger), k.notifier::notify).refresh(at(7, 0), date)
+        assertEquals(SegmentStatus.CANCELLED, k.record()!!.segments.single().status)
+        assertEquals(SeatNotificationKind.ATTENDANCE_FAILED, k.notifier.notifications.single().kind)
+        noRemoteWrite(k)
     }
 }

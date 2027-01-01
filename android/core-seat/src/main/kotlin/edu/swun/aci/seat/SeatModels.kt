@@ -272,9 +272,11 @@ data class ReservationSegment(
     val reserveId: String? = null,
     val status: SegmentStatus = SegmentStatus.PLANNED,
     val failureReason: String? = null,
+    /** 仅用于来自校方只读列表的合成段（允许非 30 分钟对齐的校方原始时刻）。 */
+    val isOfficialReadOnly: Boolean = false,
 ) {
     init {
-        require(SeatRules.isSlotAligned(startMinute) && SeatRules.isSlotAligned(endMinute)) {
+        require(isOfficialReadOnly || (SeatRules.isSlotAligned(startMinute) && SeatRules.isSlotAligned(endMinute))) {
             "预约段必须 30 分钟对齐"
         }
         require(startMinute < endMinute) { "预约段起点必须早于终点" }

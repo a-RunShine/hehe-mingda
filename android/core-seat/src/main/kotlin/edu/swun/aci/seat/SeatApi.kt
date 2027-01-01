@@ -260,7 +260,7 @@ interface SeatAutomation {
     /** 页面「立即签到」手动入口：与自动签到共用同一套执行、核验、账本、通知与串行门。 */
     suspend fun checkInNow(
         now: java.time.LocalDateTime,
-        target: SeatCheckInTarget? = null,
+        target: SeatCheckInTarget,
     ): SeatManualCheckInOutcome = SeatManualCheckInOutcome.Failed(null, null, null, "当前不支持立即签到")
 }
 

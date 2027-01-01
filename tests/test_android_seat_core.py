@@ -291,23 +291,28 @@ def _attendance_dispatch_thin(sample: dict) -> list[str]:
     code = strip_comments(automation)
     if "override suspend fun advanceAttendance" not in code:
         problems.append("核心缺少 advanceAttendance 真实实现")
-    observer = strip_comments(sample["core"].get(
-        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/OfficialSeatAttendance.kt", ""
-    ))
-    if "OfficialSeatAttendance(" not in code or "read.myReservations(" not in observer:
-        problems.append("签到投影必须核对官方只读记录")
-    if any(needle in observer for needle in ("SeatHttp", "ChaoxingSeatWriteAdapter")):
-        problems.append("履约执行器不得持有底层网络传输：写操作只能走 SeatWritePort")
     observer_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/OfficialSeatAttendance.kt"
+    checkin_engine_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatCheckInEngine.kt"
+    checkout_observer_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatCheckOutObserver.kt"
+    observer = strip_comments(sample["core"].get(observer_rel, ""))
+    engine_code = strip_comments(sample["core"].get(checkin_engine_rel, ""))
+    checkout_code = strip_comments(sample["core"].get(checkout_observer_rel, ""))
+    combined_executor = observer + "\n" + engine_code + "\n" + checkout_code
+    if "OfficialSeatAttendance(" not in code or "read.myReservations(" not in combined_executor:
+        problems.append("签到投影必须核对官方只读记录")
+    if any(needle in combined_executor for needle in ("SeatHttp", "ChaoxingSeatWriteAdapter")):
+        problems.append("履约执行器不得持有底层网络传输：写操作只能走 SeatWritePort")
     for name, source in sample["core"].items():
         core_code = strip_comments(source)
-        if name not in (WRITE_ADAPTER_REL, observer_rel) and re.search(r"\.checkIn\s*\(", core_code):
+        if name not in (WRITE_ADAPTER_REL, checkin_engine_rel) and re.search(r"\.checkIn\s*\(", core_code):
             problems.append(f"{name} 不得绕过核心签到执行器直接提交签到")
         if name != WRITE_ADAPTER_REL and re.search(r"\.checkOut\s*\(", core_code):
             problems.append(f"{name} 不得自动提交签退：签退保持只读观察与提醒")
-    for needle in ("seatCheckInGate", "checkInNow", "checkIn("):
+    for needle in ("seatCheckInGate", "checkInNow"):
         if needle not in observer:
             problems.append(f"核心签到执行器缺少自动/手动共用要素 {needle}")
+    if "checkIn(" not in engine_code:
+        problems.append("核心签到引擎缺少 checkIn( 写端口调用")
     service = strip_comments(sample["probe"].get(SERVICE_REL, ""))
     if "SeatRuntime.runScheduledAttendance" not in service:
         problems.append("前台服务必须只调 SeatRuntime.runScheduledAttendance")
@@ -929,3 +934,49 @@ def test_my_reservations_panel_must_render_official_records():
         "SeatOfficialRecords(desk = desk", "BrokenRecords(desk = desk",
     )
     assert "我的预约未接入 SeatOfficialRecords" in _official_records_projection(sample)
+
+
+def test_check_in_guard_red_proofs_for_bypass_and_relaxed_predicates():
+    # 1. Bypassing SeatCheckInEngine by calling .checkIn( in DefaultSeatAutomation.kt must turn red.
+    bypass_in = _with_group_file_replacement(
+        _sample(), "core",
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/DefaultSeatAutomation.kt",
+        "attendanceRunner.advance(now, resumeBlocked)",
+        "run { writePort.checkIn(error(\"x\")); attendanceRunner.advance(now, resumeBlocked) }",
+    )
+    assert any("不得绕过核心签到执行器" in p for p in _attendance_dispatch_thin(bypass_in))
+
+    # 2. Automatic check-out inside SeatCheckOutObserver.kt must turn red.
+    bypass_out = _with_group_file_replacement(
+        _sample(), "core",
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatCheckOutObserver.kt",
+        "return EntryUpdate(",
+        "run { val w: SeatWritePort? = null; w?.checkOut(anchor) }; return EntryUpdate(",
+    )
+    assert any("不得自动提交签退" in p for p in _attendance_dispatch_thin(bypass_out))
+
+    # 3. Direct HTTP transport inside SeatCheckInEngine.kt must turn red.
+    http_leak = _with_group_file_replacement(
+        _sample(), "core",
+        "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatCheckInEngine.kt",
+        "internal class SeatCheckInEngine(",
+        "internal class SeatCheckInEngine(private val leaked: SeatHttpGet? = null, ",
+    )
+    assert any("不得持有底层网络传输" in p for p in _attendance_dispatch_thin(http_leak))
+
+    # 4. Dropping seatCheckInGate in OfficialSeatAttendance.kt must turn red.
+    no_gate = _sample()
+    obs_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/OfficialSeatAttendance.kt"
+    no_gate["core"][obs_rel] = no_gate["core"][obs_rel].replace("seatCheckInGate", "otherGate")
+    assert any("seatCheckInGate" in p for p in _attendance_dispatch_thin(no_gate))
+
+    # 5. Dropping new check-in / baseline check-out hint copy must turn red.
+    no_hint = _sample()
+    sched_rel = "android/core-seat/src/main/kotlin/edu/swun/aci/seat/SeatAttendanceScheduler.kt"
+    no_hint["core"][sched_rel] = no_hint["core"][sched_rel].replace("自动签到", "提醒签到")
+    assert any("自动签到" in p for p in _attendance_page_status(no_hint))
+
+    # 6. Dropping manual check-in sub-feature keyword in library-seat.md must turn red.
+    no_doc_manual = _sample()
+    no_doc_manual["feature"] = no_doc_manual["feature"].replace("立即签到", "手动点")
+    assert any("library-seat.md 缺少阶段 3 签到签退子功能" in p for p in _stage3_docs(no_doc_manual))

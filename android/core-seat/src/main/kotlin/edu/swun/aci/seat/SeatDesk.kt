@@ -67,7 +67,11 @@ sealed interface SeatTodayResult {
 /** 页面读取「签到 / 签退状态」的只读投影：严格区分缺失与损坏。 */
 sealed interface SeatAttendanceStatus {
     data object Missing : SeatAttendanceStatus
-    data class Present(val groups: List<SeatAttendanceGroupView>) : SeatAttendanceStatus
+    data class Present(val groups: List<SeatAttendanceGroupView>) : SeatAttendanceStatus {
+        /** 由核心投影按统一身份查找覆盖指定预约段的连续组（UI 不再重写匹配逻辑，#116 S9）。 */
+        fun findGroupFor(segment: ReservationSegment): SeatAttendanceGroupView? =
+            SeatAttendancePlanner.findGroupFor(groups, segment)
+    }
     data class Corrupt(val reason: String) : SeatAttendanceStatus
 }
 
@@ -154,7 +158,7 @@ interface SeatDesk {
     /** 页面「立即签到」：只在窗口内且需要签到的连续组可用，与自动签到共用同一套逻辑与串行锁。 */
     suspend fun checkInNow(
         now: LocalDateTime = LocalDateTime.now(),
-        target: SeatCheckInTarget? = null,
+        target: SeatCheckInTarget,
     ): SeatManualCheckInOutcome = SeatManualCheckInOutcome.Failed(null, null, null, "当前不支持立即签到")
 }
 
@@ -176,10 +180,29 @@ class DefaultSeatDesk(
     private val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
     private val writePort: SeatWritePort? = null,
     private val notifier: SeatNotifier = SeatNotifier { },
+    private val snapshotPort: SeatOfficialSnapshotPort = InMemorySeatOfficialSnapshotPort(),
 ) : SeatDesk {
 
     private val store = SeatPreferencesStore(preferencesPort)
     private val ledger = SeatLedgerStore(ledgerPort)
+    private val snapshotStore = SeatOfficialSnapshotStore(snapshotPort)
+    private val attendanceRunner by lazy {
+        OfficialSeatAttendance(readPort, ledger, notifier::notify, writePort, snapshotPort)
+    }
+    private val automation by lazy {
+        writePort?.let { write ->
+            DefaultSeatAutomation(
+                preferencesPort = preferencesPort,
+                readPort = readPort,
+                writePort = write,
+                ledgerPort = ledgerPort,
+                notifier = notifier,
+                clock = clock,
+                room = room,
+                snapshotPort = snapshotPort,
+            )
+        }
+    }
 
     override suspend fun loadPreferences(): SeatPreferencesLoad = store.load()
 
@@ -210,6 +233,9 @@ class DefaultSeatDesk(
             else try { readPort.myReservations(today) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { SeatReservationsResult.TransportFailed("暂时读不到学习通预约") }
+        if (school is SeatReservationsResult.Success && school.completePage && school.date == today) {
+            snapshotStore.recordOfficialList(today, school, clock())
+        }
         val dates = ledgerPort.savedDates() + today + today.plusDays(1)
         return SeatRecordBook.of(school, dates.associateWith { loadResultFor(it) })
     }
@@ -233,38 +259,39 @@ class DefaultSeatDesk(
     }
 
     override suspend fun loadAttendanceStatus(): SeatAttendanceStatus {
-        val today = clock().toLocalDate()
+        val now = clock()
+        val today = now.toLocalDate()
+        val window = ledger.loadAround(today)
+        if (window is SeatLedgerWindow.Corrupt) {
+            return SeatAttendanceStatus.Corrupt(window.reason)
+        }
+        val records = (window as SeatLedgerWindow.Loaded).records
+        val snapshots = snapshotStore.loadAround(today)
+        val dates = (records.keys + snapshots.keys).distinct().sorted()
         val segments = mutableListOf<ReservationSegment>()
         val attendance = mutableListOf<SeatAttendanceRecord>()
-        for (date in listOf(today.minusDays(1), today, today.plusDays(1))) {
-            when (val load = ledger.load(date)) {
-                is SeatLedgerLoad.Corrupt -> return SeatAttendanceStatus.Corrupt(load.reason)
-                SeatLedgerLoad.Missing -> Unit
-                is SeatLedgerLoad.Loaded -> {
-                    segments += load.record.segments
-                    attendance += load.record.attendance
-                }
-            }
+        for (date in dates) {
+            val record = records[date]
+            val merged = SeatOfficialSnapshotStore.mergeCandidates(
+                date = date,
+                ledgerSegments = record?.segments.orEmpty(),
+                ledgerAttendance = record?.attendance.orEmpty(),
+                snapshot = snapshots[date],
+            )
+            segments += merged.segments
+            attendance += merged.attendance
         }
-        val groups = SeatAttendancePlanner.project(segments, attendance, clock())
+        val groups = SeatAttendancePlanner.project(segments, attendance, now)
         return if (groups.isEmpty()) SeatAttendanceStatus.Missing else SeatAttendanceStatus.Present(groups)
     }
 
     override suspend fun refreshOfficialAttendance(date: LocalDate) {
-        OfficialSeatAttendance(readPort, ledger, notify = { }).refresh(clock(), date)
+        attendanceRunner.refresh(clock(), date)
     }
 
-    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget?): SeatManualCheckInOutcome {
-        val write = writePort ?: return SeatManualCheckInOutcome.Failed(null, null, null, "当前没有可用的签到通道")
-        val automation = DefaultSeatAutomation(
-            preferencesPort = preferencesPort,
-            readPort = readPort,
-            writePort = write,
-            ledgerPort = ledgerPort,
-            notifier = notifier,
-            clock = { clock() },
-        )
-        return automation.checkInNow(now, target)
+    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget): SeatManualCheckInOutcome {
+        if (writePort == null) return SeatManualCheckInOutcome.Failed(null, null, null, "当前没有可用的签到通道")
+        return attendanceRunner.checkInNow(now, target)
     }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {
@@ -421,16 +448,8 @@ class DefaultSeatDesk(
     }
 
     override suspend fun submitConfirmedPlan(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
-        val write = writePort ?: return BookingRunOutcome.NeedsHuman("当前没有可用的预约提交通道")
-        val automation = DefaultSeatAutomation(
-            preferencesPort = preferencesPort,
-            readPort = readPort,
-            writePort = write,
-            ledgerPort = ledgerPort,
-            notifier = notifier,
-            clock = { now },
-        )
-        return automation.submitConfirmedPlan(plan, now)
+        val runner = automation ?: return BookingRunOutcome.NeedsHuman("当前没有可用的预约提交通道")
+        return runner.submitConfirmedPlan(plan, now)
     }
 
     private suspend fun inspectDay(date: LocalDate) = SeatRecordBook.of(

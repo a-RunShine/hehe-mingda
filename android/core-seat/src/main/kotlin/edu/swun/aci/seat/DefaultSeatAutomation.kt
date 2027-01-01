@@ -24,10 +24,12 @@ class DefaultSeatAutomation(
     private val clock: () -> LocalDateTime = { LocalDateTime.now() },
     private val sleeper: suspend (Long) -> Unit = { delay(it) },
     private val room: SeatRoom = SeatRooms.NAN_GUAN_2F_B,
+    private val snapshotPort: SeatOfficialSnapshotPort = InMemorySeatOfficialSnapshotPort(),
 ) : SeatAutomation {
 
     private val store = SeatPreferencesStore(preferencesPort)
     private val ledger = SeatLedgerStore(ledgerPort)
+    private val attendanceRunner = OfficialSeatAttendance(readPort, ledger, ::notify, writePort, snapshotPort)
 
     override suspend fun runBooking(now: LocalDateTime): BookingRunOutcome {
         if (!bookingGate.tryLock()) return BookingRunOutcome.AlreadyRunning
@@ -278,10 +280,10 @@ class DefaultSeatAutomation(
     }
 
     override suspend fun advanceAttendance(now: LocalDateTime, resumeBlocked: Boolean): AttendanceRunOutcome =
-        OfficialSeatAttendance(readPort, ledger, ::notify, writePort).advance(now, resumeBlocked)
+        attendanceRunner.advance(now, resumeBlocked)
 
-    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget?): SeatManualCheckInOutcome =
-        OfficialSeatAttendance(readPort, ledger, ::notify, writePort).checkInNow(now, target)
+    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget): SeatManualCheckInOutcome =
+        attendanceRunner.checkInNow(now, target)
 
     // ------------------------------------------------------------------
     // 查询与重试

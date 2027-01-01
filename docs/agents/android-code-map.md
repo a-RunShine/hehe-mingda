@@ -62,7 +62,8 @@
 | 预约账本（`seat_ledger`、schemaVersion、缺失 vs 损坏） | `SeatLedger.kt`、`SharedPreferencesSeatLedgerPort.kt`、`SeatLedgerTest.kt` |
 | 只读适配器与预约列表核验（`getusedtimes` / `reservelist`） | `ChaoxingSeatReadAdapter.kt`、`SeatJsonParser.kt`、`ChaoxingSeatReadAdapterTest.kt` |
 | 预约提交与签到 / 签退写适配器（选座页 token / 新版签名 POST / 取消 / `sign?id=` / `signback?id=`） | `ChaoxingSeatWriteAdapter.kt`、`AndroidSeatHttpTransport.kt`、`ChaoxingSeatWriteAdapterTest.kt` |
-| 签到 / 签退编排（只对组首签到、组尾签退、状态核验、RetryLater、MISSED 检查点、通知） | `DefaultSeatAutomation.kt`（`advanceAttendance`）、`SeatNotifications.kt`、`SeatAttendanceAutomationTest.kt` |
+| 签到 / 签退编排（外观、签到状态机、签退只读观察、只读快照、核验、RetryLater、MISSED、手动 `checkInNow`、通知） | `OfficialSeatAttendance.kt`、`SeatCheckInEngine.kt`、`SeatCheckOutObserver.kt`、`SeatOfficialSnapshot.kt`、`DefaultSeatAutomation.kt`（`advanceAttendance` / `checkInNow`）、`SeatNotifications.kt`、`SeatAttendanceAutomationTest.kt` |
+| 校方只读快照持久化（`seat_official_snapshot`，与 `seat_ledger` 分离） | `SharedPreferencesSeatOfficialSnapshotPort.kt`、`SeatOfficialSnapshot.kt` |
 | 到点任务（签到 / 签退）纯逻辑、账本状态与页面投影 | `SeatAttendanceScheduler.kt`、`SeatLedger.kt`、`SeatAttendancePlannerTest.kt` |
 | 座位到点调度（2302/2303、WorkManager 兜底、座位签到模式、RetryLater 重排、前台检查点） | `SeatAlarmPlanner.kt`、`SeatAttendanceFallbackWorker.kt`、`SeatRuntime.kt`（`reconcileAttendanceOnForeground` / `needsAttention`）、`SeatSchedulePolicyTest.kt` |
 | 调度：18:00 精确闹钟、开机补跑、WorkManager 兜底、座位模式接入 | `SeatAlarmPlanner.kt`、`SeatBookingFallbackWorker.kt`、`ProbeForegroundService.kt`（`runSeatBooking`）、`ServiceRuntimeLogic.kt`、`SeatSchedulePolicyTest.kt` |

@@ -77,17 +77,18 @@
 - `SeatRuntime.syncAttendanceSchedule` 读取今天 ±1 天账本，调用核心 `SeatAttendancePlanner.nextAction` 排下一次精确闹钟与 WorkManager 兜底（`SeatAttendanceFallbackWorker`），没有待执行动作或账本损坏时取消 2302/2303 与到点兜底（不碰 18:00 预约闹钟）；预约成功（含部分成功）、App 回前台 / 页面进出、开机后都会对齐；开机窗口已开放时只排 2303 补跑闹钟，不直接拉起服务。
 - 到点闹钟拉起前台服务的新座位签到模式，服务只调用 `SeatAutomation.advanceAttendance(now)`；阶段 3 该入口执行真实签到 / 签退编排并把下一次闹钟/兜底按账本里的下一次动作（含 `RetryLater` 写入的 `retryAt`）重排。
 
-### 3.6 签到 / 签退编排 `advanceAttendance(now)`（2027-01-01 #116 修订后）
+### 3.6 签到 / 签退编排 `advanceAttendance(now, resumeBlocked)`（2027-01-01 #116 修订与评审修复）
 
-- 规则与状态全部在 `:core-seat` 的 `OfficialSeatAttendance`（由 `DefaultSeatAutomation.advanceAttendance` 调用）：读取昨天 / 今天 / 明天账本（覆盖跨日签到与跨日签退窗口），用 `SeatAttendancePlanner` 推导连续组与到点状态；账本损坏时停止并走高优 `ledgerCorrupt` 通知，不发起任何写请求。
+- 职责拆分在 `:core-seat`：外观协调 `OfficialSeatAttendance`、签到状态机 `SeatCheckInEngine`、签退观察与只读刷新 `SeatCheckOutObserver`、校方只读预约快照 `SeatOfficialSnapshotStore`；读取昨天 / 今天 / 明天账本（经 `SeatLedgerStore.loadAround` 统一加载）与只读快照，用 `SeatAttendancePlanner` 的统一时间窗（`SeatTimeWindow`）、统一身份（`SeatGroupIdentity`）与状态谓词（`isCheckInFinal` / `canManualCheckIn`）推导连续组与到点状态；账本损坏时停止并走高优 `ledgerCorrupt` 通知，不发起任何写请求。
+- 校方独有待履约候选：`SeatOfficialSnapshot` 独立保存在 `seat_official_snapshot`（绝不写进预约账本 `seat_ledger`）；前台或页面刷新到 `completePage = true` 的校方预约列表后，列表独有待履约记录进入闹钟调度、页面投影、手动「立即签到」与跨轮重试（不因 `roomId` 缺失或时间未按 30 分钟格对齐而静默丢弃）。
 - 每个到期的连续组独立处理（同一轮内串行写）：签到只对组首锚点调用 `SeatWritePort.checkIn`，提交前用校方只读预约列表确认「待履约」，写后用同一列表核验；连续同座相邻段合并为一组只签一次；不同座位、不连续段各按自己的窗口处理。
-- 窗口与重试：弹性窗口为组首前后各 20 分钟（跨日安全）；服务端明确「还没到时间」或校方列表传输失败时保持窗口开放，按 `SeatRules.ATTENDANCE_RETRY_INTERVAL_SECONDS`（60 秒）写入 `checkInRetryAt` 并返回 `AttendanceRunOutcome.RetryLater(retryAt, reason)`，调度把下一次 2302 闹钟与兜底排到 `retryAt`；窗口结束仍失败转 `MISSED` 并高优提醒一次。
-- 结果处理显式分类：写成功（或业务拒绝提示「已签到」）后以 `myReservations` 核验（0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消）——核验通过记 `CHECKED_IN`（安静通知）；暂核验不到记 `CHECKED_IN_UNVERIFIED`，窗口内只继续核验并高优提醒一次，不重复提交；传输失败先核验列表：已签到记成功，确认未签到且窗口内安排重试，无法确认记待核验；业务拒绝「已取消 / 记录不存在 / 已过期 / 已结束」停止该动作并记 `CHECK_IN_FAILED`（已取消同时把预约段标为已取消）；会话过期 / 验证码风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED`（待按校方提示）并高优提醒，按 60 秒节流保留窗口内恢复机会。
-- 窗口过期检查点：`advanceAttendance` 把已过期未终态（含待按校方提示）的签到补记 `MISSED`（高优通知，每种终态只提醒一次，终态不重复通知 / 不重复排程）；签退保持既有「提醒 + 观察校方状态」规则，不自动提交签退。
-- 页面手动入口：`SeatDesk.checkInNow(now, target)` 与自动共用同一执行器、结果分类、核验、账本、通知与串行门 `seatCheckInGate`；返回 `CheckedIn / Unverified / Failed / OutOfWindow / NotNeeded / Busy` 等显式结果，页面如实显示。
+- 窗口与重试：弹性窗口为组首前后各 20 分钟（跨日安全）；服务端明确「还没到时间」、校方列表传输失败或窗口内无法识别的业务拒绝（如系统繁忙、请求过频繁）保持窗口开放，按 `SeatRules.ATTENDANCE_RETRY_INTERVAL_SECONDS`（60 秒）写入 `checkInRetryAt` 并返回 `AttendanceRunOutcome.RetryLater(retryAt, reason)`，调度把下一次 2302 闹钟与兜底排到 `retryAt`；窗口结束仍失败转 `MISSED` 并高优提醒一次。
+- 结果处理显式分类：写成功（或业务拒绝提示「已签到」）后以 `myReservations` 核验（0 待履约、1 学习中、2 已履约/已结束、3 暂离、5 被监督、7 已取消）——核验通过记 `CHECKED_IN`（安静通知）；暂核验不到记 `CHECKED_IN_UNVERIFIED`，窗口内只继续核验并高优提醒一次，不重复提交；传输失败先核验列表：已签到记成功，确认未签到且窗口内安排重试，无法确认记待核验；业务拒绝「已取消 / 记录不存在 / 已过期 / 已结束 / 已违约」停止该动作并记 `CHECK_IN_FAILED`（已取消同时把预约段标为已取消）；会话过期 / 验证码风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED`（待按校方提示）并高优提醒，不置后台重试时间（`checkInRetryAt = null`），由回前台（`resumeBlocked = true`）、重新登录或手动入口恢复。
+- 窗口过期检查点：`advanceAttendance` 把已过期未终态（含待按校方提示）的签到补记 `MISSED`（高优通知，每种终态只提醒一次，终态不重复通知 / 不重复排程）；签退保持基线 `d5dbb89` 的「提醒 + 观察校方状态」规则、窗口保护与通知类型/文案，不自动提交签退，且 `checkOutRetryAt` 封顶至签退窗口结束。
+- 页面手动入口：`SeatDesk.checkInNow(now, target)`（`target: SeatCheckInTarget` 必填）与自动共用同一执行器、结果分类、核验、账本/快照、通知与串行门 `seatCheckInGate`；返回 `CheckedIn / Unverified / SessionExpired / RiskBlocked / RetryableFailed / Failed / OutOfWindow / NotNeeded / Busy` 等按类型区分的显式结果，页面不靠中文串判断原因。
 - 账本每条 `SeatAttendanceRecord` 持久化签到 / 签退状态、失败或核验说明、`retryAt` 与提醒标记（`checkInMissedAlerted` 单独记录错过提醒）；状态变化更新账本 `updatedAt` 并落盘，与调度一致。
 - 通知继续走核心 `SeatNotifier` 端口与既有渠道：签到成功安静（`QUIET_RESULT` → 现有 `SIGN_RESULT`），待核验 / 失败 / 错过 / 会话过期 / 风控高优（`HIGH_ALERT` → 现有 `GUARD_ACTION`）；文案含日期、保留前导零的座位号、时间段、状态与下一步，不含 Cookie 或学号。通知栏不提供直接提交按钮，手动按钮只在页面。
-- 页面只读投影：`SeatDesk.loadAttendanceStatus()` 返回 `SeatAttendancePlanner.project` 算好的每个连续组状态（未到窗口 / 窗口开放 / 待按校方提示 / 待核验 / 已签到 / 失败 / 已错过 / 已签退 / 待核验签退）与下一次自动动作提示，并给出 `canCheckInNow` 供页面决定是否显示「立即签到」；`SeatScreen` 在预约结果区只渲染，不写规则、不重算窗口。
+- 页面只读投影：`SeatDesk.loadAttendanceStatus()` 返回 `SeatAttendancePlanner.project` 算好的每个连续组状态与下一次自动动作提示，并给出 `canCheckInNow` 供页面决定是否显示「立即签到」；`SeatAttendanceStatus.Present.findGroupFor(segment)` 提供统一查找，`SeatScreen` 与 `SeatBookingReceipt` 只渲染，不写规则、不重算窗口。
 
 ### 4. 通知与今日结果
 

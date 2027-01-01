@@ -381,21 +381,21 @@ internal fun SeatFinderContent(
 
     var checkingSchool by remember { mutableStateOf(false) }
     var checkInSubmitting by remember { mutableStateOf<SeatCheckInTarget?>(null) }
-    var checkInNotice by remember { mutableStateOf<String?>(null) }
+    var checkInOutcome by remember { mutableStateOf<SeatManualCheckInOutcome?>(null) }
     fun manualCheckIn(target: SeatCheckInTarget) {
         if (submitting || checkInSubmitting != null) return
         checkInSubmitting = target
-        checkInNotice = null
+        checkInOutcome = null
         scope.launch {
             val outcome = try {
                 desk.checkInNow(clock(), target)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
-                SeatManualCheckInOutcome.Failed(target.date, target.seat, null, "暂时无法签到，请稍后重试")
+                SeatManualCheckInOutcome.RetryableFailed(target.date, target.seat, "", "暂时无法签到，请稍后重试")
             }
             checkInSubmitting = null
-            checkInNotice = outcome.message
+            checkInOutcome = outcome
             loadRecords()
             onBookingsChanged()
         }
@@ -453,10 +453,24 @@ internal fun SeatFinderContent(
             popups.dismiss("library.finder.RECEIPT")
         }
         val objectId = "seat.login"
+        var enterTriggered = false
+        fun refreshAfterLoginOnce() {
+            if (enterTriggered) return
+            enterTriggered = true
+            scope.launch {
+                try {
+                    onEnter()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 前台补跑失败不阻断已完成的登录流程。
+                }
+            }
+        }
         fun afterLogin() {
             sessionTick++
             if (reopenRecords) panel = FinderPanel.RECEIPT
-            scope.launch { runCatching { onEnter() } }
+            refreshAfterLoginOnce()
         }
         popups.show(
             FullScreenRequest(
@@ -473,7 +487,7 @@ internal fun SeatFinderContent(
                         },
                         onLoggedIn = {
                             sessionTick++
-                            scope.launch { runCatching { onEnter() } }
+                            refreshAfterLoginOnce()
                         },
                     )
                 },
@@ -717,7 +731,7 @@ internal fun SeatFinderContent(
         manualQuery.clear()
         receiptHidden = false; officialFallback = null
         addingSlot = false; suggestedWindow = null
-        checkInNotice = null
+        checkInOutcome = null
         mode = next; focusedKey = null; notice = null; nav.resetMap()
     }
     fun moveSeat(from: Int, to: Int) {
@@ -772,7 +786,7 @@ internal fun SeatFinderContent(
                                                 },
                                                 onCheckIn = ::manualCheckIn,
                                                 checkInSubmitting = checkInSubmitting,
-                                                attendanceNotice = checkInNotice)
+                                                checkInOutcome = checkInOutcome)
                                         }
                                     }
                                     if (surface.summary == SeatSummaryRegion.ADD_CONTEXT) {
@@ -793,7 +807,7 @@ internal fun SeatFinderContent(
                                             setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL)) ({ refreshSchool(finderDate) }) else null,
                                             onCheckIn = ::manualCheckIn,
                                             checkInSubmitting = checkInSubmitting,
-                                            attendanceNotice = checkInNotice)
+                                            checkInOutcome = checkInOutcome)
                                         if (!submitting && homeReceipt.kind in setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL, ReceiptKind.UNVERIFIED, ReceiptKind.NEEDS_HUMAN)) {
                                             OfficialAppAction(schoolAppUnavailable) { schoolAppUnavailable = !onOpenSchoolApp() }
                                         }
@@ -1200,7 +1214,7 @@ internal fun SeatFinderContent(
                     ReflowSlot(visible = showLocal, modifier = Modifier.fillMaxWidth()) {
                         SeatBookingReceipt(currentReceipt, onRefresh = { refreshSchool(finderDate) }, refreshing = checkingSchool,
                             onCheckIn = ::manualCheckIn, checkInSubmitting = checkInSubmitting,
-                            attendanceNotice = checkInNotice)
+                            checkInOutcome = checkInOutcome)
                     }
                 }
                 SeatOfficialRecords(desk = desk, today = schoolDate, sessionRevision = sessionTick, onConnect = ::openLogin,

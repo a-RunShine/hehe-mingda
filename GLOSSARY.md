@@ -124,8 +124,16 @@ _Avoid_: 签到定时器、自动打卡任务
 _Avoid_: 抢座提醒、座位推送
 
 **签到与签退编排 (SeatAttendanceAutomation)**：
-`SeatAutomation.advanceAttendance(now)` 与 `SeatDesk.checkInNow(now, target)` 的唯一真实实现（`OfficialSeatAttendance`）：读取昨天 / 今天 / 明天账本，按 `SeatAttendancePlanner` 推导连续组与到点状态；签到先以校方只读预约列表确认待履约，再调用 `GET /data/apps/seat/sign?id=<reserveId>`，写后按服务端预约状态（0 / 1 / 2 / 3 / 5 / 7）核验，核验不到记 `CHECKED_IN_UNVERIFIED` 且不重复提交；服务端「还没到时间」或可重试失败按 60 秒间隔返回 `RetryLater` 并在窗口结束转 `MISSED`；会话过期 / 风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED` 并高优通知且节流重试；窗口过期检查点补记 `MISSED` 且每种终态只提醒一次；签退保持只读观察与提醒、不自动签退；自动与手动共用串行门 `seatCheckInGate`。见 `OfficialSeatAttendance.kt`、`DefaultSeatAutomation.kt`、`SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
+`SeatAutomation.advanceAttendance(now, resumeBlocked)` 与 `SeatDesk.checkInNow(now, target)` 的唯一真实实现（`OfficialSeatAttendance`、`SeatCheckInEngine`、`SeatCheckOutObserver`）：读取昨天 / 今天 / 明天账本与只读校方预约快照 `SeatOfficialSnapshot`，按 `SeatAttendancePlanner` 推导连续组与到点状态；签到先以校方只读预约列表确认待履约，再调用 `GET /data/apps/seat/sign?id=<reserveId>`，写后按服务端预约状态（0 / 1 / 2 / 3 / 5 / 7）核验，核验不到记 `CHECKED_IN_UNVERIFIED` 且不重复提交；服务端「还没到时间」、传输失败或窗口内无法识别的业务拒绝按 60 秒间隔返回 `RetryLater` 并在窗口结束转 `MISSED`；会话过期 / 风控 / 无法唯一核实记 `OFFICIAL_ACTION_REQUIRED` 并高优通知，不设后台重试时间，由回前台（`resumeBlocked = true`）、重新登录或页面手动入口恢复；窗口过期检查点补记 `MISSED` 且每种终态只提醒一次；签退保持只读观察与提醒、不自动签退；手动入口要求显式传递 `SeatCheckInTarget` 并返回按类型区分的 `SeatManualCheckInOutcome`；自动与手动共用串行门 `seatCheckInGate`。见 `OfficialSeatAttendance.kt`、`SeatCheckInEngine.kt`、`SeatCheckOutObserver.kt`、`SeatOfficialSnapshot.kt`、`SeatAttendanceScheduler.kt`、[ADR-0020](docs/adr/0020-library-seat-auto-booking.md)。
 _Avoid_: 座位考勤机器人、自动打卡
+
+**校方只读预约快照 (SeatOfficialSnapshot)**：
+与预约账本 `seat_ledger` 分离的只读缓存（`seat_official_snapshot`），保存前台或页面刷新到的校方 `reservelist` 记录及仅存在于校方列表的连续组签到状态；让列表独有的待履约预约能进入闹钟调度、页面投影、手动「立即签到」与跨轮重试，而不把校方记录写进本机预约账本。见 `SeatOfficialSnapshot.kt`、`SharedPreferencesSeatOfficialSnapshotPort.kt`。
+_Avoid_: 外部账本、同步预约表
+
+**手动签到目标 (SeatCheckInTarget)**：
+页面「立即签到」必须显式传入的连续组定位值（日期、可空阅览室编号、座位号、组首尾分钟），由核心投影 `SeatAttendanceGroupView.checkInTarget()` 产出；页面不自行计算窗口或合并规则。见 `SeatAttendanceScheduler.kt`。
+_Avoid_: 签到参数、按钮目标
 
 ### 位置
 

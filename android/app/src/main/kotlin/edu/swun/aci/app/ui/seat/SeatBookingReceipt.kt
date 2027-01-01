@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
+import edu.swun.aci.app.ui.app.motion.reflowSize
 import edu.swun.aci.seat.*
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -285,11 +287,7 @@ internal fun bookingReceipt(
             if (row.isCheckedInStatus) listOf(ReceiptAttendanceRow(proof.segment.timeRangeText, row.statusLabel,
                 "学习通本次返回的签到状态。", ReceiptTone.LIVE))
             else {
-                val existing = (attendance as? SeatAttendanceStatus.Present)?.groups?.firstOrNull { view ->
-                    view.date == proof.segment.date && view.seat == proof.segment.seat &&
-                        (view.roomId == null || view.roomId == proof.segment.room.id) &&
-                        proof.segment.startMinute >= view.startMinute && proof.segment.endMinute <= view.endMinute
-                }
+                val existing = (attendance as? SeatAttendanceStatus.Present)?.findGroupFor(proof.segment)
                 if (existing != null) listOf(attendanceReceiptRow(existing))
                 else SeatAttendancePlanner.project(listOf(proof.segment), emptyList(), now).map(::attendanceReceiptRow)
             }
@@ -298,8 +296,17 @@ internal fun bookingReceipt(
             // Use only the matched receipt's segments, never the whole day for a fresh request.
             SeatAttendancePlanner.project(segments, record.attendance, now).map(::attendanceReceiptRow)
         else -> SeatAttendancePlanner.project(segments, emptyList(), now).map { view ->
-            ReceiptAttendanceRow(view.timeRangeText, "签到状态待核对",
-                "${referenceWindow(view, checkIn = true)}。只确认了预约，到馆后按校方提示办理。", ReceiptTone.NEUTRAL)
+            ReceiptAttendanceRow(
+                range = view.timeRangeText,
+                title = if (view.canCheckInNow) "签到窗口开放" else "签到状态待核对",
+                detail = if (view.canCheckInNow) {
+                    "${referenceWindow(view, checkIn = true)}。可点「立即签到」；应用也会在窗口内自动尝试。"
+                } else {
+                    "${referenceWindow(view, checkIn = true)}。到窗口内会自动签到，也可在学习通核对状态。"
+                },
+                tone = if (view.canCheckInNow) ReceiptTone.LIVE else ReceiptTone.NEUTRAL,
+                checkInTarget = view.checkInTarget(),
+            )
         }
     }
     val requiresReconciliation = localBlock != null || when (kind) {
@@ -397,6 +404,20 @@ private val ReceiptTone.icon: String get() = when (this) {
     else -> LineIcons.CLOCK
 }
 
+private fun SeatManualCheckInOutcome.tone(): ReceiptTone = when (this) {
+    is SeatManualCheckInOutcome.CheckedIn -> ReceiptTone.OK
+    is SeatManualCheckInOutcome.Unverified,
+    is SeatManualCheckInOutcome.SessionExpired,
+    is SeatManualCheckInOutcome.RiskBlocked,
+    is SeatManualCheckInOutcome.RetryableFailed,
+    is SeatManualCheckInOutcome.OutOfWindow,
+    -> ReceiptTone.NOTICE
+    is SeatManualCheckInOutcome.Failed -> ReceiptTone.ERROR
+    is SeatManualCheckInOutcome.NotNeeded,
+    is SeatManualCheckInOutcome.Busy,
+    -> ReceiptTone.NEUTRAL
+}
+
 @Composable
 internal fun SeatBookingReceipt(
     receipt: SeatBookingReceiptUi,
@@ -409,6 +430,7 @@ internal fun SeatBookingReceipt(
     onCheckIn: ((SeatCheckInTarget) -> Unit)? = null,
     checkInSubmitting: SeatCheckInTarget? = null,
     attendanceNotice: String? = null,
+    checkInOutcome: SeatManualCheckInOutcome? = null,
 ) {
     SeatReceiptResumeRefresh(onRefresh)
     val tone = receipt.kind.tone
@@ -418,7 +440,7 @@ internal fun SeatBookingReceipt(
     val hasDetails = receipt.roomLabel != null || receipt.slots.isNotEmpty() || receipt.attendanceRows.isNotEmpty() ||
         onRefresh != null || onOfficial != null || onDismiss != null
     Column(modifier.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
-        .padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        .reflowSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(32.dp).background(tone.tint, CircleShape), contentAlignment = Alignment.Center) {
                 if (receipt.kind == ReceiptKind.SUBMITTING) CircularProgressIndicator(
@@ -483,21 +505,27 @@ internal fun SeatBookingReceipt(
                             }
                         }
                         val target = row.checkInTarget
-                        if (target != null && onCheckIn != null) {
-                            val busy = checkInSubmitting != null
-                            SeatAgendaAction(
-                                text = if (checkInSubmitting == target) "正在签到…" else "立即签到",
-                                icon = LineIcons.CLOCK,
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !busy,
-                                onClick = { onCheckIn(target) },
-                            )
+                        ReflowSlot(visible = target != null && onCheckIn != null, modifier = Modifier.fillMaxWidth()) {
+                            if (target != null && onCheckIn != null) {
+                                val busy = checkInSubmitting != null
+                                SeatAgendaAction(
+                                    text = if (checkInSubmitting == target) "正在签到…" else "立即签到",
+                                    icon = LineIcons.CLOCK,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !busy,
+                                    onClick = { onCheckIn(target) },
+                                )
+                            }
                         }
                     }
                 }
-                attendanceNotice?.takeIf(String::isNotBlank)?.let { message ->
-                    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                val noticeText = checkInOutcome?.message ?: attendanceNotice
+                val noticeTone = checkInOutcome?.tone() ?: ReceiptTone.NEUTRAL
+                ReflowSlot(visible = !noticeText.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) {
+                    noticeText?.takeIf(String::isNotBlank)?.let { message ->
+                        Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = noticeTone.ink, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
                 }
             }
             if (receipt.kind != ReceiptKind.SUBMITTING) {

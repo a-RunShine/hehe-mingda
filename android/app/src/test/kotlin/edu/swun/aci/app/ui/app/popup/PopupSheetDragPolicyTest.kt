@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app.popup
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +12,24 @@ import org.junit.Test
  */
 class PopupSheetDragPolicyTest {
 
+
+    @Test
+    fun exitBeginsAtReleasedOffsetAndDoesNotJumpBackTowardRest() {
+        val release = 150f
+        val samples = listOf(1f, .8f, .5f, .2f, 0f).map { PopupSheetDragPolicy.offset(600f, it, release) }
+        assertEquals(release, samples.first(), .001f)
+        assertEquals(600f, samples.last(), .001f)
+        assertTrue(samples.zipWithNext().all { (a, b) -> b > a })
+        assertEquals(375f, samples[2], .001f)
+    }
+
+    @Test
+    fun directManipulationHasNoLagAndFullyOffscreenReleaseDoesNotBacktrack() {
+        for (drag in listOf(0f, 12f, 97f, 180f, 800f)) {
+            assertEquals(drag, PopupSheetDragPolicy.offset(600f, 1f, drag), .001f)
+        }
+        assertEquals(800f, PopupSheetDragPolicy.offset(600f, .3f, 800f), .001f)
+    }
 
     @Test
     fun 内容在顶部时向下拖交给弹层() {

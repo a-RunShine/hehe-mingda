@@ -18,7 +18,11 @@ import java.time.LocalDate
  */
 class SemesterCalendarCourses(
     schedule: SemesterSchedule,
+    private val termId: String,
 ) : CalendarCourseSource {
+
+    override fun hasScheduleForTerm(termId: String): Boolean =
+        this.termId.isNotBlank() && this.termId.trim() == termId.trim()
 
     private val resolved: List<ResolvedCourse> = schedule.items().mapNotNull { item ->
         if (item.skxq !in 1..7 || item.kcm.isBlank()) return@mapNotNull null

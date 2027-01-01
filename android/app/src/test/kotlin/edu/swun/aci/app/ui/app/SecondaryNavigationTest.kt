@@ -669,4 +669,119 @@ class SecondaryNavigationTest {
         settle(model)
         assertNull(model.target)
     }
+
+    @Test
+    fun `释放九成以上的拖动只推进剩余距离且先提交目标`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.TCONFIG)
+        settle(model)
+        model.push(MeSub.INSIGHT)
+        settle(model)
+        model.drag(0.92f)
+        val release = model.scene()
+        model.commitDrag()
+        assertEquals(parentFrame, model.target)
+        assertEquals(release.pages, model.scene().pages)
+        assertTrue(model.advance(8f))
+        assertTrue(model.scene().page(childFrame).offsetFraction > 0.92f)
+        assertFalse("最后 8% 不应再等完整退场", model.advance(12f))
+        assertEquals(listOf(SecondaryPageVisual(parentFrame, 0f, 1f)), model.scene().pages)
+    }
+
+    @Test
+    fun `子页进场被手势接手时父页和子页的位置都连续`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.TCONFIG)
+        settle(model)
+        model.push(MeSub.INSIGHT)
+        model.advance(80f)
+        val pixels = model.scene().pages
+        model.drag(0.01f)
+        assertEquals("视觉接管不能挪动父页", pixels, model.scene().pages)
+        model.drag(0.22f)
+        val beforeCancel = model.scene().pages
+        model.cancelDrag()
+        assertEquals(beforeCancel, model.scene().pages)
+        assertEquals(childFrame, model.target)
+        settle(model)
+    }
+
+    @Test
+    fun `第二次返回在子页尚未退完时接手不会让正在画的子页消失`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.TCONFIG)
+        settle(model)
+        model.push(MeSub.INSIGHT)
+        settle(model)
+        model.pop()
+        model.advance(32f)
+        val pixels = model.scene().pages
+        model.drag(0.01f)
+        assertEquals(pixels, model.scene().pages)
+        model.drag(0.21f)
+        val dragged = model.scene().pages
+        model.commitDrag()
+        assertNull(model.target)
+        assertEquals(dragged, model.scene().pages)
+        settle(model)
+        assertTrue(model.scene().pages.isEmpty())
+    }
+
+    @Test
+    fun `动态开启减弱动画在同一动作清场不需要下一帧且不提交未完成手势`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.TCONFIG)
+        model.reducedMotion = true
+        assertFalse(model.scene().animating)
+        assertEquals(listOf(SecondaryPageVisual(parentFrame, 0f, 1f)), model.scene().pages)
+        model.reducedMotion = false
+        model.push(MeSub.INSIGHT)
+        settle(model)
+        model.drag(.4f)
+        model.reducedMotion = true
+        assertFalse(model.scene().gestureActive)
+        assertFalse(model.scene().animating)
+        assertEquals(childFrame, model.target)
+        model.pop()
+        assertEquals(listOf(SecondaryPageVisual(parentFrame, 0f, 1f)), model.scene().pages)
+    }
+
+    @Test
+    fun `非有限手势样本不改变页面或破坏返回`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.ACCOUNT)
+        settle(model)
+        val original = model.scene()
+        model.drag(Float.NaN)
+        assertEquals(original, model.scene())
+        model.drag(0.3f)
+        val intermediate = model.scene()
+        model.drag(Float.POSITIVE_INFINITY)
+        assertEquals(intermediate, model.scene())
+        model.cancelDrag()
+        settle(model)
+        assertEquals(original, model.scene())
+    }
+
+    @Test
+    fun `快速重新打开可见旧页不交换画面层级`() {
+        val model = SecondaryNavModel()
+        model.open(MeSub.ACCOUNT)
+        model.advance(32f)
+        model.open(MeSub.SEAT)
+        model.advance(32f)
+        val before = model.scene().pages
+        assertEquals(
+            listOf(frameA, SecondaryFrame(MeSub.SEAT, 1)),
+            before.map { it.frame },
+        )
+        assertTrue(before.all { it.offsetFraction in 0f..0.99f })
+
+        model.open(MeSub.ACCOUNT)
+        assertEquals(frameA, model.target)
+        // At this instant position and painter order must both be unchanged.
+        assertEquals(before, model.scene().pages)
+        settle(model)
+        assertEquals(listOf(SecondaryPageVisual(frameA, 0f, 1f)), model.scene().pages)
+    }
 }

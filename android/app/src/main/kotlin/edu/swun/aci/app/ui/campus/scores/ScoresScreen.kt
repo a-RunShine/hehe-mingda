@@ -1,7 +1,6 @@
 package edu.swun.aci.app.ui.campus.scores
 
 import edu.swun.aci.app.ui.app.motion.ReflowSlot
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +37,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +65,8 @@ import edu.swun.aci.campus.scores.CreditSummary
 import edu.swun.aci.campus.scores.CreditTopGroup
 import edu.swun.aci.campus.scores.ScoreBoard
 import edu.swun.aci.campus.scores.ScoreTerm
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 private const val MODE_ALL: String = "all"
 private const val MODE_TERM: String = "term"
@@ -99,16 +100,21 @@ fun ScoresScreen(
     var asyncReadout by remember(selectedTermId, loadAsync, reloadSignal) {
         mutableStateOf<Readout<ScoreBoard>?>(null)
     }
-    val syncReadout = remember(selectedTermId, load, reloadSignal) { load(selectedTermId) }
+    val syncReadout: Readout<ScoreBoard> = remember(selectedTermId, load, reloadSignal) {
+        if (selectedTermId.isBlank()) Readout.Missing(ReadoutReason.NO_DATA)
+        else load(selectedTermId)
+    }
     LaunchedEffect(selectedTermId, loadAsync, reloadSignal) {
-        if (loadAsync != null) {
-            asyncReadout = try {
+        if (loadAsync != null && selectedTermId.isNotBlank()) {
+            val result: Readout<ScoreBoard> = try {
                 loadAsync(selectedTermId)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
             } catch (_: Exception) {
                 Readout.Failed(ReadoutReason.TRANSPORT)
             }
+            currentCoroutineContext().ensureActive()
+            asyncReadout = result
         }
     }
     val readout = asyncReadout ?: syncReadout
@@ -117,6 +123,7 @@ fun ScoresScreen(
         terms = terms,
         selectedTermId = selectedTermId,
         blurred = blurred,
+        refreshing = loadAsync != null && selectedTermId.isNotBlank() && asyncReadout == null,
     )
 
     var creditReadout by remember(loadCreditsAsync, reloadSignal) {
@@ -124,13 +131,15 @@ fun ScoresScreen(
     }
     LaunchedEffect(loadCreditsAsync, reloadSignal) {
         if (loadCreditsAsync != null) {
-            creditReadout = try {
+            val result: Readout<CreditSummary> = try {
                 loadCreditsAsync()
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
             } catch (_: Exception) {
                 Readout.Failed(ReadoutReason.TRANSPORT)
             }
+            currentCoroutineContext().ensureActive()
+            creditReadout = result
         }
     }
 
@@ -271,7 +280,7 @@ private fun SingleTermContent(
     if (ui.overview != null) {
         OverviewCard(
             overview = ui.overview,
-            fraction = ui.averageFraction ?: 0f,
+            fraction = ui.averageFraction,
             blurred = ui.blurred,
         )
         Spacer(Modifier.height(13.dp))
@@ -301,7 +310,7 @@ private fun CreditAllTermsContent(
         readout == null -> {
             if (loadAvailable) {
                 CreditEmptyCard(
-                    phase = ScoresPhase.NO_DATA,
+                    phase = ScoresPhase.LOADING,
                     title = "正在汇总全部学期成绩",
                     body = "从教务读取已修学分需要一点时间",
                     action = null,
@@ -335,13 +344,23 @@ private fun CreditAllTermsContent(
             onAction = onAction,
             staleAction = ScoresAction(ScoresActionKind.REFRESH, "刷新"),
         )
-        readout is Readout.Missing -> CreditEmptyCard(
-            phase = ScoresPhase.NO_DATA,
-            title = "暂无成绩数据",
-            body = "教务里还没有可取的成绩记录",
-            action = ScoresAction(ScoresActionKind.SYNC, "重新同步"),
-            onAction = onAction,
-        )
+        readout is Readout.Missing -> if (readout.reason == ReadoutReason.CORRUPT) {
+            CreditEmptyCard(
+                phase = ScoresPhase.DATA_CORRUPT,
+                title = "本地成绩缓存损坏",
+                body = "重新同步可更新缓存。",
+                action = ScoresAction(ScoresActionKind.SYNC, "重新同步"),
+                onAction = onAction,
+            )
+        } else {
+            CreditEmptyCard(
+                phase = ScoresPhase.NO_DATA,
+                title = "暂未取得成绩数据",
+                body = "请同步后再查看，暂不能确认已修学分。",
+                action = ScoresAction(ScoresActionKind.SYNC, "重新同步"),
+                onAction = onAction,
+            )
+        }
         readout is Readout.Failed -> when (readout.reason) {
             ReadoutReason.SESSION -> CreditEmptyCard(
                 phase = ScoresPhase.SESSION_EXPIRED,
@@ -412,7 +431,7 @@ private fun CreditOverviewCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val min = summary.minGraduationCredits
-    val fraction = (summary.graduationFraction ?: 0.0).coerceIn(0.0, 1.0).toFloat()
+    val fraction = summary.graduationFraction?.coerceIn(0.0, 1.0)?.toFloat()
     Column(
         modifier = Modifier
             .padding(horizontal = 16.dp)
@@ -452,7 +471,7 @@ private fun CreditOverviewCard(
                     }
                 }
             }
-            if (summary.graduationPercent != null) {
+            if (summary.graduationPercent != null && !blurred) {
                 Text(
                     "${summary.graduationPercent}%",
                     color = AppColors.PrimaryInk,
@@ -461,25 +480,27 @@ private fun CreditOverviewCard(
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(AppColors.Track),
-        ) {
+        if (fraction != null && !blurred) {
+            Spacer(Modifier.height(14.dp))
             Box(
                 Modifier
-                    .fillMaxWidth(fraction)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .height(5.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(AppColors.Primary, AppColors.PrimarySoft50),
+                    .background(AppColors.Track),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(AppColors.Primary, AppColors.PrimarySoft50),
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
         }
         Spacer(Modifier.height(16.dp))
         Row {
@@ -674,7 +695,7 @@ private fun CreditCategoryRow(
         ) {
             Box(
                 Modifier
-                    .fillMaxWidth(fraction)
+                    .fillMaxWidth(if (blurred) 0f else fraction)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(2.dp))
                     .background(barColor),
@@ -711,7 +732,7 @@ private fun CreditCategoryRow(
                         ScoreText(
                             text = course.scoreText,
                             hidden = blurred,
-                            color = scoreToneColor(scoreTone(course.score), Palettes.current),
+                            color = if (blurred) AppColors.Ink3 else scoreToneColor(scoreTone(course.score), Palettes.current),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.3).sp,
@@ -936,7 +957,7 @@ private fun StaleNotice(
 @Composable
 private fun OverviewCard(
     overview: ScoresOverview,
-    fraction: Float,
+    fraction: Float?,
     blurred: Boolean,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -955,25 +976,27 @@ private fun OverviewCard(
             OverviewItem("已修学分", overview.credits, blurred, Modifier.weight(1f))
             OverviewItem("90 分以上", overview.above90, blurred, Modifier.weight(1f))
         }
-        Spacer(Modifier.height(15.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(AppColors.Track),
-        ) {
+        if (fraction != null && !blurred) {
+            Spacer(Modifier.height(15.dp))
             Box(
                 Modifier
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .height(5.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(AppColors.Primary, AppColors.PrimarySoft50),
+                    .background(AppColors.Track),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(AppColors.Primary, AppColors.PrimarySoft50),
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
         }
     }
 }
@@ -1033,7 +1056,7 @@ private fun ScoreList(rows: List<ScoreRow>, blurred: Boolean) {
                         color = AppColors.Ink,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(3.dp))
@@ -1058,7 +1081,7 @@ private fun ScoreList(rows: List<ScoreRow>, blurred: Boolean) {
                 ScoreText(
                     text = row.score,
                     hidden = blurred && row.tone != ScoreTone.PENDING,
-                    color = scoreToneColor(row.tone, Palettes.current),
+                    color = if (blurred) AppColors.Ink3 else scoreToneColor(row.tone, Palettes.current),
                     fontSize = 16.5.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp,
@@ -1097,16 +1120,22 @@ private fun EmptyCard(
                 .background(AppColors.PrimarySoft),
             contentAlignment = Alignment.Center,
         ) {
-            LineSvgIcon(
-                pathData = when (phase) {
-                    ScoresPhase.SESSION_EXPIRED -> LineIcons.LOCK
-                    ScoresPhase.TRANSPORT_FAILED -> LineIcons.CLOCK
-                    else -> CHART_ICON
-                },
-                color = AppColors.PrimaryInk,
-                size = 25.dp,
-                strokeWidth = 1.6.dp,
-            )
+            if (phase == ScoresPhase.LOADING) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp), color = AppColors.Primary, strokeWidth = 2.5.dp,
+                )
+            } else {
+                LineSvgIcon(
+                    pathData = when (phase) {
+                        ScoresPhase.SESSION_EXPIRED -> LineIcons.LOCK
+                        ScoresPhase.TRANSPORT_FAILED -> LineIcons.CLOCK
+                        else -> CHART_ICON
+                    },
+                    color = AppColors.PrimaryInk,
+                    size = 25.dp,
+                    strokeWidth = 1.6.dp,
+                )
+            }
         }
         Spacer(Modifier.height(14.dp))
         Text(
@@ -1162,7 +1191,7 @@ private fun ActionButton(action: ScoresAction, onAction: (ScoresActionKind) -> U
 private fun Footer(text: String) {
     Text(
         text,
-        color = AppColors.Ink5,
+        color = AppColors.Ink4,
         fontSize = 10.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
@@ -1174,8 +1203,7 @@ private fun Footer(text: String) {
 }
 
 /**
- * 显示分数的一处：隐藏时优先用系统模糊（API 31+），低版本退回占位点。
- * 两条路都只改显示，不改数据。
+ * Privacy switch masks the displayed value and accessibility text without altering the source.
  */
 @Composable
 private fun ScoreText(
@@ -1188,16 +1216,15 @@ private fun ScoreText(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
 ) {
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Text(
-        text = if (hidden && !canBlur) maskedScore(text, hidden = true) else text,
+        text = maskedScore(text, hidden),
         color = color,
         fontSize = fontSize,
         fontWeight = fontWeight,
         letterSpacing = letterSpacing,
         textAlign = textAlign,
         maxLines = 1,
-        modifier = modifier.then(if (hidden && canBlur) Modifier.blur(7.dp) else Modifier),
+        modifier = modifier,
     )
 }
 

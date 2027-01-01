@@ -1,5 +1,8 @@
 package edu.swun.aci.app.ui.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import edu.swun.aci.app.ui.app.motion.reflowSpec
 import edu.swun.aci.app.ui.app.motion.reflowSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -306,12 +311,18 @@ private fun MeToggleRow(
             color = AppColors.Ink3,
             fontSize = 13.sp,
         )
+        val targetAngle = if (expanded) 0f else -90f
+        val angle = if (rememberReducedMotion()) rememberUpdatedState(targetAngle) else animateFloatAsState(
+            targetValue = targetAngle,
+            animationSpec = reflowSpec<Float>(0.5f),
+            label = "advanced-disclosure",
+        )
         LineSvgIcon(
-            pathData = if (expanded) LineIcons.CHEVRON_DOWN else LineIcons.CHEVRON_RIGHT,
+            pathData = LineIcons.CHEVRON_DOWN,
             color = AppColors.Chevron,
             size = 16.dp,
             strokeWidth = 1.8.dp,
-            modifier = Modifier.padding(start = 6.dp),
+            modifier = Modifier.padding(start = 6.dp).graphicsLayer { rotationZ = angle.value },
         )
     }
 }

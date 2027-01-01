@@ -1,14 +1,8 @@
 package edu.swun.aci.app.ui.campus.bus
 
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,13 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,20 +42,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import edu.swun.aci.app.ui.app.motion.ReflowSlot
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.MonoFont
 import edu.swun.aci.app.ui.app.cardShadow
 import edu.swun.aci.campus.Readout
 import edu.swun.aci.campus.ReadoutReason
+import edu.swun.aci.campus.requireMatchingScope
 import edu.swun.aci.campus.bus.BusBoard
 import edu.swun.aci.campus.bus.BusDayType
 import edu.swun.aci.campus.bus.BusDirection
@@ -72,6 +69,8 @@ import edu.swun.aci.campus.bus.BusServiceState
 import java.io.IOException
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,20 +92,13 @@ object BusBoardLoaders {
     fun from(readouts: BusReadouts): BusBoardLoader = BusBoardLoader { query -> readouts.bus(query) }
 }
 
-private data class BusLoadKey(
-    val direction: BusDirection,
-    val dayType: BusDayType,
-    val reloadToken: Int,
-    val minuteKey: Long,
-)
-
 /**
  * 保护校车看板取数边界：取消继续抛出，I/O 故障归为传输失败，其它异常归为数据异常，
  * 不把动画或界面逻辑包进同一个 catch。
  */
 internal suspend fun loadBusReadout(loader: BusBoardLoader, query: BusQuery): Readout<BusBoard> =
     try {
-        loader.load(query)
+        loader.load(query).requireMatchingScope { it.matches(query) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: IOException) {
@@ -131,46 +123,38 @@ fun CampusBusScreen(
     modifier: Modifier = Modifier,
 ) {
     val now = fixedNow ?: rememberBusNow()
-    val reducedMotion = BusMotionPolicy.reducedMotion(rememberAnimatorDurationScale())
+    val reducedMotion = rememberReducedMotion()
 
     var direction by remember { mutableStateOf(BusDirection.AIRPORT_TO_WUHOU) }
     var dayType by remember { mutableStateOf(BusDayType.forDate(now.toLocalDate())) }
     var manualDayType by remember { mutableStateOf(false) }
-    var readout by remember { mutableStateOf<Readout<BusBoard>?>(null) }
-    var swapping by remember { mutableStateOf(false) }
+    // The selected direction is input, not an animation-completion callback. A changed
+    // route owns a different result slot so an old response cannot label a new route.
+    var readout by remember(direction, dayType) { mutableStateOf<Readout<BusBoard>?>(null) }
     var reloadToken by remember { mutableIntStateOf(0) }
-    var loadVersion by remember { mutableIntStateOf(0) }
-    var lastLoadedKey by remember { mutableStateOf<BusLoadKey?>(null) }
-    var previousTime by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    val busShift = remember { Animatable(0f) }
-    val busAlpha = remember { Animatable(1f) }
-    val busScale = remember { Animatable(1f) }
-    val busNod = remember { Animatable(0f) }
-    val speedAlpha = remember { Animatable(0f) }
-    val stationPhase = remember { Animatable(0f) }
-    val buttonRotation = remember { Animatable(0f) }
-    val buttonScale = remember { Animatable(1f) }
-    val trackCharge = remember { Animatable(0f) }
-    val countdownPop = remember { Animatable(1f) }
-    val listAlpha = remember { Animatable(1f) }
-    val contentAlpha = remember { Animatable(1f) }
-    val digitProgress = List(4) { remember { Animatable(1f) } }
+    var refreshing by remember(direction, dayType) { mutableStateOf(false) }
+    var previousTime by remember(direction, dayType) { mutableStateOf<String?>(null) }
+    var beforeRefreshTime by remember(direction, dayType) { mutableStateOf<String?>(null) }
+    val digitProgress = remember(direction, dayType) { List(4) { Animatable(1f) } }
+    val destination = if (direction == BusDirection.AIRPORT_TO_WUHOU) 0f else 1f
+    val phase = if (reducedMotion) destination else animateFloatAsState(
+        targetValue = destination,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "bus-direction",
+    ).value
+    val turn = BusMotionPolicy.turnAccent(phase)
+    val rotation = 180f * phase
 
     LaunchedEffect(now.toLocalDate()) {
         if (!manualDayType) dayType = BusDayType.forDate(now.toLocalDate())
     }
-
     LaunchedEffect(direction, dayType, reloadToken, now.minuteKey) {
-        val key = BusLoadKey(direction, dayType, reloadToken, now.minuteKey)
-        if (swapping || key == lastLoadedKey) return@LaunchedEffect
-        val version = ++loadVersion
-        val result = loadBusReadout(loader, BusQuery(direction, dayType, now))
-        if (version == loadVersion && !swapping) {
-            lastLoadedKey = key
-            readout = result
-        }
+        val requestedReload = reloadToken
+        val next = loadBusReadout(loader, BusQuery(direction, dayType, now))
+        currentCoroutineContext().ensureActive()
+        if (requestedReload != reloadToken) return@LaunchedEffect
+        readout = next
+        refreshing = false
     }
 
     suspend fun rollDigits(previous: String?, next: String?) {
@@ -203,170 +187,42 @@ fun CampusBusScreen(
         }
     }
 
-    suspend fun applyImmediately(target: BusDirection, next: Readout<BusBoard>, nextDayType: BusDayType) {
-        direction = target
-        dayType = nextDayType
-        readout = next
-        previousTime = null
-        digitProgress.forEach { it.snapTo(1f) }
-        if (!reducedMotion) {
-            buttonRotation.animateTo(buttonRotation.value + 180f, tween(180))
-        } else {
-            buttonScale.snapTo(1f)
-            contentAlpha.snapTo(0.4f)
-            contentAlpha.animateTo(1f, tween(160))
-        }
-    }
-
-    fun runTransition(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
-        if (swapping) return
-        scope.launch {
-            swapping = true
-            try {
-                block()
-            } finally {
-                swapping = false
-            }
-        }
+    val displayTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
+    LaunchedEffect(direction, dayType, displayTime, reducedMotion) {
+        // Keep the last completed value only for visual digit transitions. The content
+        // and accessible time always come from the current official result.
+        val old = beforeRefreshTime
+        if (displayTime != null) beforeRefreshTime = displayTime
+        rollDigits(old, displayTime)
     }
 
     fun swapDirection() {
-        val target = direction.reversed
-        val targetKey = BusLoadKey(target, dayType, reloadToken, now.minuteKey)
-        runTransition {
-            val next = loadBusReadout(loader, BusQuery(target, dayType, now))
-            lastLoadedKey = targetKey
-            if (next is Readout.Failed) {
-                direction = target
-                readout = next
-                return@runTransition
-            }
-            if (reducedMotion) {
-                applyImmediately(target, next, dayType)
-                return@runTransition
-            }
-
-            val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
-            val nextTime = next.boardOrNull()?.next?.let { timeText(it.time) }
-
-            // 阶段一：按钮按下、车身蓄力后坐。
-            buttonScale.snapTo(0.9f)
-            busScale.animateTo(0.96f, tween(90))
-            busShift.animateTo(-0.03f, tween(110))
-            // 阶段二：加速驶出，速度线出现，站名向两侧滑出。
-            launch { speedAlpha.animateTo(1f, tween(80)) }
-            launch { stationPhase.animateTo(1f, tween(160)) }
-            launch { busAlpha.animateTo(0f, tween(200, delayMillis = 60)) }
-            launch { busScale.animateTo(1.05f, tween(260)) }
-            busShift.animateTo(1.15f, tween(260, easing = FastOutLinearInEasing))
-
-            // 阶段三：换向落地，新车从另一侧驶入。
-            direction = target
-            readout = next
-            busShift.snapTo(-1.15f)
-            busScale.snapTo(1f)
-            busNod.snapTo(0f)
-            stationPhase.snapTo(-1f)
-            busAlpha.snapTo(0f)
-
-            launch {
-                busAlpha.animateTo(1f, tween(180))
-                busShift.animateTo(
-                    0f,
-                    spring(dampingRatio = 0.58f, stiffness = 230f),
-                )
-            }
-            launch {
-                busNod.animateTo(-3f, tween(150))
-                busNod.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f))
-            }
-            launch { stationPhase.animateTo(0f, tween(340, delayMillis = 40)) }
-            launch {
-                trackCharge.snapTo(0f)
-                trackCharge.animateTo(1f, tween(300))
-                trackCharge.animateTo(0f, tween(380))
-            }
-            launch { speedAlpha.animateTo(0f, tween(150)) }
-            launch {
-                buttonRotation.animateTo(
-                    buttonRotation.value + 180f,
-                    spring(dampingRatio = 0.5f, stiffness = 200f),
-                )
-            }
-            launch {
-                buttonScale.animateTo(
-                    1f,
-                    spring(dampingRatio = 0.5f, stiffness = 260f),
-                )
-            }
-            launch {
-                countdownPop.snapTo(1f)
-                countdownPop.animateTo(1.06f, tween(110))
-                countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
-            }
-
-            rollDigits(oldTime, nextTime)
-        }
+        direction = direction.reversed
     }
 
     fun selectDayType(next: BusDayType) {
-        if (next == dayType || swapping) return
+        if (next == dayType) return
         manualDayType = true
-        val targetKey = BusLoadKey(direction, next, reloadToken, now.minuteKey)
-        runTransition {
-            val nextReadout = loadBusReadout(loader, BusQuery(direction, next, now))
-            lastLoadedKey = targetKey
-            if (nextReadout is Readout.Failed) {
-                dayType = next
-                readout = nextReadout
-                return@runTransition
-            }
-            val oldTime = readout?.boardOrNull()?.next?.let { timeText(it.time) }
-            val nextTime = nextReadout.boardOrNull()?.next?.let { timeText(it.time) }
-            dayType = next
-            readout = nextReadout
-            if (!reducedMotion) {
-                launch {
-                    listAlpha.snapTo(0.4f)
-                    listAlpha.animateTo(1f, tween(240))
-                }
-                launch {
-                    countdownPop.snapTo(1f)
-                    countdownPop.animateTo(1.05f, tween(110))
-                    countdownPop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 320f))
-                }
-                rollDigits(oldTime, nextTime)
-            } else {
-                previousTime = null
-                digitProgress.forEach { it.snapTo(1f) }
-                launch {
-                    contentAlpha.snapTo(0.5f)
-                    contentAlpha.animateTo(1f, tween(160))
-                }
-            }
-        }
+        dayType = next
+    }
+
+    fun refresh(onRefresh: () -> Unit) {
+        if (refreshing) return
+        refreshing = true
+        reloadToken += 1
+        onRefresh()
     }
 
     fun handleNoticeAction(action: BusNoticeAction) {
         when (action) {
-            BusNoticeAction.SYNC -> {
-                reloadToken += 1
-                onSync()
-            }
-
-            BusNoticeAction.RETRY -> {
-                reloadToken += 1
-                onRetry()
-            }
-
+            BusNoticeAction.SYNC -> refresh(onSync)
+            BusNoticeAction.RETRY -> refresh(onRetry)
             BusNoticeAction.VERIFY -> onVerify()
         }
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer { alpha = contentAlpha.value },
+        modifier = modifier.fillMaxWidth(),
     ) {
         DayTypeTabs(
             selected = dayType,
@@ -374,86 +230,50 @@ fun CampusBusScreen(
         )
 
         val current = readout
-        if (current == null) {
-            LoadingCard()
-            return@Column
-        }
-
-        when (val view = busPageView(current)) {
-            is BusPageView.Content -> {
-                if (view.staleText != null) {
-                    StaleBanner(
-                        text = view.staleText,
-                        onRefresh = {
-                            reloadToken += 1
-                            onSync()
-                        },
-                    )
+        val resolvedView = remember(current) { current?.let(::busPageView) }
+        // An old failure must not appear to remain actionable during a new request.
+        val view = if (refreshing && resolvedView is BusPageView.Notice) null else resolvedView
+        val board = current?.boardOrNull()
+        val content = view as? BusPageView.Content
+        // The route switch stays at the same position while data loads or fails.
+        RouteCard(direction, turn, rotation, ::swapDirection) {
+            ReflowSlot(visible = content?.staleText != null) {
+                content?.staleText?.let { staleText ->
+                    StaleBanner(staleText, refreshing = refreshing) { refresh(onSync) }
                 }
-                val hero = view.model.hero
-                if (hero == null) {
-                    RouteCard(
-                        direction = direction,
-                        stationPhase = stationPhase.value,
-                        buttonRotation = buttonRotation.value,
-                        buttonScale = buttonScale.value,
-                        enabled = !swapping,
-                        reducedMotion = reducedMotion,
-                        onSwap = ::swapDirection,
-                    )
-                } else {
-                    HeroCard(
+            }
+            val hero = content?.model?.hero
+            ReflowSlot(visible = hero != null && board != null) {
+                if (hero != null && board != null) {
+                    HeroDetails(
                         hero = hero,
-                        serviceState = serviceStateOf(current),
-                        direction = direction,
-                        progress = current.boardOrNull()?.trackProgress ?: 0f,
-                        stationPhase = stationPhase.value,
-                        buttonRotation = buttonRotation.value,
-                        buttonScale = buttonScale.value,
-                        buttonEnabled = !swapping,
+                        serviceState = board.serviceState,
+                        progress = board.trackProgress,
                         reducedMotion = reducedMotion,
-                        swapping = swapping,
-                        charge = trackCharge.value,
-                        busShift = busShift.value,
-                        busAlpha = busAlpha.value,
-                        busScale = busScale.value,
-                        busNod = busNod.value,
-                        speedAlpha = speedAlpha.value,
-                        previousTime = previousTime,
+                        turn = turn,
+                        previousTime = if (reducedMotion) null else previousTime,
                         digitProgress = digitProgress.map { it.value },
-                        countdownPop = countdownPop.value,
-                        onSwap = ::swapDirection,
                     )
                 }
-
+            }
+        }
+        when (view) {
+            null -> LoadingCard()
+            is BusPageView.Notice -> NoticeCard(view, onAction = ::handleNoticeAction)
+            is BusPageView.Content -> {
                 val empty = view.model.empty
                 if (empty != null) {
                     EmptyCard(empty)
                 } else {
                     Timetable(
                         rows = view.model.rows,
-                        nextIndex = current.boardOrNull()?.nextIndex,
+                        nextIndex = board?.nextIndex,
                         totalText = view.model.totalText,
-                        listAlpha = listAlpha.value,
                         reducedMotion = reducedMotion,
                     )
                 }
-
                 view.model.tomorrow?.let { TomorrowCard(it) }
                 view.model.note?.let { Note(it) }
-            }
-
-            is BusPageView.Notice -> {
-                RouteCard(
-                    direction = direction,
-                    stationPhase = stationPhase.value,
-                    buttonRotation = buttonRotation.value,
-                    buttonScale = buttonScale.value,
-                    enabled = !swapping,
-                    reducedMotion = reducedMotion,
-                    onSwap = ::swapDirection,
-                )
-                NoticeCard(view, onAction = ::handleNoticeAction)
             }
         }
     }
@@ -464,9 +284,6 @@ private fun Readout<BusBoard>.boardOrNull(): BusBoard? = when (this) {
     is Readout.Stale -> value
     is Readout.Missing, is Readout.Failed -> null
 }
-
-private fun serviceStateOf(readout: Readout<BusBoard>): BusServiceState =
-    readout.boardOrNull()?.serviceState ?: BusServiceState.ENDED
 
 // 顶部控件
 
@@ -491,7 +308,10 @@ private fun DayTypeTabs(selected: BusDayType, onSelect: (BusDayType) -> Unit) {
                         if (active) Modifier.cardShadow(RoundedCornerShape(10.dp), 3.dp) else Modifier,
                     )
                     .background(if (active) AppColors.Card else Color.Transparent)
+                    .heightIn(min = 44.dp)
+                    .semantics { this.selected = active }
                     .clickable(
+                        role = Role.Tab,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { onSelect(type) },
@@ -502,7 +322,7 @@ private fun DayTypeTabs(selected: BusDayType, onSelect: (BusDayType) -> Unit) {
                 Text(
                     text = type.label,
                     color = if (active) AppColors.Ink else AppColors.Ink4,
-                    fontSize = 10.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
@@ -516,12 +336,10 @@ private fun DayTypeTabs(selected: BusDayType, onSelect: (BusDayType) -> Unit) {
 @Composable
 private fun RouteCard(
     direction: BusDirection,
-    stationPhase: Float,
-    buttonRotation: Float,
-    buttonScale: Float,
-    enabled: Boolean,
-    reducedMotion: Boolean,
+    turn: Float,
+    rotation: Float,
     onSwap: () -> Unit,
+    details: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
     Column(
@@ -536,13 +354,12 @@ private fun RouteCard(
     ) {
         RouteHeader(
             direction = direction,
-            stationPhase = stationPhase,
-            buttonRotation = buttonRotation,
-            buttonScale = buttonScale,
-            enabled = enabled,
-            reducedMotion = reducedMotion,
+            stationPhase = -0.16f * turn,
+            buttonRotation = rotation,
+            buttonScale = 1f - 0.04f * turn,
             onSwap = onSwap,
         )
+        details()
     }
 }
 
@@ -552,8 +369,6 @@ private fun RouteHeader(
     stationPhase: Float,
     buttonRotation: Float,
     buttonScale: Float,
-    enabled: Boolean,
-    reducedMotion: Boolean,
     onSwap: () -> Unit,
 ) {
     val out = stationPhase.coerceIn(0f, 1f)
@@ -580,21 +395,21 @@ private fun RouteHeader(
                 .clip(CircleShape)
                 .background(AppColors.Card)
                 .border(1.dp, AppColors.Line, CircleShape)
-                .graphicsLayer {
-                    rotationZ = buttonRotation
-                    scaleX = buttonScale
-                    scaleY = buttonScale
-                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    enabled = enabled,
                     onClick = onSwap,
                 )
                 .semantics { contentDescription = "切换往返方向" },
             contentAlignment = Alignment.Center,
         ) {
-            SwapGlyph()
+            // Rotate only the visual glyph; the route control's hit target and
+            // accessibility bounds remain fixed through every animation frame.
+            SwapGlyph(Modifier.graphicsLayer {
+                rotationZ = buttonRotation
+                scaleX = buttonScale
+                scaleY = buttonScale
+            })
         }
         StationLabel(
             name = direction.toStation,
@@ -646,8 +461,8 @@ private fun StationLabel(
 }
 
 @Composable
-private fun SwapGlyph() {
-    androidx.compose.foundation.Canvas(Modifier.size(19.dp)) {
+private fun SwapGlyph(modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(19.dp)) {
         val color = AppColors.PrimaryInk
         val width = 1.9.dp.toPx()
         val w = size.width
@@ -664,39 +479,16 @@ private fun SwapGlyph() {
 // 发车台
 
 @Composable
-private fun HeroCard(
+private fun HeroDetails(
     hero: BusHeroCopy,
     serviceState: BusServiceState,
-    direction: BusDirection,
     progress: Float,
-    stationPhase: Float,
-    buttonRotation: Float,
-    buttonScale: Float,
-    buttonEnabled: Boolean,
     reducedMotion: Boolean,
-    swapping: Boolean,
-    charge: Float,
-    busShift: Float,
-    busAlpha: Float,
-    busScale: Float,
-    busNod: Float,
-    speedAlpha: Float,
+    turn: Float,
     previousTime: String?,
     digitProgress: List<Float>,
-    countdownPop: Float,
-    onSwap: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth()
-            .cardShadow(shape, 10.dp)
-            .clip(shape)
-            .background(AppColors.Card)
-            .border(1.dp, AppColors.CardLine, shape)
-            .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 14.dp),
-    ) {
+    Column(Modifier.padding(top = 12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -721,29 +513,17 @@ private fun HeroCard(
             StatePill(hero.stateLabel, serviceState)
         }
 
-        Spacer(Modifier.height(13.dp))
-        RouteHeader(
-            direction = direction,
-            stationPhase = stationPhase,
-            buttonRotation = buttonRotation,
-            buttonScale = buttonScale,
-            enabled = buttonEnabled,
-            reducedMotion = reducedMotion,
-            onSwap = onSwap,
-        )
-        Spacer(Modifier.height(2.dp))
-
         BusTrack(
             progress = progress,
             serviceState = serviceState,
             reducedMotion = reducedMotion,
-            swapping = swapping,
-            charge = charge,
-            busShift = busShift,
-            busAlpha = busAlpha,
-            busScale = busScale,
-            busNod = busNod,
-            speedAlpha = speedAlpha,
+            swapping = turn > 0f,
+            charge = 0.4f * turn,
+            busShift = 0.08f * turn,
+            busAlpha = 1f - 0.15f * turn,
+            busScale = 1f - 0.025f * turn,
+            busNod = -1.5f * turn,
+            speedAlpha = 0.45f * turn,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BusTrackHeight),
@@ -762,12 +542,7 @@ private fun HeroCard(
                 )
                 Column(
                     horizontalAlignment = Alignment.End,
-                    modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = countdownPop
-                            scaleY = countdownPop
-                        }
-                        .padding(bottom = 4.dp),
+                    modifier = Modifier.padding(bottom = 4.dp),
                 ) {
                     Text(
                         text = hero.countdown ?: "",
@@ -853,7 +628,7 @@ private fun StatePill(label: String, state: BusServiceState) {
     val ink = when (state) {
         BusServiceState.LIVE -> AppColors.PrimaryInk
         BusServiceState.POWERED -> AppColors.Ink3
-        BusServiceState.ENDED -> AppColors.Ink5
+        BusServiceState.ENDED -> AppColors.Ink4
     }
     Box(
         Modifier
@@ -945,7 +720,6 @@ private fun Timetable(
     rows: List<BusRowCopy>,
     nextIndex: Int?,
     totalText: String,
-    listAlpha: Float,
     reducedMotion: Boolean,
 ) {
     val listState = rememberLazyListState()
@@ -985,8 +759,7 @@ private fun Timetable(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(AppColors.Card)
-            .border(1.dp, AppColors.CardLine, RoundedCornerShape(18.dp))
-            .graphicsLayer { alpha = listAlpha },
+            .border(1.dp, AppColors.CardLine, RoundedCornerShape(18.dp)),
     ) {
         LazyColumn(
             state = listState,
@@ -1162,14 +935,17 @@ private fun EmptyCard(copy: BusEmptyCopy) {
 }
 
 @Composable
-private fun StaleBanner(text: String, onRefresh: () -> Unit) {
+private fun StaleBanner(text: String, refreshing: Boolean, onRefresh: () -> Unit) {
     Row(
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+            .padding(top = 10.dp)
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(AppColors.WarnBg)
             .clickable(
+                enabled = !refreshing,
+                role = Role.Button,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onRefresh,
@@ -1185,7 +961,7 @@ private fun StaleBanner(text: String, onRefresh: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "刷新",
+            text = if (refreshing) "刷新中…" else "刷新",
             color = AppColors.WarnInk,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
@@ -1246,14 +1022,17 @@ private fun NoticeCard(notice: BusPageView.Notice, onAction: (BusNoticeAction) -
         Box(
             Modifier
                 .padding(top = 16.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.Primary)
                 .clickable(
+                    role = Role.Button,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = { onAction(notice.action) },
                 )
                 .padding(horizontal = 18.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = actionLabel,
@@ -1314,31 +1093,3 @@ private fun rememberBusNow(): LocalDateTime {
 
 private val LocalDateTime.minuteKey: Long
     get() = toLocalDate().toEpochDay() * 1440L + hour * 60L + minute
-
-/** 系统「动画时长缩放」为 0 等价于减弱动态效果；设置变化时实时跟随。 */
-@Composable
-private fun rememberAnimatorDurationScale(): Float {
-    val context = LocalContext.current
-    var scale by remember { mutableStateOf(readAnimatorScale(context)) }
-    DisposableEffect(context) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                scale = readAnimatorScale(context)
-            }
-        }
-        context.contentResolver.registerContentObserver(
-            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
-            false,
-            observer,
-        )
-        onDispose { context.contentResolver.unregisterContentObserver(observer) }
-    }
-    return scale
-}
-
-private fun readAnimatorScale(context: android.content.Context): Float =
-    Settings.Global.getFloat(
-        context.contentResolver,
-        Settings.Global.ANIMATOR_DURATION_SCALE,
-        1f,
-    )

@@ -110,7 +110,12 @@ class ScheduleTermBrowser(
      * Select a term to view on the schedule screen.
      * Selecting empty or the active term returns to [BrowsingUiState.Idle].
      */
-    suspend fun selectTerm(termId: String, maxWeek: Int, activeTermLabel: String) {
+    suspend fun selectTerm(
+        termId: String,
+        maxWeek: Int,
+        activeTermLabel: String,
+        initialWeek: Int = 1,
+    ) {
         val term = termId.trim()
         val myGen = ++generation
         if (term.isEmpty() || term == state.activeTermId) {
@@ -122,7 +127,8 @@ class ScheduleTermBrowser(
             }
             return
         }
-        update { it.copy(browsingWeek = 1) }
+        val requestedWeek = initialWeek.coerceIn(1, maxWeek.coerceIn(1, 30))
+        var firstPublish = true
         val coordinator = ScheduleBrowsingCoordinator(
             store = store,
             fetch = fetchSemester,
@@ -131,7 +137,11 @@ class ScheduleTermBrowser(
             isCurrent = { myGen == generation },
             publish = { next ->
                 if (myGen == generation) {
-                    update { it.copy(browsing = next) }
+                    update { previous ->
+                        val week = if (firstPublish) requestedWeek else previous.browsingWeek
+                        firstPublish = false
+                        previous.copy(browsing = next, browsingWeek = week.clampedTo(next, maxWeek))
+                    }
                 }
             },
         )
@@ -160,7 +170,12 @@ class ScheduleTermBrowser(
             isCurrent = { myGen == generation },
             publish = { next ->
                 if (myGen == generation) {
-                    update { it.copy(browsing = next) }
+                    update { previous ->
+                        previous.copy(
+                            browsing = next,
+                            browsingWeek = previous.browsingWeek.clampedTo(next, maxWeek),
+                        )
+                    }
                 }
             },
         )
@@ -188,6 +203,9 @@ class ScheduleTermBrowser(
             )
         }
     }
+
+    private fun Int.clampedTo(browsing: BrowsingUiState, fallbackMaxWeek: Int): Int =
+        coerceIn(1, ((browsing as? BrowsingUiState.Loaded)?.maxWeek ?: fallbackMaxWeek).coerceIn(1, 30))
 
     private fun mergedChoices(activeId: String, activeLabel: String): List<ScheduleTermChoice> {
         val cached = runCatching { store.cachedTerms() }.getOrDefault(emptyList())

@@ -133,6 +133,10 @@ data class BusBoard(
     /** 校车在往返轨道上的位置（0 = 起点，1 = 终点）。 */
     val trackProgress: Float,
 ) {
+    fun matches(query: BusQuery): Boolean = direction == query.direction && dayType == query.dayType &&
+        now.toLocalDate() == query.now.toLocalDate() && now.toLocalTime().withSecond(0).withNano(0) ==
+        query.now.toLocalTime().withSecond(0).withNano(0)
+
     val totalCount: Int get() = slots.size
 
     val nextIndex: Int?

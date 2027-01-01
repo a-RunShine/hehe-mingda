@@ -160,7 +160,7 @@ class AppCampusFixRegressionTest {
             val readout = GatewayCalendarReadout(
                 session = FakeGatewaySession { SiteResponse.Ok(200, payload, null) },
                 cacheFile = File(dir, "terms.json"),
-                coursesFor = { SemesterCalendarCourses(schedule) },
+                coursesFor = { SemesterCalendarCourses(schedule, "2026-2027-1") },
             )
             val monday = LocalDate.of(2026, 8, 31)
             val query = CalendarQuery(
@@ -177,6 +177,52 @@ class AppCampusFixRegressionTest {
             assertEquals(1, detail.courses.size)
             assertEquals("高等数学", detail.courses.single().name)
             assertNotNull(detail.courses.single().room)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun `calendar cannot reuse active term cached rows for future term with same week and weekday`() = runBlocking {
+        val dir = createTempDirectory("calendar-term-provenance").toFile()
+        try {
+            val autumn = LocalDate.of(2026, 8, 31)
+            val spring = LocalDate.of(2027, 2, 22)
+            val schedule = SemesterSchedule(theorySchedule = listOf(
+                CourseScheduleItem(
+                    kcm = "本学期示例课程", skxq = 1, zcmc = "1-16周",
+                    ksjc = "1", jsjc = "2", jasmc = "示例教室", kssj = "08:30",
+                ),
+            ))
+            val payload = Json.parseToJsonElement(
+                """
+                {"xnXqList":[
+                  {"xn":"2026-2027","xq":"1","startTime":${epochMs(2026, 8, 31)},"endTime":${epochMs(2027, 1, 17)}},
+                  {"xn":"2026-2027","xq":"2","startTime":${epochMs(2027, 2, 22)},"endTime":${epochMs(2027, 7, 11)}}
+                ]}
+                """.trimIndent(),
+            ).jsonObject
+            val readout = GatewayCalendarReadout(
+                session = FakeGatewaySession { SiteResponse.Ok(200, payload, null) },
+                cacheFile = File(dir, "terms.json"),
+                coursesFor = { SemesterCalendarCourses(schedule, "2026-2027-1") },
+            )
+            suspend fun query(date: LocalDate, term: String): edu.swun.aci.campus.calendar.CalendarBoard {
+                val result = readout.calendar(CalendarQuery(autumn, YearMonth.from(date), date, term), 1000L)
+                return (result as Readout.Fresh).value
+            }
+            val active = query(autumn, "2026-2027-1")
+            val activeDetail = (active.detail as Readout.Fresh).value
+            assertTrue(activeDetail.coursesKnown)
+            assertEquals("本学期示例课程", activeDetail.courses.single().name)
+            assertTrue(active.weeks.flatMap { it.days }.first { it.date == autumn }.annotation is CalendarDayAnnotation.CourseDot)
+            val preview = query(spring, "2026-2027-2")
+            val previewDetail = (preview.detail as Readout.Fresh).value
+            assertEquals(false, previewDetail.coursesKnown)
+            assertTrue(previewDetail.courses.isEmpty())
+            assertEquals(CalendarDayAnnotation.None, preview.weeks.flatMap { it.days }.first { it.date == spring }.annotation)
+            assertEquals("2026-2027-2", previewDetail.scheduleTarget?.termId)
         } finally {
             dir.deleteRecursively()
         }

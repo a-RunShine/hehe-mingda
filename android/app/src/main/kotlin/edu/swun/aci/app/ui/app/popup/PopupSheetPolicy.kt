@@ -11,6 +11,12 @@ package edu.swun.aci.app.ui.app.popup
  */
 internal object PopupSheetDragPolicy {
 
+    /** Mix the released position with the bottom edge; at rest this is exactly the finger offset. */
+    fun offset(height: Float, visibleFraction: Float, dragPx: Float): Float {
+        val progress = visibleFraction.coerceIn(0f, 1f)
+        return (1f - progress) * maxOf(height, dragPx) + progress * dragPx
+    }
+
     /**
      * 这次位移要不要交给弹层的下拉位移，而不是让内容自己滚。
      *

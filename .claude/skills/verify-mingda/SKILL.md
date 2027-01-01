@@ -45,3 +45,19 @@ Proof standards:
 ## Other checks
 
 Use after a UI proof, not instead of it: `python scripts/check_all.py --gradle` and `python -m pytest tests/test_prototype_offline.py -q`. Route, label or debug-intent changes must update the matching feature file and pass `tests/test_verify_skill_contract.py`.
+
+## Motion changes
+
+For visual motion, use [the reproducible motion evidence recipe](features/motion-evidence.md).
+A successful APK build, passing source checks, or two still screenshots are not evidence of
+a continuous transition. Record before/middle/end on the rendered app, test a reversal and
+system-disabled motion, and compare baseline and candidate Android frame data under identical
+conditions. Report emulator results as emulator results; do not infer real-device verification.
+
+For library-seat readiness and short-lived wrong-state flashes, run the dedicated
+[authoritative seat-entry matrix](features/motion-evidence.md#phone-regression-authoritative-seat-entry-readiness). Use the
+[supplemental product-polish fixture matrix](features/motion-evidence.md#supplemental-product-polish-regressions)
+for changed navigation and data-readiness paths, and keep the
+[actual touch/layout journeys](features/motion-evidence.md#real-input-and-accessibility-layout) distinct from timing.
+Prove the state **while the official read is unresolved**, not just after it finishes;
+keep the delayed data and all school calls within the verified test fixture.

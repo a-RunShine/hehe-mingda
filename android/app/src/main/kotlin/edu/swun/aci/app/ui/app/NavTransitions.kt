@@ -1,6 +1,8 @@
 package edu.swun.aci.app.ui.app
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -18,10 +20,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * 顶层三页的统一转场宿主（Spec #41）。
@@ -57,14 +58,35 @@ internal fun TopTabHost(
     if (prewarmedSchedule) visited.add(MainTab.SCHEDULE)
     // 给常驻组合的隐藏页一个「当前页签」事实（普通 volatile，不触发重组），用来暂停后台 ticker。
     TabVisibility.current = tab
+    // One clock knows about all three pages, including unvisited ones. A lazy first visit
+    // enters from zero; an interrupted transition retargets its in-flight values.
+    val spec = NavMotionPolicy.topTab(reducedMotion)
+    val weights = key(reducedMotion) {
+        val transition = updateTransition(tab, label = "Top tabs")
+        MainTab.entries.map { entry ->
+            transition.animateFloat(
+                transitionSpec = {
+                    if (reducedMotion) snap()
+                    else tween(if (targetState == entry) spec.enterMs else spec.exitMs, easing = NavEasing)
+                },
+                label = entry.name,
+            ) { destination -> if (destination == entry) 1f else 0f }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         MainTab.entries.forEach { entry ->
             if (entry in visited) {
                 key(entry) {
                     TabLayer(
-                        entry = entry,
                         active = entry == tab,
-                        reducedMotion = reducedMotion,
+                        opacity = {
+                            if (reducedMotion) if (entry == tab) 1f else 0f
+                            else tabCompositeAlpha(entry, tab) { weights[it.ordinal].value }
+                        },
+                        scale = {
+                            if (reducedMotion) 1f
+                            else spec.enterScale + (1f - spec.enterScale) * weights[entry.ordinal].value.coerceIn(0f, 1f)
+                        },
                     ) { content(entry) }
                 }
             }
@@ -74,60 +96,25 @@ internal fun TopTabHost(
 
 @Composable
 private fun TabLayer(
-    entry: MainTab,
     active: Boolean,
-    reducedMotion: Boolean,
+    opacity: () -> Float,
+    scale: () -> Float,
     content: @Composable () -> Unit,
 ) {
-    val spec = NavMotionPolicy.topTab(reducedMotion)
-    val alpha = remember { Animatable(if (active) 1f else 0f) }
-    val scale = remember { Animatable(1f) }
-    // 首次进入当前页不播入场动画（首次组合就已经可见）；之后切回才按 Fade Through 淡入。
-    var firstRun by remember { mutableStateOf(true) }
-
-    LaunchedEffect(active, reducedMotion) {
-        if (firstRun) {
-            firstRun = false
-            if (active) {
-                alpha.snapTo(1f)
-                scale.snapTo(1f)
-                return@LaunchedEffect
-            }
-        }
-        if (spec.kind == NavMotionKind.INSTANT) {
-            alpha.snapTo(if (active) 1f else 0f)
-            scale.snapTo(1f)
-            return@LaunchedEffect
-        }
-        if (active) {
-            // 进入页：首帧就从 0 开始淡入，不再等退出页先淡完；旧页同时淡出。
-            alpha.snapTo(0f)
-            scale.snapTo(spec.enterScale)
-            launch {
-                alpha.animateTo(1f, tween(spec.enterMs, easing = NavEasing))
-            }
-            scale.animateTo(1f, tween(spec.enterMs, easing = NavEasing))
-        } else {
-            if (alpha.value > 0f) {
-                alpha.animateTo(0f, tween(spec.exitMs, easing = NavEasing))
-            }
-            scale.snapTo(1f)
-        }
-    }
-
     Box(
         Modifier
             .fillMaxSize()
             .zIndex(if (active) 1f else 0f)
             .graphicsLayer {
-                this.alpha = alpha.value
-                scaleX = scale.value
-                scaleY = scale.value
+                alpha = opacity()
+                val zoom = scale()
+                scaleX = zoom
+                scaleY = zoom
                 clip = true
             }
             // 隐藏后不再绘制内容，避免三页同时绘制。
-            .drawWithContent { if (alpha.value > 0.0001f) drawContent() }
-            .semantics { if (!active) hideFromAccessibility() },
+            .drawWithContent { if (opacity() > 0f) drawContent() }
+            .then(if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }),
     ) {
         content()
         // 非当前页盖一层同尺寸的触摸拦截：命中停在这一层，不会漏到底下的课表 / 首页。

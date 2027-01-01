@@ -1,13 +1,10 @@
 package edu.swun.aci.app.ui.app
 
 import android.app.Activity
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,9 +34,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -62,6 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import edu.swun.aci.app.AppIdentity
+import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
+import edu.swun.aci.app.ui.app.popup.PopupEntry
+import edu.swun.aci.app.ui.app.popup.PopupMotionInput
+import edu.swun.aci.app.ui.app.popup.PopupMotionPolicy
+import edu.swun.aci.app.ui.app.popup.PopupVariant
+import edu.swun.aci.app.ui.app.popup.toComposeEasing
 import edu.swun.aci.app.widget.WidgetForm
 import edu.swun.aci.app.widget.WidgetInventory
 import kotlinx.coroutines.delay
@@ -86,48 +93,49 @@ fun MeWidgetSheet(
     onDismiss: () -> Unit,
 ) {
     val model = remember(inventory) { WidgetSheetProjector.project(inventory) }
-    // 退出动画期间还要有内容可画：打开时同步记住，不留一帧空白。
-    var lastShown by remember { mutableStateOf<WidgetForm?>(null) }
-
-    fun openPreview(form: WidgetForm) {
-        lastShown = form
-        onPreviewChange(form)
-    }
+    // The hoisted selection always wins; retain only the last drawn form for exit.
+    var lastShown by remember { mutableStateOf(previewing) }
+    val displayedForm = previewing ?: lastShown
+    SideEffect { if (previewing != null) lastShown = previewing }
+    val sheetActive = open && previewing == null
+    val reducedMotion = rememberSystemReducedMotion()
+    val motion = PopupMotionPolicy.resolve(PopupMotionInput(
+        variant = PopupVariant.BOTTOM_SHEET,
+        entry = PopupEntry.PROGRAMMATIC,
+        reducedMotion = reducedMotion,
+    ))
+    val easing = motion.easing?.toComposeEasing() ?: LinearEasing
+    val sheetMotion = rememberWidgetModalMotion(open, reducedMotion, motion.enterDurationMs,
+        motion.exitDurationMs, easing)
+    val previewMotion = rememberWidgetModalMotion(previewing != null, reducedMotion,
+        motion.enterDurationMs, motion.exitDurationMs, easing)
 
     Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = open,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180)),
-        ) {
+        if (sheetMotion.drawn) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = sheetMotion.fraction() }
                     .background(AppColors.Scrim)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
+                    .widgetAction(sheetActive, onClick = onDismiss)
+                    .clearAndSetSemantics { },
             )
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val sheetMax = maxHeight * 0.86f
-            AnimatedVisibility(
-                visible = open,
-                enter = slideInVertically(tween(280)) { it },
-                exit = slideOutVertically(tween(220)) { it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
+            if (sheetMotion.drawn) {
                 Column(
                     modifier = Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .heightIn(max = sheetMax)
+                        .graphicsLayer { translationY = size.height * (1f - sheetMotion.fraction()) }
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                         .background(AppColors.Card)
                         // 吃掉落在弹层本体上的点击：遮罩是全屏可点的，不拦就会把「点内容」也当成「点遮罩」。
-                        .pointerInput(Unit) { detectTapGestures { } },
+                        .widgetPointerShield(sheetActive)
+                        .then(if (sheetActive) Modifier else Modifier.clearAndSetSemantics { }),
                 ) {
                     Box(
                         Modifier
@@ -153,11 +161,7 @@ fun MeWidgetSheet(
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .background(AppColors.IconChip)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onDismiss,
-                                ),
+                                .widgetAction(sheetActive, onClick = onDismiss),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("×", color = AppColors.Ink3, fontSize = 18.sp)
@@ -165,7 +169,7 @@ fun MeWidgetSheet(
                     }
                     Column(
                         modifier = Modifier
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(rememberScrollState(), enabled = sheetActive)
                             .padding(start = 20.dp, end = 20.dp, top = 4.dp),
                     ) {
                         model.groups.forEach { group ->
@@ -182,7 +186,8 @@ fun MeWidgetSheet(
                                     row = row,
                                     divider = index > 0,
                                     canPin = inventory.pinSupported,
-                                    onPreview = { openPreview(row.form) },
+                                    active = sheetActive,
+                                    onPreview = { onPreviewChange(row.form) },
                                     onAdd = { onPin(row.form) },
                                 )
                             }
@@ -196,21 +201,60 @@ fun MeWidgetSheet(
             }
         }
 
-        AnimatedVisibility(
-            visible = previewing != null,
-            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.96f),
-            exit = fadeOut(tween(150)),
-        ) {
-            lastShown?.let { form ->
-                WidgetPreviewLayer(
-                    form = form,
-                    added = inventory.placedOf(form) > 0,
-                    canPin = inventory.pinSupported,
-                    onAdd = { onPin(form) },
-                    onClose = { onPreviewChange(null) },
-                )
+        if (previewMotion.drawn) {
+            displayedForm?.let { form ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val progress = previewMotion.fraction()
+                    alpha = progress
+                    scaleX = 0.96f + 0.04f * progress
+                    scaleY = scaleX
+                }) {
+                    WidgetPreviewLayer(
+                        form = form,
+                        added = inventory.placedOf(form) > 0,
+                        canPin = inventory.pinSupported,
+                        active = previewing == form,
+                        onAdd = { onPin(form) },
+                        onClose = { onPreviewChange(null) },
+                    )
+                }
             }
         }
+    }
+}
+
+private class WidgetModalMotion(val drawn: Boolean, val fraction: () -> Float)
+
+/**
+ * Keep the displayed position when reversing an in-flight transition. System
+ * reduced motion is a direct target, not a request to finish an old transition.
+ * On restore, synchronize the backing animation before using it again.
+ */
+@Composable
+private fun rememberWidgetModalMotion(
+    visible: Boolean,
+    reducedMotion: Boolean,
+    enterMs: Int,
+    exitMs: Int,
+    easing: Easing,
+): WidgetModalMotion {
+    val target = if (visible) 1f else 0f
+    val progress = remember { Animatable(target) }
+    var synchronizing by remember { mutableStateOf(reducedMotion) }
+    val direct = reducedMotion || synchronizing
+    SideEffect { if (reducedMotion) synchronizing = true }
+    LaunchedEffect(visible, reducedMotion) {
+        if (direct) {
+            progress.snapTo(target)
+            if (!reducedMotion) synchronizing = false
+        } else {
+            progress.animateTo(target, tween(if (visible) enterMs else exitMs, easing = easing))
+        }
+    }
+    // Phase reads in graphicsLayer do not recompose the content on every frame.
+    val departing by remember(progress) { derivedStateOf { progress.value > 0f } }
+    return WidgetModalMotion(visible || (!direct && departing)) {
+        if (direct) target else progress.value
     }
 }
 
@@ -219,6 +263,7 @@ private fun WidgetSheetRow(
     row: WidgetRow,
     divider: Boolean,
     canPin: Boolean,
+    active: Boolean,
     onPreview: () -> Unit,
     onAdd: () -> Unit,
 ) {
@@ -229,11 +274,7 @@ private fun WidgetSheetRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onPreview,
-                )
+                .widgetAction(active, onClick = onPreview)
                 // 读屏名称用全名；下面那个「小 / 大」只是视觉上的简写。
                 .semantics { contentDescription = row.fullName }
                 .padding(vertical = 12.dp),
@@ -260,18 +301,26 @@ private fun WidgetSheetRow(
                     fontWeight = if (row.added) FontWeight.Normal else FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            enabled = !row.added,
-                            onClick = onAdd,
-                        )
+                        .widgetAction(active, enabled = !row.added, onClick = onAdd)
                         .padding(horizontal = 2.dp, vertical = 7.dp),
                 )
             }
         }
     }
 }
+
+/** Departing visuals keep drawing but no longer own pointer hit targets. */
+@Composable
+private fun Modifier.widgetAction(active: Boolean, enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    if (!active) this else clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        enabled = enabled,
+        onClick = onClick,
+    )
+
+private fun Modifier.widgetPointerShield(active: Boolean): Modifier =
+    if (!active) this else pointerInput(Unit) { detectTapGestures { } }
 
 /** 组件本体直接放行里：它在系统里自带圆角，这里只补一层投影。 */
 @Composable
@@ -298,6 +347,7 @@ private fun WidgetPreviewLayer(
     form: WidgetForm,
     added: Boolean,
     canPin: Boolean,
+    active: Boolean,
     onAdd: () -> Boolean,
     onClose: () -> Unit,
 ) {
@@ -313,12 +363,15 @@ private fun WidgetPreviewLayer(
         }
     }
 
-    var requested by remember(form) { mutableStateOf(false) }
-    LaunchedEffect(requested) {
-        if (requested) {
+    // A reopen is a new preview session, even if the exit animation still draws
+    // the same form. The old successful add's feedback timer cannot close it.
+    var requested by remember(form, active) { mutableStateOf(false) }
+    val latestClose by rememberUpdatedState(onClose)
+    LaunchedEffect(form, active, requested) {
+        if (active && requested) {
             // 先让用户看见「已添加」，再把大图收回列表。
             delay(420)
-            onClose()
+            latestClose()
         }
     }
 
@@ -339,11 +392,8 @@ private fun WidgetPreviewLayer(
                 .fillMaxSize()
                 .background(background)
                 // 预览层自己吃掉落在顶栏 / 底部说明上的点击：否则会穿透到下层遮罩，把弹层一并关掉。
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { },
-                ),
+                .widgetPointerShield(active)
+                .then(if (active) Modifier else Modifier.clearAndSetSemantics { }),
         ) {
             Column(Modifier.fillMaxSize()) {
                 Row(
@@ -358,11 +408,7 @@ private fun WidgetPreviewLayer(
                             .width(74.dp)
                             .clip(CircleShape)
                             .background(AppColors.PreviewChip)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onClose,
-                            )
+                            .widgetAction(active, onClick = onClose)
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -393,15 +439,11 @@ private fun WidgetPreviewLayer(
                         .weight(1f)
                         .fillMaxWidth()
                         // 只有点这块空白才回列表；顶栏与底部说明不响应。
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onClose,
-                        ),
+                        .widgetAction(active, onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) {
                     // 点组件本身不关预览。
-                    Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
+                    Box(Modifier.widgetPointerShield(active)) {
                         DesktopGridPreview(form)
                     }
                 }
@@ -415,14 +457,9 @@ private fun WidgetPreviewLayer(
                                 .height(50.dp)
                                 .clip(shape)
                                 .background(if (added) AppColors.PreviewCtaAddedBg else AppColors.PreviewInk)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = !added,
-                                    onClick = {
-                                        if (onAdd()) requested = true
-                                    },
-                                ),
+                                .widgetAction(active, enabled = !added && !requested) {
+                                    if (onAdd()) requested = true
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

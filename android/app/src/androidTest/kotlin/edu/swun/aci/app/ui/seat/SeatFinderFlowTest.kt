@@ -1,6 +1,10 @@
 package edu.swun.aci.app.ui.seat
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,20 +42,30 @@ class SeatFinderFlowTest {
         var confirmations = 0
         var records: SeatTodayResult = SeatTodayResult.Missing
         var query: TodayQueryRequest? = null
-        override suspend fun loadPreferences() = SeatPreferencesLoad.Missing
+        var responseDateOverride: LocalDate? = null
+        var responseWindowOverride: StudyPeriod? = null
+        var preferenceLoad: SeatPreferencesLoad = SeatPreferencesLoad.Missing
+        var previewHandler: suspend (LocalDate, StudyPeriod, List<SeatKey>) -> SeatReservationQueryOutcome = { _, _, _ -> error("unexpected preview") }
+        override suspend fun loadPreferences() = preferenceLoad
         override suspend fun savePreferences(preferences: SeatPreferences) = SeatPreferencesSaveResult.Saved
         override suspend fun resetPreferences() = Unit
         override suspend fun checkSession() = SeatSessionCheck(SeatSessionState.CONNECTED)
         override suspend fun signOutChaoxing() = ChaoxingClearOutcome.Clean
         override suspend fun previewPlan(date: LocalDate?) = error("unexpected preview")
-        override suspend fun planReservation(date: LocalDate, studyPeriod: StudyPeriod, candidates: List<SeatKey>) = error("unexpected preview")
+        override suspend fun planReservation(date: LocalDate, studyPeriod: StudyPeriod, candidates: List<SeatKey>) = previewHandler(date,studyPeriod,candidates)
         override suspend fun submitConfirmedPlan(plan: DayPlan, now: LocalDateTime): BookingRunOutcome {
             writes++
             waitForWrite?.await()
             if (confirmWrite) {
-                val reserved = plan.copy(segments = plan.segments.map { it.copy(status = SegmentStatus.RESERVED) })
+                val reserved = plan.copy(segments = plan.segments.mapIndexed { i, segment ->
+                    segment.copy(status = SegmentStatus.RESERVED, reserveId = "fixture-$writes-$i")
+                })
+                schoolRows += reserved.segments.map { s ->
+                    SeatReservationRecord(s.reserveId, s.seat, s.startMinute, s.endMinute, s.date,
+                        SeatReservationRecord.STATUS_PENDING, s.room.id, s.room.name)
+                }
                 records = SeatTodayResult.Present(SeatLedgerRecord(plan.date, plan.room, plan.seat, plan.studyPeriod,
-                    segments = reserved.segments, status = SeatLedgerRunStatus.SUCCESS, updatedAt = now))
+                    segments = reserved.segments, status = SeatLedgerRunStatus.SUCCESS, completed = true, updatedAt = now))
                 return BookingRunOutcome.Planned(plan.date, reserved)
             }
             return if (failWrite) BookingRunOutcome.Planned(plan.date, plan.copy(
@@ -70,16 +84,19 @@ class SeatFinderFlowTest {
         override suspend fun queryToday(request: TodayQueryRequest): SeatTodayQueryOutcome {
             query = request
             if (unknown) return SeatTodayQueryOutcome.Failed("离线测试")
-            val area = SeatAreas.ALL.last()
+            val area = SeatAreas.ALL.last { it.id in request.areaIds }
+            val window = responseWindowOverride ?: StudyPeriod(request.startMinute, request.endMinute)
             fun candidate(n: Int, kind: TodayCandidateKind, end: Int): TodaySeatCandidate {
                 val key = SeatKey(area.roomId, n.toString().padStart(3, '0'))
-                val segment = ReservationSegment(request.date, key.area.room, key.seatNum, 600, end)
-                return TodaySeatCandidate(key, kind, 600, end, listOf(segment), emptyList(), false, 0)
+                val start = window.startMinute
+                val segments = generateSequence(start) { previous -> (previous + 360).takeIf { it < end } }
+                    .map { from -> ReservationSegment(request.date, area.room, key.seatNum, from, minOf(from + 360, end)) }.toList()
+                return TodaySeatCandidate(key, kind, start, end, segments, emptyList(), false, 0)
             }
-            val full = (1..if (many) 30 else 1).map { candidate(it, TodayCandidateKind.FULL, 840) }
-            val partial = if (many) listOf(candidate(31, TodayCandidateKind.PARTIAL, 780), candidate(32, TodayCandidateKind.PARTIAL, 720)) else emptyList()
-            return SeatTodayQueryOutcome.Evaluated(TodaySearchResult(request.date, StudyPeriod(600,840),600,full,
-                partial,emptyList(),emptyList(),SeatAreas.ALL.map { it.id },0,4))
+            val full = (1..if (many) 30 else 1).map { candidate(it, TodayCandidateKind.FULL, window.endMinute) }
+            val partial = if (many) listOf(candidate(31, TodayCandidateKind.PARTIAL, window.endMinute - 60), candidate(32, TodayCandidateKind.PARTIAL, window.endMinute - 120)) else emptyList()
+            return SeatTodayQueryOutcome.Evaluated(TodaySearchResult(responseDateOverride ?: request.date, window,window.startMinute,full,
+                partial,emptyList(),emptyList(),request.areaIds,0,4))
         }
     }
     private fun show(desk: Desk, initialReservations: Boolean = false, now: LocalDateTime = fixed) {
@@ -134,7 +151,8 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("确认预约").performClick()
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(1, desk.writes) }
-        compose.onNodeWithText("预约成功", substring = true).assertExists()
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("预约成功").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("预约成功").assertExists()
     }
 
     @Test fun manualTomorrowMapCanQueryWithoutWriting() {
@@ -223,6 +241,65 @@ class SeatFinderFlowTest {
         compose.runOnIdle { assertEquals(0, desk.writes) }
     }
 
+    @Test fun resultForAnotherDateCannotOfferCurrentDateBooking() {
+        val desk = Desk()
+        desk.responseDateOverride = fixed.toLocalDate().minusDays(1)
+        show(desk)
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithText("预约此座").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("重新查座").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(hasText("预约此座") and hasClickAction() and isEnabled()).assertCountEquals(0)
+        compose.onNodeWithText("重新查座").assertIsDisplayed()
+        assertEquals(0, desk.writes)
+    }
+
+    @Test fun selfConsistentWrongWindowCannotOfferBooking() {
+        val desk = Desk()
+        desk.responseWindowOverride = StudyPeriod(660,900)
+        show(desk)
+        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithText("预约此座").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("重新查座").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(hasText("预约此座") and hasClickAction() and isEnabled()).assertCountEquals(0)
+        compose.onNodeWithText("重新查座").assertIsDisplayed()
+        assertEquals(0, desk.writes)
+    }
+
+    @Test fun leavingAndReturningToReadOnlyPreviewRetiresOldSessionResult() {
+        val desk = Desk()
+        val area = SeatAreas.ALL.first()
+        val key = SeatKey(area.roomId,"007")
+        desk.preferenceLoad = SeatPreferencesLoad.Loaded(SeatPreferences(false,area.room,emptyList(),StudyPeriod(600,720),listOf(key)))
+        val pending = CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val sessions = java.util.concurrent.CopyOnWriteArrayList<SeatSessionState>()
+        desk.previewHandler = { date, period, _ ->
+            if (calls.incrementAndGet() == 1) {
+                pending.await()
+                SeatReservationQueryOutcome.SessionRequired(SeatSessionState.EXPIRED,"old fixture session")
+            } else SeatReservationQueryOutcome.NoUsableSeat(date,period,NoSeatReason.NO_AVAILABILITY)
+        }
+        compose.setContent { ParityAppFrame { SeatFinderContent(desk,clock={ fixed },onSessionChanged={ sessions += it }) } }
+        try {
+            compose.onNodeWithText("自动预约").performClick()
+            compose.onNodeWithText("预览可用时段").performScrollTo().performClick()
+            compose.waitUntil(5_000) { calls.get() == 1 }
+            compose.onNodeWithText("今天找座").performClick()
+            compose.onNodeWithText("自动预约").performClick()
+            compose.onNodeWithText("预览可用时段").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { calls.get() == 2 }
+            pending.complete(Unit)
+            compose.onNodeWithText("候选座位没有可用时段").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("需要连接图书馆").assertDoesNotExist()
+            assertFalse(sessions.contains(SeatSessionState.EXPIRED))
+            assertEquals(0,desk.writes)
+        } finally { pending.complete(Unit) }
+    }
+
     @Test fun failureOffersRetryAndDoesNotInventAvailableSeats() {
         val desk = Desk(unknown = true)
         show(desk)
@@ -294,6 +371,7 @@ class SeatFinderFlowTest {
         compose.onNodeWithText("正在提交预约").assertIsDisplayed()
         compose.onNodeWithText("确认预约").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, desk.writes); assertEquals(0, desk.confirmations); release.complete(Unit) }
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("预约成功").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("预约成功").assertIsDisplayed()
         compose.onNodeWithText("添加时段").assertIsDisplayed()
         compose.onNodeWithText("已签到").assertDoesNotExist()

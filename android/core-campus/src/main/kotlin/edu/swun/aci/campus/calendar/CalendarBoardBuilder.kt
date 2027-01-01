@@ -68,6 +68,7 @@ object CalendarBoardBuilder {
                 else -> CalendarDayStatus.TEACHING
             }
             val nextStart = source.nextTermAfter(date)?.start
+            val coursesKnown = status != CalendarDayStatus.TEACHING || courses.hasScheduleForTerm(containing.id)
             return Readout.Fresh(
                 CalendarDayDetail(
                     date = date,
@@ -75,7 +76,7 @@ object CalendarBoardBuilder {
                     status = status,
                     week = week,
                     holidayName = holiday?.name,
-                    courses = if (status == CalendarDayStatus.TEACHING) {
+                    courses = if (status == CalendarDayStatus.TEACHING && coursesKnown) {
                         courses.coursesOn(date, week)
                     } else {
                         emptyList()
@@ -89,6 +90,7 @@ object CalendarBoardBuilder {
                         null
                     },
                     scheduleTarget = CalendarScheduleTarget(week, containing.id, containing.name),
+                    coursesKnown = coursesKnown,
                 ),
             )
         }
@@ -215,7 +217,7 @@ object CalendarBoardBuilder {
         val holiday = if (inRange) source.holidayAt(date) else null
         val label = if (inRange) source.labelAt(date) else null
         val hasClass = inRange && ownTerm != null && week != null && !exam && holiday == null &&
-            date.dayOfWeek.value <= 5 &&
+            date.dayOfWeek.value <= 5 && courses.hasScheduleForTerm(ownTerm.id) &&
             courses.coursesOn(date, week).isNotEmpty()
         return CalendarDay(
             date = date,

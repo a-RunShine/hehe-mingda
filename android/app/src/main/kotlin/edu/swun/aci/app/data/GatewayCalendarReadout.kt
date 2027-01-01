@@ -291,7 +291,8 @@ class GatewayCalendarReadout(
         /** 安全读取本地已同步课表：没同步或缓存损坏都退回空来源，不影响校历本身。 */
         private fun localSemesterCourses(context: Context): CalendarCourseSource {
             val cached = runCatching { SemesterCache(context).load() }.getOrNull() ?: return CalendarCourseSource.NONE
-            return SemesterCalendarCourses(cached.schedule)
+            if (cached.term.isBlank()) return CalendarCourseSource.NONE
+            return SemesterCalendarCourses(cached.schedule, cached.term)
         }
     }
 }

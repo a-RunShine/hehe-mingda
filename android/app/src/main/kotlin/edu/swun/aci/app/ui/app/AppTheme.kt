@@ -4,7 +4,7 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Paint
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -222,41 +222,53 @@ private data class HeroShadowLayer(
     val alpha: Float,
 )
 
+// alpha / sigma 的原型实拍标定：下缘 min 215、侧带 min 242、回白 15.75dp。
+// 峰值不够黑则提 alpha，尾巴偏长则收 sigma；offset / inset / 层数保持原型 CSS 不动。
+private val HeroShadowLayers = listOf(
+    HeroShadowLayer(offsetY = 20.dp, blurSigma = 14.dp, inset = 28.dp, alpha = 0.36f),
+    HeroShadowLayer(offsetY = 8.dp, blurSigma = 7.5.dp, inset = 12.dp, alpha = 0.34f),
+    HeroShadowLayer(offsetY = 1.dp, blurSigma = 2.dp, inset = 0.dp, alpha = 0.04f),
+)
+
+private data class ResolvedHeroShadowLayer(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val color: Int,
+    val blur: BlurMaskFilter,
+)
+
 /**
- * 原型卡片的三层外投影（preview/prototype-v1/index.html `.hero` / `.tcard` 同一套）：
- * ```
- * 0 1px  2px  0     rgba(16,19,24,.04)
- * 0 8px  18px -12px rgba(16,19,24,.22)
- * 0 20px 38px -28px rgba(16,19,24,.24)
- * ```
- * Compose 单层 elevation 复刻不了负 spread，这里用 `drawBehind` + 原生 `BlurMaskFilter`
- * 三层叠画，负 spread 以向内 inset 的圆角矩形模拟。
- *
- * **顺序要求**：本修饰符必须接在 `clip`/`background` **之前**；放在后面阴影会被圆角裁进卡内。
+ * 三层外投影，以向内 inset 的圆角矩形模拟 CSS 负 spread。
+ * 须在 clip/background 之前使用，否则外影会被圆角裁去。
  */
-fun Modifier.cardShadowLayered(cornerRadius: Dp): Modifier = drawBehind {
+fun Modifier.cardShadowLayered(cornerRadius: Dp): Modifier = drawWithCache {
     val radiusPx = cornerRadius.toPx()
-    // 自下而上：最大最虚的一层先画，最实的近影压在最上面。
-    // alpha / sigma 以原型实拍标定目标为准：下缘 min 215、侧带 min 242、回白 15.75dp；
-    // 峰值不够黑则提 alpha，尾巴偏长则收 sigma。offset / inset / 层数保持原型 CSS 不动。
-    val layers = listOf(
-        HeroShadowLayer(offsetY = 20.dp, blurSigma = 14.dp, inset = 28.dp, alpha = 0.36f),
-        HeroShadowLayer(offsetY = 8.dp, blurSigma = 7.5.dp, inset = 12.dp, alpha = 0.34f),
-        HeroShadowLayer(offsetY = 1.dp, blurSigma = 2.dp, inset = 0.dp, alpha = 0.04f),
-    )
-    drawIntoCanvas { canvas ->
-        val paint = Paint()
-        layers.forEach { layer ->
-            val insetPx = layer.inset.toPx()
-            val top = insetPx + layer.offsetY.toPx()
-            val bottom = size.height - insetPx + layer.offsetY.toPx()
-            paint.color = AppColors.CardShadowBase.copy(alpha = layer.alpha).toArgb()
-            paint.maskFilter = BlurMaskFilter(layer.blurSigma.toPx(), BlurMaskFilter.Blur.NORMAL)
-            paint.isAntiAlias = true
-            canvas.nativeCanvas.drawRoundRect(
-                insetPx, top, size.width - insetPx, bottom,
-                radiusPx, radiusPx, paint,
-            )
+    val shadowBase = AppColors.CardShadowBase
+    // 大虚影先画，近影最后叠加。重绘沿用本节点的原生画笔和模糊滤镜；尺寸、密度、色板变化才重建。
+    val layers = HeroShadowLayers.map { layer ->
+        val insetPx = layer.inset.toPx()
+        ResolvedHeroShadowLayer(
+            left = insetPx,
+            top = insetPx + layer.offsetY.toPx(),
+            right = size.width - insetPx,
+            bottom = size.height - insetPx + layer.offsetY.toPx(),
+            color = shadowBase.copy(alpha = layer.alpha).toArgb(),
+            blur = BlurMaskFilter(layer.blurSigma.toPx(), BlurMaskFilter.Blur.NORMAL),
+        )
+    }
+    val paint = Paint().apply { isAntiAlias = true }
+    onDrawBehind {
+        drawIntoCanvas { canvas ->
+            layers.forEach { layer ->
+                paint.color = layer.color
+                paint.maskFilter = layer.blur
+                canvas.nativeCanvas.drawRoundRect(
+                    layer.left, layer.top, layer.right, layer.bottom,
+                    radiusPx, radiusPx, paint,
+                )
+            }
         }
     }
 }

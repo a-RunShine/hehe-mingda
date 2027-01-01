@@ -296,3 +296,62 @@ def test_每条动效守卫都有会红的坏样本():
 def test_扫描文件都存在():
     for rel in FILES:
         assert (ANDROID / rel).is_file(), rel + " 不在扫描集合里"
+
+
+REFLOW_OWNER = "app/src/main/kotlin/edu/swun/aci/app/ui/app/motion/LayoutReflow.kt"
+RAW_REFLOW_API = re.compile(
+    r"(?m)^[ \t]*import[ \t]+androidx\.compose\.animation\.animateContentSize\b"
+    r"|\banimateContentSize\s*\(|::\s*animateContentSize\b"
+)
+
+
+def shared_reflow_api_problems(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for rel, source in sorted(sources.items()):
+        if rel == REFLOW_OWNER:
+            continue
+        code = strip_comments(source)
+        for match in RAW_REFLOW_API.finditer(code):
+            line = code[:match.start()].count("\n") + 1
+            problems.append(f"{rel}:{line}: 使用 Modifier.reflowSize()/ReflowSlot，"
+                            "不要绕过共享减弱动效和尺寸动画策略")
+    return problems
+
+
+def _all_production_kotlin() -> dict[str, str]:
+    return {path.relative_to(ANDROID).as_posix(): path.read_text(encoding="utf-8")
+            for path in (ANDROID / "app/src/main/kotlin").rglob("*.kt")}
+
+
+RAW_REFLOW_RULES = [
+    GuardRule(name="禁止直接导入原始布局动画", check=shared_reflow_api_problems,
+              bad_sample=lambda: {APP_ROOT: read(APP_ROOT) + "\nimport androidx.compose.animation.animateContentSize\n"},
+              expected="reflowSize"),
+    GuardRule(name="禁止别名绕过共享布局动画", check=shared_reflow_api_problems,
+              bad_sample=lambda: {APP_ROOT: read(APP_ROOT) + "\nimport androidx.compose.animation.animateContentSize as rawResize\n"},
+              expected="reflowSize"),
+    GuardRule(name="禁止限定名或星号导入后的原始尺寸动画", check=shared_reflow_api_problems,
+              bad_sample=lambda: {APP_ROOT: read(APP_ROOT) + "\nfun bad() = Modifier.animateContentSize()\n"},
+              expected="reflowSize"),
+    GuardRule(name="禁止捕获原始布局动画引用", check=shared_reflow_api_problems,
+              bad_sample=lambda: {APP_ROOT: read(APP_ROOT) + "\nval bad = Modifier::animateContentSize\n"},
+              expected="reflowSize"),
+]
+
+
+def test_尺寸动画通过共享模块():
+    sources = _all_production_kotlin()
+    assert REFLOW_OWNER in sources
+    problems = shared_reflow_api_problems(sources)
+    assert problems == [], "\n".join(problems)
+
+
+def test_共享尺寸动画守卫红证明():
+    assert_all_rules_red(RAW_REFLOW_RULES)
+    assert not shared_reflow_api_problems({
+        REFLOW_OWNER: "import androidx.compose.animation.animateContentSize\n"
+                      "fun modifier() = Modifier.animateContentSize()",
+        APP_ROOT: "// Modifier.animateContentSize()\n"
+                  "/* import androidx.compose.animation.animateContentSize */\n"
+                  "fun modifier() = Modifier.reflowSize()",
+    })

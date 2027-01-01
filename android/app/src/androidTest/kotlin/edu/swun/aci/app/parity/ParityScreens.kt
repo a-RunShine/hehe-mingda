@@ -217,7 +217,7 @@ private fun Body(screen: String) {
     }
 }
 
-/** 一处未匹配，或一条红故障再加琥珀提醒。槽位和清单都走首页自己的投影。 */
+/** 单条为未匹配体育馆；多条为通知权限、省电、体育馆三条顶部提醒，红色阻塞卡独立。槽位和清单都走首页自己的投影。 */
 private fun warningHome(single: Boolean): HomeState {
     val base = ParityFixture.home
     val gym = UnmatchedLocation(
@@ -238,6 +238,12 @@ private fun warningHome(single: Boolean): HomeState {
             ),
         ),
         dutyWarnings = listOf(
+            DutyWarningBanner(
+                kind = DutyWarningKind.NOTIFICATION_PERMISSION_MISSING,
+                message = "没有通知权限：签到结果与异常告警只能在应用内查看。",
+                action = DutyRemediationAction.OPEN_NOTIFICATION_SETTINGS,
+                roomName = null,
+            ),
             DutyWarningBanner(
                 kind = DutyWarningKind.BATTERY_OPTIMIZATION_NOT_IGNORED,
                 message = "还在省电名单里，后台可能被停掉。",

@@ -45,12 +45,20 @@ data class EcardPaymentCode(
     }
 }
 
+/** An empty result is known only after a complete, successfully read bill. */
+sealed interface EcardBillReadout {
+    data class Loaded(val transactions: List<EcardTransaction>) : EcardBillReadout
+    data class Unavailable(val reason: EcardBillProblem) : EcardBillReadout
+}
+
+enum class EcardBillProblem { MISSING_ENTRY, READ_FAILED, INVALID_DATA, SESSION_EXPIRED }
+
 sealed interface EcardUiState {
     data object Idle : EcardUiState
     data object Loading : EcardUiState
     data class Ready(
         val summary: EcardSummary,
-        val transactions: List<EcardTransaction>,
+        val bill: EcardBillReadout,
     ) : EcardUiState
     data class Error(val message: String) : EcardUiState
 }

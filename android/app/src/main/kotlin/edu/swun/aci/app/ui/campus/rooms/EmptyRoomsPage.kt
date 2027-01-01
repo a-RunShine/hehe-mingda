@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -58,6 +61,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
@@ -79,11 +86,13 @@ import edu.swun.aci.campus.rooms.EmptyRoomBoard
 import edu.swun.aci.campus.rooms.EmptyRoomBuilding
 import edu.swun.aci.campus.rooms.EmptyRoomQuery
 import edu.swun.aci.campus.rooms.SlotRange
+import java.time.Clock
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -117,7 +126,7 @@ private data class SheetRoom(
  *
  * 交互：首屏大搜索框（楼栋简称 / 教室号 / 楼层区域）→ 筛选药丸 → 收藏与最近 → 按楼栋直达
  * 瓷砖宫格；搜索后正文切成「教学楼 / 楼层区域 / 教室」分组，点结果进入单层定位视图。
- * 切换校区 / 日期 / 节次先显示至少 [EmptyRoomsPresentation.SKELETON_MILLIS] 的骨架屏；
+ * 切换校区 / 日期 / 节次只在查询期间显示骨架屏，不为动效扣留已经取到的结果；
  * 教学楼 / 楼层筛选只对当前 board 本地过滤；收藏与最近持久化在 [UiPreferences]。
  */
 @Composable
@@ -127,10 +136,12 @@ fun EmptyRoomsPage(
     snackbars: SnackbarController,
     modifier: Modifier = Modifier,
     onVerify: suspend () -> Boolean = { false },
+    backLabel: String = "首页",
+    clock: Clock = Clock.systemDefaultZone(),
 ) {
-    val zone = remember { ZoneId.systemDefault() }
-    val nowTime = remember { LocalTime.now(zone) }
-    val today = remember { LocalDate.now(zone) }
+    val now = rememberRoomsNow(clock)
+    val nowTime = now.toLocalTime()
+    val today = now.toLocalDate()
     val context = LocalContext.current
     val favoriteStore = remember { EmptyRoomsFavoriteStore(UiPreferences(context)) }
 
@@ -141,25 +152,23 @@ fun EmptyRoomsPage(
     var slot by remember { mutableStateOf(SlotRange.currentPairAt(nowTime)) }
     var localFilter by remember { mutableStateOf(EmptyRoomsLocalFilter()) }
     var query by remember { mutableStateOf("") }
-    var locate by remember { mutableStateOf<LocateTarget?>(null) }
-    var sheetRoom by remember { mutableStateOf<SheetRoom?>(null) }
     var filterOpen by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(favoriteStore.load()) }
 
-    var request by remember { mutableStateOf(LoadRequest(id = 0, forceRefresh = false)) }
-    var loading by remember { mutableStateOf(true) }
-    var pullRefreshing by remember { mutableStateOf(false) }
-    var readout by remember { mutableStateOf<Readout<EmptyRoomBoard>?>(null) }
+    val currentQuery = EmptyRoomQuery(campus, today.plusDays(dayOffset.toLong()), slot)
+    var request by remember { mutableStateOf(LoadRequest()) }
+    val resultOwner = remember(currentQuery, request) { mutableStateOf<Readout<EmptyRoomBoard>?>(null) }
+    val readout = resultOwner.value
+    val loading = readout == null
+    val pullRefreshing = loading && request.query == currentQuery && request.fromPull
+    var locate by remember(currentQuery) { mutableStateOf<LocateTarget?>(null) }
+    var sheetRoom by remember(currentQuery, request) { mutableStateOf<SheetRoom?>(null) }
     var verifying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val popups = LocalPopupController.current
 
     fun reload(forceRefresh: Boolean, fromPull: Boolean = false) {
-        // 同一帧内先切到骨架屏：否则条件变化后、effect 启动前会闪一下旧数据。
-        // 只有用户主动下拉才显示下拉指示器，筛选 / 切节次触发的 reload 立即收起。
-        pullRefreshing = fromPull
-        loading = true
-        request = LoadRequest(request.id + 1, forceRefresh)
+        request = LoadRequest(request.id + 1, currentQuery, forceRefresh, fromPull)
     }
 
     fun selectBand(band: Int) {
@@ -192,34 +201,20 @@ fun EmptyRoomsPage(
         )
     }
 
-    LaunchedEffect(campus, dayOffset, slot, request.id) {
-        loading = true
-        val query = EmptyRoomQuery(
-            campus = campus,
-            date = today.plusDays(dayOffset.toLong()),
-            slot = slot,
-            forceRefresh = request.forceRefresh,
-        )
-        val startedAt = System.currentTimeMillis()
+    LaunchedEffect(resultOwner) {
+        val query = currentQuery.copy(forceRefresh = request.query == currentQuery && request.forceRefresh)
         val result = try {
-            load(query, Instant.now())
+            load(query, clock.instant())
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (_: Exception) {
             Readout.Failed(edu.swun.aci.campus.ReadoutReason.TRANSPORT)
         }
-        val elapsed = System.currentTimeMillis() - startedAt
-        val remaining = EmptyRoomsPresentation.SKELETON_MILLIS - elapsed
-        if (remaining > 0) delay(remaining)
-        readout = result
-        loading = false
-        pullRefreshing = false
+        currentCoroutineContext().ensureActive()
+        resultOwner.value = result
     }
 
-    val currentQuery = EmptyRoomQuery(campus, today.plusDays(dayOffset.toLong()), slot)
-    val view: EmptyRoomsView? = if (loading) EmptyRoomsView.Loading else readout?.let {
-        EmptyRoomsPresentation.present(it, currentQuery)
-    }
+    val view = readout?.let { EmptyRoomsPresentation.present(it, currentQuery) } ?: EmptyRoomsView.Loading
     val content = view as? EmptyRoomsView.Content
     val filtered = content?.let { localFilter.reduceContent(it) }
 
@@ -234,7 +229,7 @@ fun EmptyRoomsPage(
         val roomCountOk = view is EmptyRoomsView.Content && (filteredCount ?: 1) > 0
         SecondaryTopBar(
             title = EmptyRoomsRoute.TITLE,
-            backLabel = "首页",
+            backLabel = backLabel,
             onBack = onBack,
             trailing = if (roomCount.isNotEmpty()) {
                 {
@@ -306,7 +301,7 @@ fun EmptyRoomsPage(
                             )
                         },
                     )
-                    view is EmptyRoomsView.Loading || view == null -> SkeletonCards()
+                    view is EmptyRoomsView.Loading -> SkeletonCards()
                     view is EmptyRoomsView.Empty -> EmptyCard(view) { nextSlot() }
                     view is EmptyRoomsView.Notice -> NoticeCard(
                         view = view,
@@ -425,8 +420,8 @@ fun EmptyRoomsPage(
             }
             Text(
                 "空闲教室按教务课表推算，临时调课可能不准",
-                color = AppColors.Ink5,
-                fontSize = 10.sp,
+                color = AppColors.Ink4,
+                fontSize = 11.sp,
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp),
@@ -496,7 +491,37 @@ fun EmptyRoomsPage(
     }
 }
 
-private data class LoadRequest(val id: Int, val forceRefresh: Boolean)
+private data class LoadRequest(
+    val id: Int = 0,
+    val query: EmptyRoomQuery? = null,
+    val forceRefresh: Boolean = false,
+    val fromPull: Boolean = false,
+)
+
+@Composable
+private fun rememberRoomsNow(clock: Clock): LocalDateTime {
+    val now = remember(clock) {
+        mutableStateOf(LocalDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES))
+    }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, clock) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                now.value = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES)
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(clock) {
+        while (true) {
+            val instant = clock.instant()
+            now.value = LocalDateTime.ofInstant(instant, clock.zone).truncatedTo(ChronoUnit.MINUTES)
+            delay(60_000L - Math.floorMod(instant.toEpochMilli(), 60_000L))
+        }
+    }
+    return now.value
+}
 
 private fun countText(view: EmptyRoomsView?, filteredTotal: Int?): String = when (view) {
     null, EmptyRoomsView.Loading -> "正在读取…"
@@ -584,7 +609,7 @@ private fun SearchBox(
                         if (query.isEmpty()) {
                             Text(
                                 "搜楼栋、教室号或楼层",
-                                color = AppColors.Ink5,
+                                color = AppColors.Ink4,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -692,7 +717,7 @@ private fun SectionHead(title: String, count: String? = null) {
         Text(title, color = AppColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
         if (count != null) {
             Spacer(Modifier.width(5.dp))
-            Text(count, color = AppColors.Ink5, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(count, color = AppColors.Ink4, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -914,7 +939,7 @@ private fun FavoriteRoomCard(
         }
         Text(
             if (available) "${ref.building} · ${ref.floorLabel()}" else "${ref.building} · 本时段不空",
-            color = if (available) AppColors.Ink3 else AppColors.Ink5,
+            color = if (available) AppColors.Ink3 else AppColors.Ink4,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -960,7 +985,7 @@ private fun FavoriteBuildingCard(
         }
         Text(
             if (available) "空 ${availableCount ?: 0} 间" else "本时段不空",
-            color = if (available) AppColors.PrimaryInk else AppColors.Ink5,
+            color = if (available) AppColors.PrimaryInk else AppColors.Ink4,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -1680,26 +1705,30 @@ private fun NoticeSurface(
         )
         Spacer(Modifier.height(16.dp))
         val enabled = !busy
-        Text(
-            if (busy) "正在验证…" else actionLabel,
-            color = if (enabled) AppColors.OnPrimary else AppColors.Ink4,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (enabled) AppColors.Primary else AppColors.Sel)
-                .androidClickable { if (enabled) onAction() }
-                .padding(vertical = 12.dp),
-        )
+                .clickable(enabled = enabled, role = Role.Button, onClick = onAction)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (busy) "正在验证…" else actionLabel,
+                color = if (enabled) AppColors.OnPrimary else AppColors.Ink4,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (action == RoomsAction.VERIFY) {
             Spacer(Modifier.height(10.dp))
             Text(
                 "验证只用于恢复校园登录，不会读取其他信息",
-                color = AppColors.Ink5,
-                fontSize = 10.sp,
+                color = AppColors.Ink4,
+                fontSize = 11.sp,
                 textAlign = TextAlign.Center,
             )
         }
@@ -2013,18 +2042,18 @@ private fun RoomsRoomSheet(
 
 @Composable
 private fun SkeletonCards() {
-    val transition = rememberInfiniteTransition(label = "rooms-skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "rooms-skeleton-alpha",
-    )
+    val alpha = if (rememberReducedMotion()) {
+        0.68f
+    } else {
+        rememberInfiniteTransition(label = "rooms-skeleton").animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+            label = "rooms-skeleton-alpha",
+        ).value
+    }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text("收藏与最近", color = AppColors.Ink5, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        Text("收藏与最近", color = AppColors.Ink4, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             repeat(2) {
                 SkeletonTile(alpha = alpha, modifier = Modifier.weight(1f))
@@ -2032,7 +2061,7 @@ private fun SkeletonCards() {
         }
         Text(
             "按楼栋直达",
-            color = AppColors.Ink5,
+            color = AppColors.Ink4,
             fontSize = 13.sp,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.padding(top = 7.dp),

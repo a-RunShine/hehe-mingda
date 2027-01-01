@@ -244,4 +244,75 @@ class ScheduleTermBrowserTest {
         assertEquals(BrowsingUiState.Idle, browser.state.browsing)
         assertTrue(store.cachedTerms().isEmpty())
     }
+
+    @Test
+    fun `calendar selects requested week atomically and preserves later user week change`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("calendar-week"))
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val events = mutableListOf<edu.swun.aci.app.data.TermBrowserState>()
+        val browser = ScheduleTermBrowser(
+            store = store,
+            fetchSemester = { _, _ ->
+                started.complete(Unit)
+                finish.await()
+                outcome(listOf("Selected term course"))
+            },
+            onStateChange = { events.add(it) },
+        )
+        browser.syncActiveTerm("2026-2027-1", "Current")
+        val request = launch {
+            browser.selectTerm("2026-2027-2", 20, "Current", initialWeek = 8)
+        }
+        started.await()
+        assertTrue(browser.state.browsing is BrowsingUiState.Loading)
+        assertEquals("2026-2027-2", browser.state.previewedTermId)
+        assertEquals(8, browser.state.browsingWeek)
+        assertFalse(events.any { it.previewedTermId == null && it.browsingWeek == 8 })
+        browser.setBrowsingWeek(9)
+        finish.complete(Unit)
+        request.join()
+        assertEquals(9, browser.state.browsingWeek)
+        assertTrue(browser.state.browsing is BrowsingUiState.Loaded)
+        assertEquals("2026-2027-1", browser.state.activeTermId)
+    }
+
+    @Test
+    fun `cached shorter term clamps requested week and normal picker still opens week one`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("calendar-shorter"))
+        store.save(
+            SemesterSchedule(listOf(course("Short term"))),
+            "2026-2027-2", 12, 100L, fromAcademicSystem = true,
+        )
+        val browser = ScheduleTermBrowser(store, fetchSemester = { _, _ -> error("cache must be reused") })
+        browser.syncActiveTerm("2026-2027-1", "Current")
+        browser.selectTerm("2026-2027-2", 20, "Current", initialWeek = 17)
+        assertEquals(12, browser.state.browsingWeek)
+        browser.selectTerm("2026-2027-2", 20, "Current")
+        assertEquals(1, browser.state.browsingWeek)
+    }
+
+    @Test
+    fun `late calendar term response cannot replace newer term and week`() = runBlocking {
+        val store = BrowsingScheduleStore(temp.newFolder("calendar-race"))
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val browser = ScheduleTermBrowser(store, fetchSemester = { term, _ ->
+            if (term == "2026-2027-2") {
+                started.complete(Unit)
+                finish.await()
+            }
+            outcome(listOf(term))
+        })
+        browser.syncActiveTerm("2026-2027-1", "Current")
+        val old = launch { browser.selectTerm("2026-2027-2", 20, "Current", initialWeek = 8) }
+        started.await()
+        browser.selectTerm("2025-2026-2", 20, "Current", initialWeek = 4)
+        finish.complete(Unit)
+        old.join()
+        assertEquals("2025-2026-2", browser.state.previewedTermId)
+        assertEquals(4, browser.state.browsingWeek)
+        assertEquals("2025-2026-2", browser.state.loadedPreview!!.schedule.items().single().kcm)
+        assertFalse(store.cachedTerms().contains("2026-2027-2"))
+    }
 }

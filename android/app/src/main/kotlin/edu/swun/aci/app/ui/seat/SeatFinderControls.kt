@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,8 @@ internal enum class FinderPanel(val title: String) {
     REVIEW("预约前确认"), RECEIPT("预约记录"), SETTINGS("预约与账户"),
 }
 
+internal fun finderSheetId(sheet: FinderPanel): String = "library.finder.${sheet.name}"
+
 @Composable
 internal fun FinderSheet(
     sheet: FinderPanel,
@@ -51,7 +54,7 @@ internal fun FinderSheet(
     val currentClose by rememberUpdatedState(onClose)
     val currentActions by rememberUpdatedState(actions)
     DisposableEffect(sheet, controller) {
-        val id = "library.finder.${sheet.name}"
+        val id = finderSheetId(sheet)
         controller.show(BottomSheetRequest(objectId = id, title = sheet.title, content = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 currentContent()
@@ -62,19 +65,26 @@ internal fun FinderSheet(
     }
 }
 
-@Composable internal fun FinderLink(text: String, onClick: () -> Unit) = FinderLink(text, enabled = true, onClick)
+@Composable internal fun FinderLink(text: String, onClick: () -> Unit) = FinderLink(text, enabled = true, onClick = onClick)
 
-@Composable internal fun FinderLink(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+@Composable internal fun FinderLink(text: String, enabled: Boolean, onClick: () -> Unit) =
+    FinderLink(text, enabled, interactive = true, onClick = onClick)
+
+@Composable internal fun FinderLink(text: String, enabled: Boolean, interactive: Boolean, onClick: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(10.dp))
+        .then(if (interactive) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            else Modifier.clearAndSetSemantics { })
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (enabled) AppColors.PrimaryInk else AppColors.Ink3, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
-@Composable internal fun FinderButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), enabled: Boolean = true, onClick: () -> Unit) {
+@Composable internal fun FinderButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), enabled: Boolean = true,
+    interactive: Boolean = true, onClick: () -> Unit) {
     Box(modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(13.dp))
         .background(if (enabled) AppColors.Primary else AppColors.Raised)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp)
+        .then(if (interactive) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            else Modifier.clearAndSetSemantics { }).heightIn(min = 48.dp)
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (enabled) AppColors.OnPrimary else AppColors.Ink3, fontSize = 15.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
     }

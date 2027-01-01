@@ -97,9 +97,10 @@ class GatewayBusScheduleSource(
         val allRows = mutableListOf<BusSourceDeparture>()
         var firstFailure: BusFetch.Failure? = null
         for (typeElem in typeList) {
-            val typeObj = runCatching { typeElem.jsonObject }.getOrNull() ?: continue
-            val typeId = (typeObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
-            val typeName = typeObj.str("typeName").orEmpty()
+            val typeObj = typeElem as? JsonObject ?: return corrupt("校车类型记录不完整")
+            val typeId = (typeObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                ?: return corrupt("校车类型缺少标识")
+            val typeName = typeObj.str("typeName") ?: return corrupt("校车类型缺少名称")
             val dayType = when {
                 typeName.contains("周六") || typeName.contains("周日") ||
                     typeName.contains("双休") || typeName.contains("周末") ||
@@ -124,19 +125,23 @@ class GatewayBusScheduleSource(
                 failureOf(stationResp, "校车站点列表")?.let { if (firstFailure == null) firstFailure = it }
                 continue
             }
-            val stations = (stationResp.json?.get("stationList") as? JsonArray) ?: continue
+            val stations = (stationResp.json?.get("stationList") as? JsonArray)
+                ?: return corrupt("校车站点列表缺失")
 
             for (stElem in stations) {
-                val stObj = runCatching { stElem.jsonObject }.getOrNull() ?: continue
-                val id = (stObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
-                val otherId = (stObj["otherId"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
-                val startStation = stObj.str("startStation").orEmpty()
-                val endStation = stObj.str("endStation").orEmpty()
+                val stObj = stElem as? JsonObject ?: return corrupt("校车站点记录不完整")
+                val startStation = stObj.str("startStation") ?: return corrupt("校车起点缺失")
+                val endStation = stObj.str("endStation") ?: return corrupt("校车终点缺失")
                 // 航空港-武侯 往返：站点名可能是「武侯校区 -> 南区校医院旁」或「航空港校区 -> 武侯校区」
                 val involvesWuhou = startStation.contains("武侯") || endStation.contains("武侯")
                 val involvesAirport = startStation.contains("航空港") || endStation.contains("航空港") ||
                     startStation.contains("南区") || endEndContainsAirport(endStation)
                 if (!involvesWuhou || !involvesAirport) continue
+                // Only expected routes need usable request IDs; other services are ignored.
+                val id = (stObj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                    ?: return corrupt("校车路线缺少标识")
+                val otherId = (stObj["otherId"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                    ?: return corrupt("校车返程路线缺少标识")
 
                 val forwardDir = if (startStation.contains("武侯")) {
                     BusDirection.WUHOU_TO_AIRPORT
@@ -157,17 +162,16 @@ class GatewayBusScheduleSource(
                 }
             }
         }
-        if (allRows.isEmpty()) {
-            // 有子请求失败时透传真实原因，不要用「没有数据」掩盖会话失效或网络错误。
-            firstFailure?.let { return it }
-            return BusFetch.NoData(ReadoutReason.NO_DATA)
-        }
+        // A partial successful schedule cannot establish that a failed direction
+        // has no buses. Keep a previous complete cache stale at the readout layer.
+        firstFailure?.let { return it }
+        if (allRows.isEmpty()) return BusFetch.NoData(ReadoutReason.NO_DATA)
         val deduped = allRows.distinctBy { Triple(it.direction, it.dayType, it.time) }
         return when (val parsed = BusScheduleParser.parse(deduped)) {
             is BusScheduleParse.Ok -> BusFetch.Ok(parsed.schedule)
             is BusScheduleParse.Malformed -> BusFetch.Failure(
                 ReadoutReason.CORRUPT,
-                parsed.problems.joinToString("; "),
+                "校车时刻数据格式异常",
             )
         }
     }
@@ -196,10 +200,10 @@ class GatewayBusScheduleSource(
             ),
         )
         if (timesResp !is SiteResponse.Ok) return failureOf(timesResp, "校车时刻")
-        val timesJson = timesResp.json ?: return null
-        val list = (timesJson["busTimeList"] as? JsonArray) ?: return null
+        val timesJson = timesResp.json ?: return corrupt("校车时刻载荷缺失")
+        val list = (timesJson["busTimeList"] as? JsonArray) ?: return corrupt("校车时刻列表缺失")
         for (item in list) {
-            val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
+            val obj = item as? JsonObject ?: return corrupt("班次记录格式异常")
             val rawTime = obj.str("startTime")
                 ?: obj.str("departureTime")
                 ?: obj.str("time")
@@ -207,8 +211,8 @@ class GatewayBusScheduleSource(
                 ?: obj.str("busTime")
                 ?: obj.str("fcTime")
                 ?: obj.str("sendTime")
-                ?: continue
-            val timeStr = normalizeBusTime(rawTime) ?: continue
+                ?: return corrupt("班次缺少发车时刻")
+            val timeStr = normalizeBusTime(rawTime) ?: return corrupt("班次时刻格式异常")
             out += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
         }
         return null
@@ -247,8 +251,10 @@ class GatewayBusScheduleSource(
         return "%02d:%02d".format(hour, minute)
     }
 
+    private fun corrupt(message: String): BusFetch.Failure = BusFetch.Failure(ReadoutReason.CORRUPT, message)
+
     internal fun parsePayload(payload: JsonObject?): BusFetch {
-        if (payload == null) return BusFetch.NoData(ReadoutReason.NO_DATA)
+        if (payload == null) return corrupt("校车时刻载荷缺失")
         val dataObj = payload["data"] as? JsonObject
         val items = (payload["data"] as? JsonArray)
             ?: (dataObj?.get("busTimeList") as? JsonArray)
@@ -257,18 +263,13 @@ class GatewayBusScheduleSource(
             ?: (payload["items"] as? JsonArray)
             ?: (dataObj?.get("list") as? JsonArray)
             ?: (dataObj?.get("items") as? JsonArray)
-            ?: return BusFetch.NoData(ReadoutReason.NO_DATA)
+            ?: return corrupt("校车时刻列表缺失")
 
         if (items.isEmpty()) return BusFetch.NoData(ReadoutReason.NO_DATA)
 
         val rows = mutableListOf<BusSourceDeparture>()
         for (elem in items) {
             val obj = runCatching { elem.jsonObject }.getOrNull() ?: continue
-            val timeStr = obj.str("startTime")
-                ?: obj.str("departureTime")
-                ?: obj.str("time")
-                ?: obj.str("fcsj")
-                ?: continue
             val dirRaw = obj.str("direction")
                 ?: obj.str("lineName")
                 ?: obj.str("routeName")
@@ -292,6 +293,11 @@ class GatewayBusScheduleSource(
                 dayRaw.contains("工作日") || dayRaw.contains("平时") -> BusDayType.WEEKDAY
                 else -> null
             } ?: continue
+            val timeStr = obj.str("startTime")
+                ?: obj.str("departureTime")
+                ?: obj.str("time")
+                ?: obj.str("fcsj")
+                ?: return corrupt("已识别路线的班次缺少发车时刻")
             rows += BusSourceDeparture(direction = direction, dayType = dayType, time = timeStr)
         }
 
@@ -306,7 +312,7 @@ class GatewayBusScheduleSource(
             is BusScheduleParse.Ok -> BusFetch.Ok(parsed.schedule)
             is BusScheduleParse.Malformed -> BusFetch.Failure(
                 ReadoutReason.CORRUPT,
-                parsed.problems.joinToString("; "),
+                "校车时刻数据格式异常",
             )
         }
     }

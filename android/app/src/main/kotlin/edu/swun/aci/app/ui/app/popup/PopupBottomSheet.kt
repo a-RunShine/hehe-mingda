@@ -1,5 +1,6 @@
 package edu.swun.aci.app.ui.app.popup
 
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -37,8 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -57,6 +60,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +76,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import edu.swun.aci.app.ui.app.AppColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -97,6 +102,7 @@ internal fun PopupBottomSheet(
     request: BottomSheetRequest,
     visible: Boolean,
     reducedMotion: Boolean,
+    isStillCurrent: () -> Boolean = { false },
     onDismiss: () -> Unit,
 ) {
     val motion = PopupMotionPolicy.resolve(request.motionInput(reducedMotion))
@@ -110,20 +116,41 @@ internal fun PopupBottomSheet(
     // 滚动位置或下拉位移带到下一张，否则新弹层会整体下沉错位。
     val scroll = remember(request.objectId) { ScrollState(0) }
     var pullPx by remember(request.objectId) { mutableFloatStateOf(0f) }
+    // Direct manipulation owns pullPx. Only an already released sheet owns tailPx.
+    var tailPx by remember(request.objectId) { mutableFloatStateOf(0f) }
+    var settleJob by remember(request.objectId) { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val latestReduced by rememberUpdatedState(reducedMotion)
     val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestIsCurrent by rememberUpdatedState(isStillCurrent)
     val density = LocalDensity.current
     val dismissPx = with(density) { PopupTokens.BottomSheetDismissDistance.toPx() }
     val flingPx = with(density) { PopupTokens.BottomSheetFlingVelocity.toPx() }
     val minimumDragPx = with(density) { PopupTokens.BottomSheetMinDragDistance.toPx() }
 
+    fun returnReleasedOffset() {
+        val released = tailPx
+        if (released <= 0f) return
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            animate(released, 0f, animationSpec = tween(PopupTokens.ExitMs, easing = easing)) { value, _ ->
+                tailPx = value
+            }
+        }
+    }
+
     LaunchedEffect(visible, reducedMotion) {
         val scrimTarget = if (visible) PopupTokens.ScrimAlpha else 0f
         val slideTarget = if (visible) 1f else 0f
         if (reducedMotion) {
+            settleJob?.cancel()
+            tailPx = 0f
             scrim.snapTo(scrimTarget)
             slide.snapTo(slideTarget)
         } else {
             val duration = if (visible) enterMs else exitMs
+            // A matching request may reopen before its dismissal animation has finished.
+            if (visible && pullPx == 0f) returnReleasedOffset()
             launch { scrim.animateTo(scrimTarget, tween(duration, easing = easing)) }
             slide.animateTo(slideTarget, tween(duration, easing = easing))
         }
@@ -134,14 +161,32 @@ internal fun PopupBottomSheet(
         runCatching { titleFocus.requestFocus() }
     }
 
-    val settle: (Float) -> Unit = { velocityY ->
-        if (PopupSheetDragPolicy.shouldDismiss(pullPx, dismissPx, velocityY, flingPx, minimumDragPx)) {
-            pullPx = 0f
-            latestDismiss()
-        } else {
-            pullPx = 0f
-        }
+    fun drag(delta: Float): Float {
+        val current = pullPx + tailPx
+        if (!PopupSheetDragPolicy.respondsToDrag(scroll.value <= 0, current, delta)) return 0f
+        settleJob?.cancel()
+        val next = (current + delta).coerceAtLeast(0f)
+        tailPx = 0f
+        pullPx = next
+        return next - current
     }
+
+    // Transfer the exact displayed offset on release, instead of jumping to rest before exit.
+    val settle: (Float) -> Boolean = { velocityY ->
+        val released = pullPx + tailPx
+        val dismiss = PopupSheetDragPolicy.shouldDismiss(released, dismissPx, velocityY, flingPx, minimumDragPx)
+        settleJob?.cancel()
+        pullPx = 0f
+        tailPx = if (latestReduced) 0f else released
+        if (dismiss) latestDismiss()
+        // The dismissal callback can synchronously reopen the same request.
+        // Visibility never changes in this case, so its effect cannot reset the offset.
+        val closed = dismiss && !latestIsCurrent()
+        if (!closed) returnReleasedOffset()
+        closed
+    }
+    val latestDrag by rememberUpdatedState<(Float) -> Float> { delta -> drag(delta) }
+    val latestSettle by rememberUpdatedState(settle)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -182,43 +227,28 @@ internal fun PopupBottomSheet(
             val pullConnection = remember(scroll, dismissPx, flingPx, minimumDragPx) {
                 object : NestedScrollConnection {
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        val dy = available.y
-                        if (!PopupSheetDragPolicy.respondsToDrag(scroll.value <= 0, pullPx, dy)) {
-                            return Offset.Zero
-                        }
-                        val next = (pullPx + dy).coerceAtLeast(0f)
-                        val consumed = next - pullPx
-                        pullPx = next
-                        return Offset(0f, consumed)
+                        if (source != NestedScrollSource.UserInput) return Offset.Zero
+                        return Offset(0f, latestDrag(available.y))
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        val shouldClose = PopupSheetDragPolicy.shouldDismiss(
-                            pullPx = pullPx,
-                            dismissThresholdPx = dismissPx,
-                            velocityY = available.y,
-                            flingThresholdPx = flingPx,
-                            minimumDragPx = minimumDragPx,
-                        )
-                        pullPx = 0f
-                        if (shouldClose) latestDismiss()
+                        if (pullPx <= 0f) return Velocity.Zero
+                        val shouldClose = latestSettle(available.y)
                         return if (shouldClose) available else Velocity.Zero
                     }
                 }
             }
 
-            val handleDrag = rememberDraggableState { delta ->
-                if (PopupSheetDragPolicy.respondsToDrag(scroll.value <= 0, pullPx, delta)) {
-                    pullPx = (pullPx + delta).coerceAtLeast(0f)
-                }
-            }
+            val handleDrag = rememberDraggableState { delta -> latestDrag(delta) }
 
             Box(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .heightIn(max = maxSheet)
-                    .graphicsLayer { translationY = (1f - slide.value) * size.height + pullPx }
+                    .graphicsLayer {
+                        translationY = PopupSheetDragPolicy.offset(size.height, slide.value, pullPx + tailPx)
+                    }
                     .nestedScroll(pullConnection)
                     // 面板自己吃掉点按：否则点在面板空白处会穿透到下层遮罩，把弹层关掉。
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }
@@ -244,7 +274,7 @@ internal fun PopupBottomSheet(
                             bottom = 20.dp,
                         ),
                 ) {
-                    SheetGrip(onDragState = handleDrag, onDragStopped = settle)
+                    SheetGrip(onDragState = handleDrag, onDragStopped = { latestSettle(it) })
                     SheetHeader(request = request, titleFocus = titleFocus)
                     if (request.contentFillsHeight) {
                         // 铺满模式：内容自己量有界高度（地图视图框依赖它），不套滚动。
@@ -291,6 +321,7 @@ private fun SheetGrip(
         Modifier
             .fillMaxWidth()
             .height(26.dp)
+            .testTag("popup-sheet-grip")
             .draggable(
                 orientation = Orientation.Vertical,
                 state = onDragState,

@@ -94,24 +94,36 @@ data class HomeHonesty(
 
     /** 今日课表为空时的两行文案；有课时为 null。 */
     val todayEmpty: HomeEmptyCopy?
-        get() = when (phase) {
-            HomeTodayPhase.NOT_SYNCED -> HomeEmptyCopy(
-                title = "还没有你的课表",
-                detail = "登录并同步后，这里就是今天的课。",
-            )
-            HomeTodayPhase.SYNCING -> HomeEmptyCopy(
-                title = "正在同步课表",
-                detail = "请稍后，同步完成后这里就是今天的课。",
-            )
-            HomeTodayPhase.SYNC_FAILED -> HomeEmptyCopy(
-                title = "上次同步失败",
-                detail = "没有拿到今天的课表，不代表今天没课。看上面的提示处理后再同步一次。",
-            )
-            HomeTodayPhase.NO_CLASS_TODAY -> HomeEmptyCopy(
-                title = "今天没课",
-                detail = "好好休息，或者去看看这周的课表。",
-            )
-            HomeTodayPhase.HAS_CLASS -> null
+        get() {
+            if (todayCourseCount > 0) return null
+            return when (phase) {
+                HomeTodayPhase.NOT_SYNCED -> HomeEmptyCopy(
+                    title = "还没有你的课表",
+                    detail = "登录并同步后，这里就是今天的课。",
+                )
+                HomeTodayPhase.SYNCING -> HomeEmptyCopy(
+                    title = "正在同步课表",
+                    detail = "请稍后，同步完成后这里就是今天的课。",
+                )
+                HomeTodayPhase.SYNC_FAILED -> HomeEmptyCopy(
+                    title = "上次同步失败",
+                    detail = "没有拿到今天的课表，不代表今天没课。看上面的提示处理后再同步一次。",
+                )
+                HomeTodayPhase.NO_CLASS_TODAY -> HomeEmptyCopy(
+                    title = "今天没课",
+                    detail = "好好休息，或者去看看这周的课表。",
+                )
+                HomeTodayPhase.HAS_CLASS -> null
+            }
+        }
+
+    /** Known rows remain visible during refresh/failure, with honest cache provenance. */
+    val todayCacheNotice: String?
+        get() = when {
+            todayCourseCount <= 0 -> null
+            syncing -> "正在更新 · 暂显示已保存课表"
+            syncFailure != null -> "同步失败 · 暂显示已保存课表"
+            else -> null
         }
 
     /** hero 大数字后面的那一小段后缀；有课时返回 null（由 hero 自己按倒计时写）。 */

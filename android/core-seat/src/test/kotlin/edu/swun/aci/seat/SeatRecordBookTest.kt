@@ -127,4 +127,12 @@ class SeatRecordBookTest {
         assertNull(row.date)
         assertFalse(row.isCheckedInStatus)
     }
+
+    @Test fun reusedSchoolIdWithDifferentIntervalCannotEraseTheLocalReceiptOrGrantQuota() {
+        val wrongSlot = row("same-id", 7).copy(startMinute = 720, endMinute = 840)
+        val original = local("same-id")
+        val book = SeatRecordBook.of(SeatReservationsResult.Success(day, listOf(wrongSlot)), mapOf(day to original))
+        assertEquals(original, book.localOn(day))
+        assertNull(book.remainingQuota(day))
+    }
 }

@@ -63,7 +63,7 @@ class CalendarScheduleAdapterTest {
 
     @Test
     fun weeksComeFromWeekResolver() {
-        val source = SemesterCalendarCourses(schedule)
+        val source = SemesterCalendarCourses(schedule, "2026-2027-1")
         val week3 = source.coursesOn(monday, 3)
         assertEquals(4, week3.size)
         assertTrue(week3.any { it.name == "高等数学" })
@@ -73,7 +73,7 @@ class CalendarScheduleAdapterTest {
 
     @Test
     fun oddWeekRuleApplies() {
-        val source = SemesterCalendarCourses(schedule)
+        val source = SemesterCalendarCourses(schedule, "2026-2027-1")
         val week4 = source.coursesOn(monday.plusWeeks(1), 4)
         assertTrue("单周课不应出现在第 4 周", week4.none { it.name == "线性代数" })
         assertTrue(week4.any { it.name == "高等数学" })
@@ -81,13 +81,13 @@ class CalendarScheduleAdapterTest {
 
     @Test
     fun weekdayFilter() {
-        val source = SemesterCalendarCourses(schedule)
+        val source = SemesterCalendarCourses(schedule, "2026-2027-1")
         assertTrue(source.coursesOn(monday.plusDays(1), 3).isEmpty())
     }
 
     @Test
     fun sortedBySectionWithScheduleCopy() {
-        val source = SemesterCalendarCourses(schedule)
+        val source = SemesterCalendarCourses(schedule, "2026-2027-1")
         val names = source.coursesOn(monday, 3).map { it.name }
         assertEquals(listOf("高等数学", "线性代数", "大学英语", "软件工程实训"), names)
 
@@ -99,7 +99,7 @@ class CalendarScheduleAdapterTest {
 
     @Test
     fun changeScheduleCountsToo() {
-        val source = SemesterCalendarCourses(schedule)
+        val source = SemesterCalendarCourses(schedule, "2026-2027-1")
         // 调课条目只在第 3 周出现；第 4 周不应再有它。
         assertTrue(source.coursesOn(monday, 3).any { it.name == "软件工程实训" })
         assertTrue(source.coursesOn(monday.plusWeeks(1), 4).none { it.name == "软件工程实训" })

@@ -77,23 +77,10 @@ private val PaycodeNoPadTextStyle = TextStyle(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 
-/**
- * 付款码背面展开期间的安全与生命周期护航：
- * - 开启 `FLAG_SECURE` 防截屏/录屏，屏幕亮度调至 1.0f；离开背面或页面立即恢复。
- * - 监听 `ON_PAUSE` / `ON_STOP` 暂停倒计时，`ON_RESUME` 检查是否 `<= 5s` 或已过期并刷新。
- * - 首次进入（`Idle`）或已过期（`Expired`）时自动触发刷新。
- */
+/** Keep the window protected until the last frame of the retiring payment surface has left. */
 @Composable
-internal fun EcardPaymentCodeSecurityEffect(
-    state: EcardPaymentCodeState,
-    onRefresh: () -> Unit,
-    onTick: () -> Unit,
-    onCheckResumeRefresh: () -> Unit,
-) {
+internal fun EcardPaymentCodeWindowProtection() {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var isForeground by remember { mutableStateOf(true) }
-
     DisposableEffect(context) {
         val window = context.findActivity()?.window
         val hadSecureFlag = window != null &&
@@ -119,7 +106,18 @@ internal fun EcardPaymentCodeSecurityEffect(
             }
         }
     }
+}
 
+/** Only the logically open payment session refreshes, ticks, and checks resume. */
+@Composable
+internal fun EcardPaymentCodeSessionEffect(
+    state: EcardPaymentCodeState,
+    onRefresh: () -> Unit,
+    onTick: () -> Unit,
+    onCheckResumeRefresh: () -> Unit,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isForeground by remember { mutableStateOf(true) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {

@@ -163,4 +163,15 @@ class HomeHonestyTest {
         assertEquals(HomeTodayPhase.SYNC_FAILED, h.phase)
         assertNotNull(h.failureBanner)
     }
+
+    @Test
+    fun cachedTodayRowsSurviveRefreshAndCarryProvenance() {
+        val h = state(syncing = true, semester = SemesterSchedule(), todayCourseCount = 2)
+        assertEquals(HomeTodayPhase.SYNCING, h.phase)
+        assertNull(h.todayEmpty)
+        assertEquals("正在更新 · 暂显示已保存课表", h.todayCacheNotice)
+        assertEquals("同步失败 · 暂显示已保存课表", h.copy(
+            syncing = false, syncFailure = LoginFailureKind.API_ERROR,
+        ).todayCacheNotice)
+    }
 }

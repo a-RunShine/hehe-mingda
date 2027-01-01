@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import java.util.concurrent.CountDownLatch
+import java.util.regex.Pattern
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.test.platform.app.InstrumentationRegistry
@@ -240,25 +241,27 @@ class VisualParityTest {
                 if (name == "building-location") {
                     assertBuildingLocation(device)
                 }
-                if (name == "home-warning-single" || name == "home-warning-multi") {
-                    assertWarningSlot(device, name)
-                }
                 if (name == "shell-home-warning") {
                     waitText(device, "待处理提醒 · 共 3 项")
                 }
-                if (name == "home-warning-single") {
-                    check(device.findObject(By.textContains("共 ")) == null) {
-                        "单条未匹配不该出现「共 N 项」"
+                if (name == "home-warning-single" || name == "home-warning-multi") {
+                    val slot = assertWarningSlot(device, name)
+                    if (name == "home-warning-single") {
+                        // 首页课表同时有「共 2 节」，它不属于这张警告槽。
+                        val count = Pattern.compile("(?s).*共\\s*[0-9]+\\s*项.*")
+                        check(findWarningCount(slot, count) == null) {
+                            "单条未匹配不该出现「共 N 项」"
+                        }
+                    } else {
+                        val count = Pattern.compile("(?s).*共\\s*3\\s*项.*")
+                        val multi = findWarningCount(slot, count)
+                            ?: error("多警告槽没有「共 3 项」")
+                        multi.click()
+                        device.wait(Until.findObject(By.textContains("待处理提醒")), 4_000)
+                            ?: error("没有弹出待处理清单")
+                        Thread.sleep(500)
+                        shot("home-warning-sheet")
                     }
-                }
-                if (name == "home-warning-multi") {
-                    val slot = device.findObject(By.textContains("共 3 项"))
-                        ?: error("多警告槽没有「共 3 项」")
-                    slot.click()
-                    device.wait(Until.findObject(By.textContains("待处理提醒")), 4_000)
-                        ?: error("没有弹出待处理清单")
-                    Thread.sleep(500)
-                    shot("home-warning-sheet")
                 }
             } finally {
                 close()
@@ -457,7 +460,7 @@ class VisualParityTest {
     /**
      * 右上角槽是固定 150×52 dp。文案节点可能只包住字，所以顺着父节点找这块槽。
      */
-    private fun assertWarningSlot(device: UiDevice, name: String) {
+    private fun assertWarningSlot(device: UiDevice, name: String): UiObject2 {
         val label = device.findObject(By.textContains("去处理"))
             ?: error("$name 找不到右上角警告槽")
         val density = target().resources.displayMetrics.density
@@ -478,6 +481,13 @@ class VisualParityTest {
         check(matched) {
             "$name 的警告槽不是 150×52dp（density=$density 期望 ${wantW}x${wantH}，实际 $seen）"
         }
+        return checkNotNull(node)
+    }
+
+    // Compose may merge the count into the warning slot itself or expose a child.
+    private fun findWarningCount(slot: UiObject2, pattern: Pattern): UiObject2? {
+        if (slot.text?.let { pattern.matcher(it).matches() } == true) return slot
+        return slot.findObject(By.text(pattern))
     }
 
     /** 真底栏的「我的」只出现在药丸上；页内标题不会写这三个字。 */

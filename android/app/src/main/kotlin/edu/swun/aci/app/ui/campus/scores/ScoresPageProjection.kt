@@ -18,6 +18,8 @@ import java.util.Locale
  * 不碰任何数字字段，也不回写 board。
  */
 enum class ScoresPhase {
+    LOADING,
+
     /** 已公布且有成绩，正常展示。 */
     CONTENT,
 
@@ -108,8 +110,32 @@ object ScoresPageProjector {
         terms: List<ScoreTerm>,
         selectedTermId: String,
         blurred: Boolean,
+        refreshing: Boolean = false,
     ): ScoresPageUi {
         val chips = terms.map { ScoresChip(it.id, it.name, it.id == selectedTermId) }
+        val board = when (readout) {
+            is Readout.Fresh -> readout.value
+            is Readout.Stale -> readout.value
+            else -> null
+        }
+        if (refreshing) {
+            // A cache miss or unpublished cache is not the result of the current request.
+            if (board == null || board.term.id != selectedTermId || board.publishedCourses.isEmpty()) {
+                return empty(
+                    chips, ScoresPhase.LOADING, "正在读取本学期成绩",
+                    "正在向教务查询，请稍候。", null, blurred,
+                )
+            }
+            return fromBoard(
+                board, chips, blurred, age = (readout as? Readout.Stale<ScoreBoard>)?.age,
+            ).copy(notice = "正在更新 · 暂显示已保存成绩", action = null)
+        }
+        if (board != null && board.term.id != selectedTermId) {
+            return empty(
+                chips, ScoresPhase.TRANSPORT_FAILED, "成绩结果与所选学期不一致",
+                "请重新查询当前学期。", ScoresAction(ScoresActionKind.RETRY, "重试"), blurred,
+            )
+        }
         return when (readout) {
             is Readout.Fresh -> fromBoard(readout.value, chips, blurred, age = null)
             is Readout.Stale -> fromBoard(readout.value, chips, blurred, age = readout.age)
@@ -183,11 +209,11 @@ object ScoresPageProjector {
             chips = chips,
             phase = if (stale) ScoresPhase.STALE_CONTENT else ScoresPhase.CONTENT,
             overview = ScoresOverview(
-                average = averageText(board.average ?: 0.0),
+                average = board.average?.let(::averageText) ?: "—",
                 credits = creditsNumber(board.totalCredits),
                 above90 = board.above90.toString(),
             ),
-            averageFraction = ((board.average ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat(),
+            averageFraction = board.average?.let { (it / 100.0).coerceIn(0.0, 1.0).toFloat() },
             rows = board.courses.map(::rowOf),
             emptyTitle = null,
             emptyBody = null,
@@ -203,7 +229,7 @@ object ScoresPageProjector {
         phase: ScoresPhase,
         title: String,
         body: String,
-        action: ScoresAction,
+        action: ScoresAction?,
         blurred: Boolean,
         notice: String? = null,
     ): ScoresPageUi = ScoresPageUi(

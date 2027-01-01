@@ -155,6 +155,26 @@ class ReflowMotionBehaviorTest {
         snapshot("reflow-reset")
     }
 
+    @Test fun firstMovingFrameIsGentleAndLiveDisableSettlesImmediately() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue("Measures nominal 1× frame timing",
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 1f)
+        show()
+        val base = top()
+        change(true)
+        val samples = mutableListOf(top() - base)
+        repeat(4) { samples += frame(16) - base }
+        val first = samples.firstOrNull { it > 1f }
+        assertNotNull("Expected visible motion within four frames: $samples", first)
+        assertTrue("An initial layout jump is not a smooth transition: $samples", first!! < range * .16f)
+        assertTrue("Must be in flight when disabling motion: $samples", samples.last() < range - 1f)
+        compose.runOnIdle { enabled.value = false }
+        assertEquals("Disabling cannot leave a clipped or delayed hit target", base + range, frame(16), 2f)
+        compose.onNodeWithTag("next-action").performTouchInput { click(center) }
+        compose.waitForIdle()
+        assertEquals(1, nextClicks)
+    }
+
     @Test fun explicitlyDisabledMotionSnapsInsteadOfAnimating() {
         show(motion = false)
         val base = top()
@@ -194,7 +214,7 @@ class LibraryReflowBehaviorTest {
         private val cancelled = ReservationSegment(now.toLocalDate(), room, "080", 630, 840,
             status = SegmentStatus.CANCELLED, reserveId = "motion-fixture-080")
         private val receipt = SeatTodayResult.Present(SeatLedgerRecord(now.toLocalDate(), room, "080",
-            StudyPeriod(630, 840), listOf(cancelled), status = SeatLedgerRunStatus.SUCCESS, updatedAt = now))
+            StudyPeriod(630, 840), listOf(cancelled), status = SeatLedgerRunStatus.SUCCESS, completed = true, updatedAt = now))
 
         override suspend fun loadTodayResult() = receipt
         override suspend fun loadReservationBook(today: LocalDate) = SeatRecordBook.of(

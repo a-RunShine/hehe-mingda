@@ -307,18 +307,23 @@ fun HeheArchPeek(
     val retract = remember { androidx.compose.animation.core.Animatable(0f) }
     val blink = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(refreshing, reducedMotion) {
-        if (refreshing) {
+        if (reducedMotion) {
+            // A cancelled completion blink must not leak into the next manual pull.
+            blink.snapTo(0f)
+            retract.snapTo(if (refreshing) 1f else 0f)
+        } else if (refreshing) {
             retract.snapTo(1f)
             blink.snapTo(0f)
         } else if (retract.value > 0f) {
-            if (!reducedMotion) {
-                blink.animateTo(1f, tween(durationMillis = 90))
-                blink.animateTo(0f, tween(durationMillis = 130))
-            }
-            retract.animateTo(0f, tween(durationMillis = if (reducedMotion) 0 else 180))
+            blink.animateTo(1f, tween(durationMillis = 90))
+            blink.animateTo(0f, tween(durationMillis = 130))
+            retract.animateTo(0f, tween(durationMillis = 180))
         }
     }
-    val peek = max(pullFraction.coerceIn(0f, 1f), retract.value)
+    val heldPeek = if (reducedMotion) {
+        if (refreshing) 1f else 0f
+    } else retract.value
+    val peek = max(pullFraction.coerceIn(0f, 1f), heldPeek)
     if (peek <= 0.01f) return
     val shift = if (refreshing && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "heheArchPeek")
@@ -336,7 +341,7 @@ fun HeheArchPeek(
         0f
     }
     val expression = when {
-        blink.value > 0.05f -> HeheExpression.BLINK
+        !reducedMotion && blink.value > 0.05f -> HeheExpression.BLINK
         shift < -0.15f -> HeheExpression.PEEK_LEFT
         shift > 0.15f -> HeheExpression.PEEK_RIGHT
         else -> HeheExpression.SMIRK

@@ -349,7 +349,11 @@ object CalendarPageProjector {
     }
 
     private fun emptyBody(detail: CalendarDayDetail): String = when (detail.status) {
-        CalendarDayStatus.TEACHING -> "当天没有安排课程"
+        CalendarDayStatus.TEACHING -> if (detail.coursesKnown) {
+            "当天没有安排课程"
+        } else {
+            "尚未取得当日课表"
+        }
         CalendarDayStatus.EXAM_WEEK -> "考试周，按考试安排走"
         CalendarDayStatus.HOLIDAY -> when (detail.holidayName) {
             "国庆", "元旦" -> "${detail.holidayName}假期，好好休息"

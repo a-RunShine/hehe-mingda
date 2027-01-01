@@ -1,12 +1,12 @@
 package edu.swun.aci.app.ui.app
 
+import android.content.Context
 import android.graphics.BitmapFactory
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,19 +41,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import edu.swun.aci.app.ui.app.motion.reflowSpec
+import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.app.popup.PopupEntry
@@ -64,9 +72,11 @@ import edu.swun.aci.signer.CampusMapPoint
 import edu.swun.aci.signer.MapViewport
 import edu.swun.aci.signer.SignCoordinates
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * 校园地图选点（#129：统一视口投影 + 楼栋标签选点）。
@@ -88,13 +98,32 @@ import kotlinx.coroutines.sync.withLock
  * 统一负责。地图要按自己的视图框绘制，所以请求带 `contentFillsHeight = true`：
  * 内容区拿到有界高度并铺满，不进入宿主的滚动容器，拖拽 / 缩放手势也不会被滚动层截走。
  */
-private val MAP_EASE = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
-
 /** 地图弹层的对象标识前缀；同一间教室复用同一个对象，排队时原地更新。 */
 private const val MAP_PICKER_OBJECT_PREFIX = "map-picker:"
 
 /** 同一间教室的地图请求对象标识稳定，换一间教室则是另一个对象（不会互相覆盖）。 */
 internal fun mapPickerObjectId(roomName: String): String = MAP_PICKER_OBJECT_PREFIX + roomName
+
+private sealed interface CampusMapImageState {
+    data object Loading : CampusMapImageState
+    data object Failed : CampusMapImageState
+    data class Ready(val image: ImageBitmap) : CampusMapImageState
+}
+
+/** Decode the large local bitmap off the UI thread. No network or coordinate query. */
+private suspend fun loadCampusMapImage(context: Context): ImageBitmap? = withContext(Dispatchers.IO) {
+    runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.assets.open("campus-map.jpg").use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4800) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.assets.open("campus-map.jpg").use {
+            BitmapFactory.decodeStream(it, null, options)?.asImageBitmap()
+        }
+    }.getOrNull()
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,22 +140,29 @@ fun CampusMapSheet(
     resolveBuildingSubmitCoords: (String) -> SignCoordinates? = { BuildingRegistry.match(it)?.coords() },
     /** 点确认后进入手动输入弹层，携带选中的楼栋名（#347）。 */
     onConfirmBuildingForInput: ((buildingName: String?) -> Unit)? = null,
+    /** Local image source; injected in fixtures so no map or account service is contacted. */
+    imageLoader: suspend (Context) -> ImageBitmap? = ::loadCampusMapImage,
 ) {
     val popups = LocalPopupController.current
     val copy = remember(roomName) { mapPickerCopy(roomName) }
-    val context = LocalContext.current
-    // 原图 5344×4080，全解码要 ~87MB：手机上必被 LMK 杀，按最长边降到 ~4800。
-    val bitmap = remember {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.assets.open("campus-map.jpg").use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            while (bounds.outWidth / sample > 4800) sample *= 2
-            val options = BitmapFactory.Options().apply { inSampleSize = sample }
-            context.assets.open("campus-map.jpg").use { BitmapFactory.decodeStream(it, null, options) }
-        }.getOrNull()
+    val context = LocalContext.current.applicationContext
+    var imageAttempt by remember(context, imageLoader) { mutableStateOf(0) }
+    var imageState by remember(context, imageLoader, imageAttempt) {
+        mutableStateOf<CampusMapImageState>(CampusMapImageState.Loading)
     }
-    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    LaunchedEffect(context, imageLoader, imageAttempt) {
+        val decoded = try {
+            imageLoader(context)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        imageState = decoded?.let { CampusMapImageState.Ready(it) } ?: CampusMapImageState.Failed
+    }
+    val image = (imageState as? CampusMapImageState.Ready)?.image
+    val imageLoading = imageState == CampusMapImageState.Loading
 
     val markers: List<CampusMapPoint> = remember { CampusMap.points }
 
@@ -141,56 +177,34 @@ fun CampusMapSheet(
         storedView?.let { CampusMap.mapPercentOf(it.latitude, it.longitude) }
             ?: matched?.let { CampusMap.mapPercentOf(it.submitLatitude, it.submitLongitude) }
     }
-    var selectedName by remember {
+    var selectedName by remember(roomName, initial, image != null) {
         mutableStateOf(
             storedView?.let { c -> CampusMap.nearestBuilding(c, 400.0)?.first?.name } ?: matched?.name,
         )
     }
-    var picked by remember {
+    var picked by remember(roomName, initial, image != null) {
         mutableStateOf(MapSheetGuard.initialPick(image != null, storedView ?: matched?.coords()))
     }
-    var labelVisible by remember { mutableStateOf(initial != null || matched != null) }
-
     val scope = rememberCoroutineScope()
-    val gestureGate = remember { Mutex() }
-    // 视角状态只有两个数：图上的百分比中心 + 缩放。与像素框解耦，
-    // 旋转屏幕、改弹层高度都不会让选中的楼跳走。
-    val centerX = remember { Animatable(startPercent?.first?.toFloat() ?: 74.865f) }
-    val centerY = remember { Animatable(startPercent?.second?.toFloat() ?: 47.065f) }
-    val zoom = remember {
-        Animatable(
-            (if (startPercent != null) {
-                MapViewport.PROTOTYPE_ZOOM_MAX
-            } else {
-                MapViewport.PROTOTYPE_ZOOM_MIN
-            }).toFloat(),
-        )
+    val reduced = rememberSystemReducedMotion()
+    val cameraSpec = reflowSpec<Float>(0.001f)
+    val camera = remember(roomName, initial) {
+        MapSheetCamera(CampusMapPose(
+            startPercent?.first?.toFloat() ?: 74.865f,
+            startPercent?.second?.toFloat() ?: 47.065f,
+            (if (startPercent != null) MapViewport.PROTOTYPE_ZOOM_MAX else MapViewport.PROTOTYPE_ZOOM_MIN).toFloat(),
+        ))
     }
+    DisposableEffect(camera) { onDispose { camera.cancel() } }
+    SideEffect { if (reduced) camera.settle() }
 
-    fun selectBuilding(point: CampusMapPoint, animate: Boolean) {
+    fun selectBuilding(point: CampusMapPoint) {
+        if (!MapSheetGuard.chipsEnabled(image != null)) return
         selectedName = point.name
         // #347：不再直接落盘 buildings.js 原始点，仅按当前提交点（覆盖 > 内置默认）预填展示。
         picked = resolveBuildingSubmitCoords(point.name)
-        labelVisible = false
-        val target = MapViewport.PROTOTYPE_ZOOM_MAX.toFloat()
-        if (!animate) {
-            scope.launch {
-                zoom.snapTo(MapViewport.PROTOTYPE_ZOOM_MIN.toFloat())
-                centerX.snapTo(point.xPercent.toFloat())
-                centerY.snapTo(point.yPercent.toFloat())
-                zoom.snapTo(target)
-                labelVisible = true
-            }
-            return
-        }
-        scope.launch {
-            // 原型 selectBuilding：先 360ms 缩到最远，再 820ms 平移 + 放大到该栋，最后气泡弹入。
-            zoom.animateTo(MapViewport.PROTOTYPE_ZOOM_MIN.toFloat(), tween(360, easing = MAP_EASE))
-            launch { centerX.animateTo(point.xPercent.toFloat(), tween(820, easing = MAP_EASE)) }
-            launch { centerY.animateTo(point.yPercent.toFloat(), tween(820, easing = MAP_EASE)) }
-            zoom.animateTo(target, tween(820, easing = MAP_EASE))
-            labelVisible = true
-        }
+        camera.locate(scope, CampusMapPose(point.xPercent.toFloat(), point.yPercent.toFloat(),
+            MapViewport.PROTOTYPE_ZOOM_MAX.toFloat()), immediate = reduced, spec = cameraSpec)
     }
 
     // 内容槽要在构造 request 的同时引用它（返回键 / 拖动关闭都交给同一个受控入口），
@@ -199,7 +213,7 @@ fun CampusMapSheet(
     request = BottomSheetRequest(
         objectId = mapPickerObjectId(roomName),
         title = copy.title,
-        subtitle = MapSheetGuard.headerHint(image != null, copy.hint),
+        subtitle = if (imageLoading) MapSheetGuard.LOADING_NOTICE else MapSheetGuard.headerHint(image != null, copy.hint),
         contentFillsHeight = true,
         entry = if (triggerFocus != null) PopupEntry.VISIBLE_TRIGGER else PopupEntry.PROGRAMMATIC,
         trigger = triggerFocus?.let { PopupTrigger(returnFocus = it) },
@@ -217,7 +231,7 @@ fun CampusMapSheet(
                     val on = point.name == selectedName
                     Box(
                         modifier = Modifier
-                            .height(28.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(
                                 when {
@@ -226,24 +240,22 @@ fun CampusMapSheet(
                                     else -> AppColors.MapChip
                                 },
                             )
-                            .then(
-                                if (MapSheetGuard.chipsEnabled(image != null)) {
-                                    Modifier.clickable { selectBuilding(point, animate = true) }
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            .clickable(
+                                enabled = MapSheetGuard.chipsEnabled(image != null),
+                                role = Role.Button,
+                            ) { selectBuilding(point) }
+                            .semantics { selected = on && image != null }
                             .padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             point.name,
                             color = when {
-                                image == null -> AppColors.Ink5
+                                image == null -> AppColors.Ink4
                                 on -> AppColors.OnPrimary
                                 else -> AppColors.Ink2
                             },
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     }
@@ -263,11 +275,7 @@ fun CampusMapSheet(
                     // 原型取景：世界图宽 = 框宽 × (1600/354)，两档缩放看到的范围与原型一致。
                     val base = MapViewport.prototype(boxW.toDouble(), boxH.toDouble())
                     if (base.drawnWidth <= 0.0 || base.drawnHeight <= 0.0) return@BoxWithConstraints
-                    val viewport = base.focusOn(
-                        centerX.value.toDouble(),
-                        centerY.value.toDouble(),
-                        zoom.value.toDouble(),
-                    )
+                    val viewport = camera.pose.viewport(base)
 
                     Box(
                         modifier = Modifier
@@ -275,44 +283,7 @@ fun CampusMapSheet(
                             // 底图缺失时手势全关：没有依据的坐标一个都不许产生。
                             .then(
                                 if (MapSheetGuard.gesturesEnabled(image != null)) {
-                                    Modifier.pointerInput(base.boxWidth, base.boxHeight) {
-                                        detectTransformGestures { centroid, gesturePan, gestureZoom, _ ->
-                                            scope.launch {
-                                                gestureGate.withLock {
-                                                    val current = base.focusOn(
-                                                        centerX.value.toDouble(),
-                                                        centerY.value.toDouble(),
-                                                        zoom.value.toDouble(),
-                                                    )
-                                                    val unclamped = current.scale * gestureZoom.toDouble()
-                                                    val clamped = unclamped.coerceIn(
-                                                        MapViewport.PROTOTYPE_ZOOM_MIN,
-                                                        MapViewport.PROTOTYPE_ZOOM_MAX,
-                                                    )
-                                                    val appliedZoom = if (current.scale <= 0.0) {
-                                                        1.0
-                                                    } else {
-                                                        clamped / current.scale
-                                                    }
-                                                    val next = current.transformBy(
-                                                        centroidX = centroid.x.toDouble(),
-                                                        centroidY = centroid.y.toDouble(),
-                                                        zoom = appliedZoom,
-                                                        panDX = gesturePan.x.toDouble(),
-                                                        panDY = gesturePan.y.toDouble(),
-                                                    )
-                                                    if (next.drawnWidth <= 0.0 || next.drawnHeight <= 0.0) return@withLock
-                                                    centerX.snapTo(
-                                                        ((boxW / 2.0 - next.offsetX) / next.drawnWidth * 100.0).toFloat(),
-                                                    )
-                                                    centerY.snapTo(
-                                                        ((boxH / 2.0 - next.offsetY) / next.drawnHeight * 100.0).toFloat(),
-                                                    )
-                                                    zoom.snapTo(next.scale.toFloat())
-                                                }
-                                            }
-                                        }
-                                    }
+                                    Modifier.mapSheetCameraGestures(camera, base)
                                 } else {
                                     Modifier
                                 },
@@ -336,7 +307,7 @@ fun CampusMapSheet(
                             }
                             // 22 个楼栋点：位置由 MapSheetGeometry 统一给出（内部只调 viewport.screenOf），
                             // 与底图同一个变换 —— 绘制侧不允许再算一套。
-                            for (marker in MapSheetGeometry.markers(viewport, markers, selectedName)) {
+                            for (marker in if (image != null) MapSheetGeometry.markers(viewport, markers, selectedName) else emptyList()) {
                                 drawCircle(
                                     color = if (marker.selected) markerSelected else markerRing,
                                     radius = marker.outerRadius,
@@ -350,8 +321,8 @@ fun CampusMapSheet(
                             }
                         }
 
-                        // 选中楼的黑色气泡（原型 `.blabel .bpop`）：位置同样只由 viewport 决定。
-                        if (image != null && labelVisible) {
+                        // 气泡跟当前选中的楼同步；中断镜头不会把名称藏到下一次选楼。
+                        if (image != null) {
                             val selectedPoint = markers.firstOrNull { it.name == selectedName }
                             if (selectedPoint != null) {
                                 val anchor = MapSheetGeometry.bubbleAnchor(viewport, selectedPoint)
@@ -401,7 +372,7 @@ fun CampusMapSheet(
 
                         if (image == null) {
                             Text(
-                                text = MapSheetGuard.LOAD_FAILURE_NOTICE,
+                                text = if (imageLoading) "底图读取中" else MapSheetGuard.LOAD_FAILURE_NOTICE,
                                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
                                 color = AppColors.Ink2,
                                 style = MaterialTheme.typography.bodySmall,
@@ -415,6 +386,8 @@ fun CampusMapSheet(
         actions = {
             MapSheetConfirmBar(
                 imageLoaded = image != null,
+                imageLoading = imageLoading,
+                onRetryImage = { imageAttempt++ },
                 picked = picked,
                 selectedName = selectedName,
                 onConfirm = { coords ->
@@ -435,10 +408,26 @@ fun CampusMapSheet(
     }
 }
 
+/** A finger takes the visual camera before touch slop, without consuming the map gesture. */
+internal fun Modifier.mapSheetCameraGestures(camera: MapSheetCamera, base: MapViewport): Modifier =
+    pointerInput(camera) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            camera.cancel()
+        }
+    }.pointerInput(camera, base.boxWidth, base.boxHeight) {
+        detectTransformGestures { centroid, gesturePan, gestureZoom, _ ->
+            camera.transform(base, centroid.x.toDouble(), centroid.y.toDouble(),
+                gesturePan.x.toDouble(), gesturePan.y.toDouble(), gestureZoom.toDouble())
+        }
+    }
+
 /** 固定在弹层底部的确认区：已选哪栋、可提交坐标，按钮不可用时给出原因。 */
 @Composable
 private fun MapSheetConfirmBar(
     imageLoaded: Boolean,
+    imageLoading: Boolean,
+    onRetryImage: () -> Unit,
     picked: SignCoordinates?,
     selectedName: String?,
     onConfirm: (SignCoordinates) -> Unit,
@@ -446,12 +435,12 @@ private fun MapSheetConfirmBar(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         val current = picked
-        val notice = MapSheetGuard.notice(imageLoaded, current != null)
+        val notice = if (imageLoading) "加载完成后才能选点。" else MapSheetGuard.notice(imageLoaded, current != null)
         if (current == null || !imageLoaded) {
             Text(
                 notice,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (!imageLoaded) AppColors.Bad else AppColors.Ink3,
+                color = if (!imageLoaded && !imageLoading) AppColors.Bad else AppColors.Ink3,
             )
         } else {
             val nearest = CampusMap.nearestBuilding(current)
@@ -471,43 +460,33 @@ private fun MapSheetConfirmBar(
             )
         }
                 Spacer(Modifier.height(10.dp))
-        if (onManualInput != null) {
+        if (onManualInput != null || (!imageLoaded && !imageLoading)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.End,
             ) {
-                Text(
-                    "手动输入坐标",
-                    color = AppColors.PrimaryInk,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onManualInput() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                if (!imageLoaded && !imageLoading) MapSheetTextAction("重试加载", onRetryImage)
+                if (onManualInput != null) MapSheetTextAction("手动输入坐标", onManualInput)
             }
         }
         val canConfirm = MapSheetGuard.confirmEnabled(imageLoaded, picked)
-        val confirmLabel = MapSheetGuard.confirmLabel(imageLoaded, picked != null)
+        val confirmLabel = when {
+            imageLoading -> "地图加载中"
+            !imageLoaded -> "地图不可用"
+            else -> MapSheetGuard.confirmLabel(imageLoaded, picked != null)
+        }
         val confirmInk = if (canConfirm) AppColors.OnPrimary else AppColors.Ink4
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (canConfirm) AppColors.MapConfirm else AppColors.MapConfirmDisabled)
-                .then(
-                    if (canConfirm) {
-                        Modifier.clickable {
-                            // 双重守卫：按钮看起来可点只是 UI 约定，无障碍/自动化仍能直接调 onClick。
-                            val safe = MapSheetGuard.screen(imageLoaded, picked) ?: return@clickable
-                            onConfirm(safe)
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
+                .clickable(enabled = canConfirm, role = Role.Button) {
+                    // 保持原来的运行时 guard；即使绕过 disabled，也拿不到缺图坐标。
+                    val safe = MapSheetGuard.screen(imageLoaded, picked) ?: return@clickable
+                    onConfirm(safe)
+                },
             contentAlignment = Alignment.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -535,5 +514,20 @@ private fun MapSheetConfirmBar(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun MapSheetTextAction(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = AppColors.PrimaryInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }

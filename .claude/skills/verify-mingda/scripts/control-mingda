@@ -212,6 +212,14 @@ def lock_screen_off(inst):
     shell(inst, "svc", "power", "stayon", "true")
 
 
+def emulator_args(avd, port, gpu=None):
+    args = [emulator_bin(), "-avd", avd, "-no-window", "-no-audio",
+            "-no-snapshot", "-no-boot-anim", "-port", str(port)]
+    if gpu is not None:
+        args.extend(["-gpu", gpu])
+    return args
+
+
 def cmd_launch(args) -> int:
     run_id = check_run_id(args.run_id)
     port = int(args.port or os.environ.get("VERIFY_MINGDA_PORT", DEFAULT_PORT))
@@ -233,7 +241,7 @@ def cmd_launch(args) -> int:
         return 1
 
     with log_path.open("a", encoding="utf-8") as log:
-        log.write("\n=== launch %s (avd=%s port=%d) ===\n" % (run_id, avd, port))
+        log.write("\n=== launch %s (avd=%s port=%d gpu=%s) ===\n" % (run_id, avd, port, args.gpu or "avd-default"))
         if not args.skip_build:
             env = dict(os.environ)
             java_home = env.get("JAVA_HOME", "")
@@ -272,17 +280,7 @@ def cmd_launch(args) -> int:
         emu_log = scratch / "emulator.log"
         with emu_log.open("w", encoding="utf-8") as emu_out:
             emulator = subprocess.Popen(
-                [
-                    emulator_bin(),
-                    "-avd",
-                    avd,
-                    "-no-window",
-                    "-no-audio",
-                    "-no-snapshot",
-                    "-no-boot-anim",
-                    "-port",
-                    str(port),
-                ],
+                emulator_args(avd, port, args.gpu),
                 stdout=emu_out,
                 stderr=subprocess.STDOUT,
                 env={**os.environ, "ANDROID_HOME": str(sdk_dir())},
@@ -293,6 +291,7 @@ def cmd_launch(args) -> int:
             "port": port,
             "serial": serial,
             "avd": avd,
+            "gpu_mode": args.gpu or "avd-default",
             "started_emulator": True,
             "emulator_pid": emulator.pid,
             "apk": str(APK),
@@ -734,6 +733,8 @@ def build_parser():
     p.add_argument("--run-id", required=True)
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--avd", default=None)
+    p.add_argument("--gpu", choices=["host"], default=None,
+                   help="request host graphics for this emulator launch only; otherwise use unchanged AVD defaults")
     p.add_argument("--skip-build", action="store_true")
     p.set_defaults(func=cmd_launch)
 

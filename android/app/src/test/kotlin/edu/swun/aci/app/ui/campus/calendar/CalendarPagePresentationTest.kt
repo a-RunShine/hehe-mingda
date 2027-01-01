@@ -235,6 +235,16 @@ class CalendarPagePresentationTest {
         assertEquals(CalendarDetailBody.Text("当天没有安排课程"), detail.body)
     }
 
+
+    @Test
+    fun unavailableTimetableDoesNotClaimNoClasses() {
+        val state = stateFor(selected = date("2027-02-22"), termId = spring.id)
+        val missing = CalendarBoardBuilder.build(CalendarFeed.Loaded(source, Duration.ZERO), state.toQuery())
+        val view = CalendarPageProjector.project(missing, state) as CalendarPageView.Content
+        assertEquals(CalendarDetailBody.Text("尚未取得当日课表"), view.detail.body)
+        assertEquals("去课表查看第 1 周", view.detail.goToSchedule)
+    }
+
     @Test
     fun outOfRangeMonthSaysOutOfRangeWithoutNegativeDays() {
         val state = stateFor(

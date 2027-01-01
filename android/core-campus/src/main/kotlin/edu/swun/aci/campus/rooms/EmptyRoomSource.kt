@@ -27,6 +27,9 @@ sealed interface EmptyRoomFetch {
 
     /** 网络或接口失败。 */
     data class TransportFailed(val detail: String = "") : EmptyRoomFetch
+
+    /** 响应字段、记录或者分页不完整，不能作为已确认空列表/数量。 */
+    data class Corrupt(val detail: String) : EmptyRoomFetch
 }
 
 /** 缓存键：按校区、日期、节次分开；换条件不串数据。 */

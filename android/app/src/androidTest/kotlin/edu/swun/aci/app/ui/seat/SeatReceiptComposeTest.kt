@@ -37,8 +37,13 @@ class SeatReceiptComposeTest {
                 status = status, failureReason = if (status == SegmentStatus.FAILED) "学校未接受该时段" else null)
         }
         val record = SeatLedgerRecord(date, room, "007", StudyPeriod(600, 600 + 60 * states.size),
-            segments, updatedAt = clock)
-        return bookingReceipt(ledger = SeatTodayResult.Present(record), now = clock)!!
+            segments, completed = true, updatedAt = clock)
+        val accepted = segments.filter { it.status == SegmentStatus.RESERVED }.map {
+            SeatReservationRecord(it.reserveId, it.seat, it.startMinute, it.endMinute, date,
+                SeatReservationRecord.STATUS_PENDING, it.room.id)
+        }
+        val book = SeatRecordBook.of(SeatReservationsResult.Success(date, accepted), emptyMap())
+        return bookingReceipt(ledger = SeatTodayResult.Present(record), now = clock, officialBook = book)!!
     }
     private fun show(ui: SeatBookingReceiptUi, onRefresh: (() -> Unit)? = null) {
         compose.setContent {

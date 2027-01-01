@@ -34,6 +34,14 @@ class HomeSeatEntryUiTest {
         compose.runOnIdle { assertEquals(1, opens) }
     }
 
+    @Test fun localOnlyHomeReceiptIsLabelledWithoutClaimingLiveSchoolStatus() {
+        val item = SeatHomeItem("测试阅览室", "007", "10:00–12:00", "待签到")
+        compose.setContent { HomeSeatEntry(listOf(SeatHomeSummary("今天 · 3月5日", listOf(item)))) {} }
+        compose.onNodeWithText("本机回执", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("10:00–12:00", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("已预约", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun unknownOnlyIsNotPresentedAsBookingOrTreatedAsEmpty() {
         compose.setContent { HomeSeatEntry(listOf(SeatHomeSummary("明天 · 3月6日", emptyList(), "预约结果待核对"))) {} }
         compose.onNodeWithText("预约结果待核对", useUnmergedTree = true).assertIsDisplayed()

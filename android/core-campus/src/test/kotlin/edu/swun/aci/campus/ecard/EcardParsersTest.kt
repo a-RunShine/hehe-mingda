@@ -115,6 +115,14 @@ class EcardParsersTest {
     }
 
     @Test
+    fun `bill parser rejects malformed rows rather than reporting false empty or partial success`() {
+        assertTrue(EcardBillParser.parse("""{"bill":[null]}""").isFailure)
+        assertTrue(EcardBillParser.parse("""{"bill":[{}]}""").isFailure)
+        assertTrue(EcardBillParser.parse("""{"bill":[{"consumeAmount":"bad"}]}""").isFailure)
+        assertTrue(EcardBillParser.parse("""{"bill":[{"consumeAmount":"12.34"},{"consumeAmount":"bad"}]}""").isFailure)
+    }
+
+    @Test
     fun `bill parser handles empty bill list and malformed json`() {
         val empty = EcardBillParser.parse("""{"bill": []}""")
         assertTrue(empty.isSuccess)

@@ -798,8 +798,15 @@ def unified_warning_problems(home: str, projector: str, main: str, app_root: str
     if not row:
         problems.append("找不到问候行：右上角警告槽没有落点")
     else:
-        if "weight(1f)" not in row or "maxLines = 2" not in row or "TextOverflow.Ellipsis" not in row:
+        title = _kotlin_fun_body(home_code, "private fun HomeGreetingTitle(")
+        if ("HomeGreetingTitle(state.greeting, displayName, greetingFocus, Modifier.weight(1f))" not in row
+                or "measuredGreeting + 168.dp > maxWidth" not in row or "compactLargeText" not in row or "if (stackWarning)" not in row):
             problems.append("问候语没有给固定警告槽留位置：长名字会把右上角挤出屏幕")
+        # 单行姓名/问候语与真实字号量测由 native geometry 测试验证；源码守门保留紧凑回退路径。
+        if (not title or "measure(fullGreeting" not in title or "maxLines = 1" not in title
+                or "softWrap = false" not in title or "if (!fits && displayName != null)" not in title
+                or "TextOverflow.Ellipsis" not in title):
+            problems.append("问候语缺少单行测量或完整姓名回退：姓名会被拆开")
         if "HomeWarningSlot(" not in row:
             problems.append("问候语右侧没有固定警告槽")
         if "HomeWarningSlotMode.SINGLE" not in row:
@@ -907,10 +914,25 @@ def test_守门能抓到警告槽尺寸被改掉():
 def test_守门能抓到问候语不再给警告槽留位置():
     home = read("ui/app/HomeScreen.kt")
     start, end = _fun_body_span(home, "private fun HomeGreetingRow(")
-    assert start >= 0 and "weight(1f)" in home[start:end], "坏样本没有改到任何字符"
-    drifted = home[:start] + home[start:end].replace("weight(1f)", "weight(0f)", 1) + home[end:]
+    anchor = "HomeGreetingTitle(state.greeting, displayName, greetingFocus, Modifier.weight(1f))"
+    assert start >= 0 and anchor in home[start:end], "坏样本没有改到任何字符"
+    drifted = home[:start] + home[start:end].replace(anchor, anchor.replace("weight(1f)", "weight(0f)"), 1) + home[end:]
     problems = unified_warning_problems(drifted, read("ui/app/HomeWarningProjector.kt"), read("MainActivity.kt"))
     assert any("挤出屏幕" in p for p in problems), problems
+
+
+def test_守门能抓到紧凑问候语不再换布局或者拆开姓名():
+    home = read("ui/app/HomeScreen.kt")
+    projector = read("ui/app/HomeWarningProjector.kt")
+    main = read("MainActivity.kt")
+    for original, changed, expected in (
+        ("if (stackWarning)", "if (false)", "挤出屏幕"),
+        ("if (!fits && displayName != null)", "if (false)", "姓名会被拆开"),
+    ):
+        drifted = home.replace(original, changed, 1)
+        assert drifted != home, "坏样本没有改到任何字符"
+        problems = unified_warning_problems(drifted, projector, main)
+        assert any(expected in problem for problem in problems), problems
 
 
 def test_守门能抓到单条警告丢掉处理路径():

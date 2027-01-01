@@ -576,31 +576,9 @@ class DefaultSeatAutomation(
             SeatLedgerLoad.Missing -> null
             is SeatLedgerLoad.Loaded -> load.record
         }
-        if (existing != null && existing.segments.any {
-                it.status == SegmentStatus.SUBMITTING || it.status == SegmentStatus.RESERVED_UNVERIFIED
-            }
-        ) {
-            return BookingRunOutcome.NeedsHuman("原预约结果仍待核验，请先在学习通确认；未提交新方案")
-        }
-        // A school security challenge is not a normal business rejection.
-        if (existing?.attempts?.any { it.outcome == SeatAttemptOutcome.RISK_BLOCKED } == true) {
-            return BookingRunOutcome.NeedsHuman("原预约需要安全验证，请先在学习通完成验证；未提交新方案")
-        }
-        val replaceUnbooked = existing != null &&
-            existing.segments.none { it.status == SegmentStatus.RESERVED || it.reserveId != null } &&
-            existing.attendance.isEmpty() &&
-            existing.attempts.none {
-                it.outcome == SeatAttemptOutcome.SUBMITTED ||
-                    it.outcome == SeatAttemptOutcome.TRANSPORT_FAILED ||
-                    it.outcome == SeatAttemptOutcome.VERIFIED_FOUND ||
-                    it.outcome == SeatAttemptOutcome.VERIFY_FAILED
-            }
-        // A completed ledger describes the day, not the user's next command.
-        // Do not resume any unfinished/unconfirmed submission as a side effect of adding a window.
-        if (existing != null && !replaceUnbooked && (!existing.completed ||
-                existing.pendingSegments.isNotEmpty() || existing.status == SeatLedgerRunStatus.NEEDS_HUMAN)) {
-            return BookingRunOutcome.NeedsHuman("已有未确认的预约，请先核实；未提交新时段")
-        }
+        val admission = existing?.manualBookingAdmission
+        admission?.blockReason?.let { return BookingRunOutcome.NeedsHuman(it) }
+        val replaceUnbooked = admission == SeatLedgerAdmission.REPLACE_UNBOOKED
         val book = bookingBook(date, existing)
         val quota = book.capacity(date)
         if (quota is SeatQuota.Unknown) return BookingRunOutcome.NeedsHuman("预约额度未核实：${quota.reason}")

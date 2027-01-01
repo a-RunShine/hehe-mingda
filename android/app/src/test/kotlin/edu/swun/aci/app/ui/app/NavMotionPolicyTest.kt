@@ -3,6 +3,7 @@ package edu.swun.aci.app.ui.app
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -230,5 +231,29 @@ class NavMotionPolicyTest {
         // 已经停在课表说明它已组合，不再重复预热；页签事实为空时不预热。
         assertFalse(shouldPreWarmSchedule(MainTab.SCHEDULE, ScheduleFirstEntryPreWarmDelayMs))
         assertFalse(shouldPreWarmSchedule(null, ScheduleFirstEntryPreWarmDelayMs))
+    }
+
+    @Test
+    fun `取消的拖动不能再改变新目标或在松手时发出选择`() {
+        for (instant in listOf(false, true)) {
+            val nav = PillNavState(0f)
+            nav.grab(0f)
+            nav.dragTo(0.4f, 4f)
+            if (instant) nav.jumpTo(2f) else nav.releaseTo(2f)
+            nav.step(1f / 60f)
+            val position = nav.v
+            val velocity = nav.vel
+            nav.dragTo(1.2f, -4f) // A late event from the original, now cancelled pointer.
+            assertEquals(position, nav.v, 0f)
+            assertEquals(velocity, nav.vel, 0f)
+            assertEquals(2f, nav.target, 0f)
+            assertNull(nav.finishDrag())
+            repeat(600) { nav.step(1f / 60f) }
+            assertEquals(2f, nav.v, 0.001f)
+            nav.grab(nav.v)
+            nav.dragTo(0.2f, -4f)
+            assertEquals(MainTab.HOME, nav.finishDrag())
+            assertNull("重复松手不能再发一次选择", nav.finishDrag())
+        }
     }
 }

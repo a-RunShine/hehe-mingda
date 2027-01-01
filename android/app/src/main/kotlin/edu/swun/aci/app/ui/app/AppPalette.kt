@@ -102,7 +102,9 @@ data class SurfacePalette(
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
+    /** 可读的辅助文字 / 日期 / 计数，在中性表面仍须达到 4.5:1。 */
     val ink4: Color,
+    /** 最弱装饰或不可用提示档，不用于解释当前业务状态的正文。 */
     val ink5: Color,
     // 主色族：交互、选中、链接、进度
     /** 主色填充：按钮底 / 大色块 / 选中态。 */
@@ -128,6 +130,7 @@ data class SurfacePalette(
     val navActive: Color,
     // 其它中性
     val cell: Color,
+    /** 可进入 / 可展开的非文字交互指示；在中性表面上至少 3:1。 */
     val chevron: Color,
     val iconChip: Color,
     /** 深色块（引导气泡等），不是主按钮。 */
@@ -434,6 +437,8 @@ data class ChartPalette(
 data class GlassPalette(
     /** 玻璃底板：自带 alpha，直接叠在页面底上。 */
     val barFill: Color,
+    /** 底栏文字和图标的局部衬底：中心使用完整 alpha，边缘才渐隐。 */
+    val dockTextScrim: Color,
     /** 玻璃描边。 */
     val barEdge: Color,
     /** 玻璃外投影（spot）；环境光用 Transparent。 */
@@ -487,7 +492,7 @@ object Palettes {
             ink = Color(0xFF101318),
             ink2 = Color(0xFF49515F),
             ink3 = Color(0xFF626C7C),
-            ink4 = Color(0xFF7D8798),
+            ink4 = Color(0xFF646D7D),
             ink5 = Color(0xFFA3ABBA),
             primary = Color(0xFFCD4843),
             primaryPressed = Color(0xFFC63E3B),
@@ -498,10 +503,10 @@ object Palettes {
             primarySoft50 = Color(0xFFE6A4A1),
             todayMark = Color(0xFFD95852),
             hero = Color(0xFFF7F5F3),
-            navIdle = Color(0xFF9AA3B2),
+            navIdle = Color(0xFF596372),
             navActive = Color(0xFFCD4843),
             cell = Color(0xFFF7F8FA),
-            chevron = Color(0xFFC4CAD5),
+            chevron = Color(0xFF7D8798),
             iconChip = Color(0xFFF2F4F7),
             darkSurface = Color(0xFF12161C),
             onDarkSurface = Color(0xFFFFFFFF),
@@ -555,6 +560,7 @@ object Palettes {
             glass = GlassPalette(
                 // 浅色保持 PR 前那套白玻璃：42% 底板 + 55% 描边 + 白高光。
                 barFill = Color(0x6BFFFFFF),
+                dockTextScrim = Color(0xEBFDFCFB),
                 barEdge = Color(0x8CFFFFFF),
                 barShadow = Color(0x1A0F1218),
                 barVeil = Color(0x24FFFFFF),
@@ -746,7 +752,7 @@ object Palettes {
             ink = Color(0xFFEFE7E6),
             ink2 = Color(0xFFB3A6A4),
             ink3 = Color(0xFF9A8D8B),
-            ink4 = Color(0xFF948785),
+            ink4 = Color(0xFF968A88),
             ink5 = Color(0xFF8F8280),
             primary = Color(0xFFCD4843),
             primaryPressed = Color(0xFFB33C38),
@@ -757,10 +763,10 @@ object Palettes {
             primarySoft50 = Color(0x99E47974),
             todayMark = Color(0xFFD95852),
             hero = Color(0xFF221D1D),
-            navIdle = Color(0xFF8F8280),
+            navIdle = Color(0xFFA79A98),
             navActive = Color(0xFFE47974),
             cell = Color(0xFF2A2323),
-            chevron = Color(0xFF6B605E),
+            chevron = Color(0xFF7C706E),
             iconChip = Color(0xFF2A2323),
             darkSurface = Color(0xFF2A2323),
             onDarkSurface = Color(0xFFFFFFFF),
@@ -822,6 +828,7 @@ object Palettes {
                 // 底板叠层约 4.82:1。若再叠那层 5% 纱（只在中段出现）约 4.24:1；契约按
                 // 底板建模，这一档作为已知边界记录在 #311 二轮评审。描边与高光只做一圈很淡的玻璃感。
                 barFill = Color(0xE6100E0F),
+                dockTextScrim = Color(0xE8100E0F),
                 barEdge = Color(0x3DFFFFFF),
                 barShadow = Color(0x4D000000),
                 barVeil = Color(0x0DFFFFFF),

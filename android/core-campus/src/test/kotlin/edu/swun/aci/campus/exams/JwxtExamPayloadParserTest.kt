@@ -11,6 +11,26 @@ import org.junit.jupiter.api.Test
 class JwxtExamPayloadParserTest {
 
     @Test
+    fun explicitEmptyArrayIsTheOnlyConfirmedEmptySchedule() {
+        val result = JwxtExamPayloadParser.parse("2026-2027-1", """{"items":[]}""")
+        assertEquals(ExamFetch.Ok(emptyList()), result)
+    }
+
+    @Test
+    fun nonEmptyButUnreadableExamRowsCannotClaimNoExams() {
+        for (row in listOf("null", "42", "{}", """{"kcmc":" "}""", """{"kcmc":{"label":"x"}}""")) {
+            val result = JwxtExamPayloadParser.parse("2026-2027-1", """{"items":[$row]}""")
+            assertTrue(result is ExamFetch.TransportFailed, "unreadable row must be retryable: $row → $result")
+        }
+    }
+
+    @Test
+    fun unreadableRowMustNotSilentlyDropOneExamFromAnApparentlyCompleteList() {
+        val result = JwxtExamPayloadParser.parse("2026-2027-1", """{"items":[{"kcmc":"高数"},{}]}""")
+        assertTrue(result is ExamFetch.TransportFailed, "mixed response cannot claim a complete schedule: $result")
+    }
+
+    @Test
     @DisplayName("正常解析正方 items 数组并去掉校区冗余后缀")
     fun parseNormalPayload() {
         val raw = """

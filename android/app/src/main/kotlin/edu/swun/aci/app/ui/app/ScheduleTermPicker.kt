@@ -93,7 +93,7 @@ private fun ScheduleTermPickerBody(
         )
     }
     val shown = choices.ifEmpty {
-        listOf(
+        if (activeTermId.isBlank()) emptyList() else listOf(
             ScheduleTermChoice(
                 id = activeTermId,
                 label = if (activeTermId.isBlank()) "本学期" else activeTermId,
@@ -101,7 +101,14 @@ private fun ScheduleTermPickerBody(
             ),
         )
     }
-    SubCard {
+    if (shown.isEmpty()) {
+        Text(
+            "暂未取得学期列表",
+            color = AppColors.Ink3,
+            fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        )
+    } else SubCard {
         shown.forEachIndexed { index, choice ->
             val isPreviewingThis = previewed == choice.id
             SubRow(
@@ -130,10 +137,11 @@ private fun ScheduleTermPickerBody(
     }
     Spacer(Modifier.height(12.dp))
     val refreshable = previewed ?: activeTermId
-    SubButton(
-        text = "刷新该学期课表",
-        primary = true,
-    ) {
-        if (refreshable.isNotBlank()) onRefresh()
+    if (refreshable.isNotBlank() && browsing !is BrowsingUiState.Loading) {
+        SubButton(
+            text = "刷新该学期课表",
+            primary = true,
+            onClick = onRefresh,
+        )
     }
 }

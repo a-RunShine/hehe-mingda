@@ -277,8 +277,11 @@ class DefaultSeatAutomation(
         }
     }
 
-    override suspend fun advanceAttendance(now: LocalDateTime): AttendanceRunOutcome =
-        OfficialSeatAttendance(readPort, ledger, ::notify).refresh(now)
+    override suspend fun advanceAttendance(now: LocalDateTime, resumeBlocked: Boolean): AttendanceRunOutcome =
+        OfficialSeatAttendance(readPort, ledger, ::notify, writePort).advance(now, resumeBlocked)
+
+    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget?): SeatManualCheckInOutcome =
+        OfficialSeatAttendance(readPort, ledger, ::notify, writePort).checkInNow(now, target)
 
     // ------------------------------------------------------------------
     // 查询与重试

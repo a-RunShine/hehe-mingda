@@ -150,6 +150,12 @@ interface SeatDesk {
 
     /** 用户回到官方页面之后只读核验，不从预约或设备时钟推断到场。 */
     suspend fun refreshOfficialAttendance(date: LocalDate) = Unit
+
+    /** 页面「立即签到」：只在窗口内且需要签到的连续组可用，与自动签到共用同一套逻辑与串行锁。 */
+    suspend fun checkInNow(
+        now: LocalDateTime = LocalDateTime.now(),
+        target: SeatCheckInTarget? = null,
+    ): SeatManualCheckInOutcome = SeatManualCheckInOutcome.Failed(null, null, null, "当前不支持立即签到")
 }
 
 /**
@@ -245,7 +251,20 @@ class DefaultSeatDesk(
     }
 
     override suspend fun refreshOfficialAttendance(date: LocalDate) {
-        OfficialSeatAttendance(readPort, ledger) { }.refresh(clock(), date)
+        OfficialSeatAttendance(readPort, ledger, notify = { }).refresh(clock(), date)
+    }
+
+    override suspend fun checkInNow(now: LocalDateTime, target: SeatCheckInTarget?): SeatManualCheckInOutcome {
+        val write = writePort ?: return SeatManualCheckInOutcome.Failed(null, null, null, "当前没有可用的签到通道")
+        val automation = DefaultSeatAutomation(
+            preferencesPort = preferencesPort,
+            readPort = readPort,
+            writePort = write,
+            ledgerPort = ledgerPort,
+            notifier = notifier,
+            clock = { clock() },
+        )
+        return automation.checkInNow(now, target)
     }
 
     override suspend fun previewPlan(date: LocalDate?): SeatPreviewResult {

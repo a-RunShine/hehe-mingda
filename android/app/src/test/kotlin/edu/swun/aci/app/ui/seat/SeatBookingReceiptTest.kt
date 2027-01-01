@@ -93,7 +93,7 @@ class SeatBookingReceiptTest {
         val early = bookingReceipt(ledger = stored, now = now, officialBook = fresh(p))!!
         val open = bookingReceipt(ledger = stored, now = now.withHour(10), officialBook = fresh(p))!!
         assertNotEquals(early.attendanceRows.single().title, open.attendanceRows.single().title)
-        assertTrue(early.attendanceRows.single().detail.contains("本机签到参考：09:40–10:20"))
+        assertTrue(early.attendanceRows.single().detail.contains("签到窗口：09:40–10:20"))
         val checked = SeatAttendanceRecord(date, p.seat, 600, 660, checkInStatus = CheckInStatus.CHECKED_IN)
         val confirmed = bookingReceipt(ledger = ledger(p, listOf(checked)), now = now,
             officialBook = fresh(official(p.segments.single(), SeatReservationRecord.STATUS_IN_USE)))!!
@@ -226,6 +226,34 @@ class SeatBookingReceiptTest {
         val row = immediate(p, ledger(p, listOf(checked))).attendanceRows.single()
         assertEquals("签到状态待核对", row.title)
         assertTrue(row.detail.contains("09:40–10:20"))
+    }
+    @Test fun manualCheckInIsOfferedOnlyInsideWindowAndNeverAfterCheckedIn() {
+        val p = plan(SegmentStatus.RESERVED)
+        val before = bookingReceipt(ledger = ledger(p), now = date.atTime(9, 30), officialBook = fresh(p))!!
+        assertFalse(before.attendanceRows.single().canCheckInNow)
+        assertNull(before.attendanceRows.single().checkInTarget)
+
+        val open = bookingReceipt(ledger = ledger(p), now = date.atTime(9, 45), officialBook = fresh(p))!!
+        assertTrue(open.attendanceRows.single().canCheckInNow)
+        assertEquals("签到窗口开放", open.attendanceRows.single().title)
+        assertEquals(SeatCheckInTarget(date, room.id, p.seat, 600, 660), open.attendanceRows.single().checkInTarget)
+
+        val checked = SeatAttendanceRecord(date, p.seat, 600, 660,
+            checkInStatus = CheckInStatus.CHECKED_IN, roomId = room.id)
+        val doneNow = date.atTime(9, 45)
+        val done = bookingReceipt(ledger = ledger(p, listOf(checked)),
+            attendance = SeatAttendanceStatus.Present(SeatAttendancePlanner.project(p.segments, listOf(checked), doneNow)),
+            now = doneNow, officialBook = fresh(p))!!
+        assertFalse(done.attendanceRows.single().canCheckInNow)
+
+        val blocked = SeatAttendanceRecord(date, p.seat, 600, 660,
+            checkInStatus = CheckInStatus.OFFICIAL_ACTION_REQUIRED, checkInDetail = "超星登录已过期，请重新登录后点「立即签到」",
+            roomId = room.id)
+        val blockedReceipt = bookingReceipt(ledger = ledger(p, listOf(blocked)),
+            attendance = SeatAttendanceStatus.Present(SeatAttendancePlanner.project(p.segments, listOf(blocked), doneNow)),
+            now = doneNow, officialBook = fresh(p))!!
+        assertTrue(blockedReceipt.attendanceRows.single().canCheckInNow)
+        assertTrue(blockedReceipt.attendanceRows.single().detail.contains("重新登录"))
     }
     @Test fun elapsedConfirmedReceiptIsHistoryNotAnActiveReservation() {
         val p = plan(SegmentStatus.RESERVED).copy(seat = "072", segments = listOf(

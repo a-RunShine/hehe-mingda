@@ -299,8 +299,9 @@ class SeatDeskTest {
         val view = present.groups.first()
         assertEquals("08:00–12:00", view.timeRangeText)
         assertEquals("待履约", view.statusLabel)
-        assertTrue(view.nextActionText!!.contains("本机签到提醒"))
+        assertTrue(view.nextActionText!!.contains("自动签到"))
         assertTrue(view.nextActionText!!.contains("07:40"))
+        assertFalse(view.canCheckInNow)
 
         ledger.writeRaw(date, "{broken")
         assertInstanceOf(SeatAttendanceStatus.Corrupt::class.java, d.loadAttendanceStatus())

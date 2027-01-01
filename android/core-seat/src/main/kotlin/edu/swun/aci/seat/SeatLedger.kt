@@ -193,6 +193,7 @@ internal object SeatLedgerCodec {
         val checkInRetryAt: String? = null,
         val checkOutRetryAt: String? = null,
         val checkInAlerted: Boolean = false,
+        val checkInMissedAlerted: Boolean = false,
         val checkOutAlerted: Boolean = false,
         val roomId: Int? = null,
     )
@@ -251,6 +252,7 @@ internal object SeatLedgerCodec {
                     checkInRetryAt = it.checkInRetryAt?.toString(),
                     checkOutRetryAt = it.checkOutRetryAt?.toString(),
                     checkInAlerted = it.checkInAlerted,
+                    checkInMissedAlerted = it.checkInMissedAlerted,
                     checkOutAlerted = it.checkOutAlerted,
                     roomId = it.roomId,
                 )
@@ -392,6 +394,7 @@ internal object SeatLedgerCodec {
                 checkInRetryAt = checkInRetryAt,
                 checkOutRetryAt = checkOutRetryAt,
                 checkInAlerted = item.checkInAlerted,
+                checkInMissedAlerted = item.checkInMissedAlerted,
                 checkOutAlerted = item.checkOutAlerted,
                 roomId = item.roomId,
             )

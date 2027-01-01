@@ -55,7 +55,16 @@ internal enum class ReceiptKind(val title: String, val tone: ReceiptTone, val bl
     QUERY_FAILED("未能完成查询", ReceiptTone.ERROR),
 }
 internal data class ReceiptSlot(val range: String, val label: String, val tone: ReceiptTone, val detail: String? = null)
-internal data class ReceiptAttendanceRow(val range: String, val title: String, val detail: String, val tone: ReceiptTone)
+internal data class ReceiptAttendanceRow(
+    val range: String,
+    val title: String,
+    val detail: String,
+    val tone: ReceiptTone,
+    /** 只有窗口内且仍需签到的连续组才有：页面据此显示「立即签到」。 */
+    val checkInTarget: SeatCheckInTarget? = null,
+) {
+    val canCheckInNow: Boolean get() = checkInTarget != null
+}
 internal data class SeatBookingReceiptUi(
     val kind: ReceiptKind,
     val date: LocalDate?,
@@ -275,7 +284,15 @@ internal fun bookingReceipt(
             val row = requireNotNull(proof.official)
             if (row.isCheckedInStatus) listOf(ReceiptAttendanceRow(proof.segment.timeRangeText, row.statusLabel,
                 "学习通本次返回的签到状态。", ReceiptTone.LIVE))
-            else SeatAttendancePlanner.project(listOf(proof.segment), emptyList(), now).map(::attendanceReceiptRow)
+            else {
+                val existing = (attendance as? SeatAttendanceStatus.Present)?.groups?.firstOrNull { view ->
+                    view.date == proof.segment.date && view.seat == proof.segment.seat &&
+                        (view.roomId == null || view.roomId == proof.segment.room.id) &&
+                        proof.segment.startMinute >= view.startMinute && proof.segment.endMinute <= view.endMinute
+                }
+                if (existing != null) listOf(attendanceReceiptRow(existing))
+                else SeatAttendancePlanner.project(listOf(proof.segment), emptyList(), now).map(::attendanceReceiptRow)
+            }
         }
         record != null && (historical || sameReservation || interruptedRecord != null) && evidence != null ->
             // Use only the matched receipt's segments, never the whole day for a fresh request.
@@ -299,6 +316,7 @@ internal fun bookingReceipt(
 
 // A separate, evidence-based status. Never use the booking receipt or an elapsed timer as proof of attendance.
 internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttendanceRow {
+    val detailFromLedger = view.detail?.takeIf { it.isNotBlank() }
     val (title, detail, tone) = when {
         view.checkOutStatus == CheckOutStatus.CHECKED_OUT ->
             Triple("预约已结束", "校方记录显示此时段已结束。", ReceiptTone.OK)
@@ -315,27 +333,33 @@ internal fun attendanceReceiptRow(view: SeatAttendanceGroupView): ReceiptAttenda
         view.checkInStatus == CheckInStatus.CHECKED_IN && view.checkOutStatus == CheckOutStatus.MISSED ->
             Triple("已签到 · 签退待核对", "签退参考时段已过，请核对学校记录。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.CHECKED_IN ->
-            Triple("已签到", "此时段已有签到记录。", ReceiptTone.OK)
+            Triple("已签到", detailFromLedger ?: "校方记录已确认签到。", ReceiptTone.OK)
         view.checkInStatus == CheckInStatus.CHECKED_IN_UNVERIFIED ->
-            Triple("签到待核验", "尚未确认签到成功，请核对学校记录。", ReceiptTone.NOTICE)
+            Triple("签到待核验", detailFromLedger ?: "签到请求已提交，尚未确认成功；窗口内继续核验，无需重复提交。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.CHECK_IN_FAILED ->
-            Triple("签到失败", "请核对学校记录；已到馆但无法办理时请联系馆员。", ReceiptTone.ERROR)
+            Triple("签到失败", detailFromLedger ?: "请核对学校记录；已到馆但无法办理时请联系馆员。", ReceiptTone.ERROR)
         view.checkInStatus == CheckInStatus.OFFICIAL_ACTION_REQUIRED ->
-            Triple("到馆后签到", "校方记录仍待履约。到馆后按现场提示签到；不去请尽早尝试正常取消；如被拒，请联系图书馆老师。", ReceiptTone.NOTICE)
+            Triple("待按校方提示", detailFromLedger ?: "校方记录仍待履约或需要你处理：请点「立即签到」重试，或打开学习通处理。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.STATUS_UNKNOWN ->
-            Triple("签到状态待核对", "尚未核实校方签到状态，请查看学习通，必要时联系馆员。", ReceiptTone.NOTICE)
+            Triple("签到状态待核对", detailFromLedger ?: "尚未核实校方签到状态，请查看学习通，必要时联系馆员。", ReceiptTone.NOTICE)
         view.checkInStatus == CheckInStatus.MISSED ->
-            Triple("签到状态待核对", "参考窗口已过，本机没有签到成功记录。请核对学习通。", ReceiptTone.NOTICE)
+            Triple("已错过签到", detailFromLedger ?: "签到窗口已过，本机没有签到成功记录。请核对学习通，可能违约。", ReceiptTone.ERROR)
         view.checkInStatus == CheckInStatus.WINDOW_OPEN ->
-            Triple("到馆后签到", "请到馆按现场提示签到；不去请尽早尝试正常取消；如被拒，请联系图书馆老师。", ReceiptTone.LIVE)
-        else -> Triple("等待签到", "尚未到签到参考窗口。到馆后按学校要求办理。", ReceiptTone.NEUTRAL)
+            Triple("签到窗口开放", "可点「立即签到」；应用也会在窗口内自动尝试。", ReceiptTone.LIVE)
+        else -> Triple("等待签到", "在签到窗口内会自动签到；窗口开放后也可以点「立即签到」。", ReceiptTone.NEUTRAL)
     }
     val window = when {
         view.checkOutStatus == CheckOutStatus.CHECKED_OUT -> null
         view.checkInStatus == CheckInStatus.CHECKED_IN -> referenceWindow(view, checkIn = false)
         else -> referenceWindow(view, checkIn = true)
     }
-    return ReceiptAttendanceRow(view.timeRangeText, title, listOfNotNull(window, detail).joinToString("。"), tone)
+    return ReceiptAttendanceRow(
+        range = view.timeRangeText,
+        title = title,
+        detail = listOfNotNull(window, detail).joinToString("。"),
+        tone = tone,
+        checkInTarget = view.checkInTarget(),
+    )
 }
 
 private val receiptTime = DateTimeFormatter.ofPattern("HH:mm")
@@ -348,7 +372,8 @@ private fun referenceWindow(view: SeatAttendanceGroupView, checkIn: Boolean): St
         val prefix = if (at.toLocalDate() == view.date) "" else "${at.monthValue}月${at.dayOfMonth}日 "
         return prefix + at.format(receiptTime)
     }
-    return "本机${if (checkIn) "签到" else "签退"}参考：${wallClock(window.startMinute)}–${wallClock(window.endMinute)}"
+    return if (checkIn) "签到窗口：${wallClock(window.startMinute)}–${wallClock(window.endMinute)}"
+    else "签退参考：${wallClock(window.startMinute)}–${wallClock(window.endMinute)}"
 }
 
 private val ReceiptTone.ink: Color get() = when (this) {
@@ -381,6 +406,9 @@ internal fun SeatBookingReceipt(
     onDismiss: (() -> Unit)? = null,
     refreshing: Boolean = false,
     initiallyCollapsed: Boolean = false,
+    onCheckIn: ((SeatCheckInTarget) -> Unit)? = null,
+    checkInSubmitting: SeatCheckInTarget? = null,
+    attendanceNotice: String? = null,
 ) {
     SeatReceiptResumeRefresh(onRefresh)
     val tone = receipt.kind.tone
@@ -443,16 +471,33 @@ internal fun SeatBookingReceipt(
                 Text("到馆与签到", Modifier.semantics { heading() }, color = AppColors.Ink2,
                     fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold)
                 receipt.attendanceRows.forEach { row ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(22.dp).background(row.tone.tint, CircleShape), contentAlignment = Alignment.Center) {
-                            LineSvgIcon(row.tone.icon, row.tone.ink, size = 14.dp)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(22.dp).background(row.tone.tint, CircleShape), contentAlignment = Alignment.Center) {
+                                LineSvgIcon(row.tone.icon, row.tone.ink, size = 14.dp)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(row.title, color = row.tone.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+                                val prefix = if (receipt.attendanceRows.size > 1) "${row.range} · " else ""
+                                Text(prefix + row.detail, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
                         }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(row.title, color = row.tone.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
-                            val prefix = if (receipt.attendanceRows.size > 1) "${row.range} · " else ""
-                            Text(prefix + row.detail, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                        val target = row.checkInTarget
+                        if (target != null && onCheckIn != null) {
+                            val busy = checkInSubmitting != null
+                            SeatAgendaAction(
+                                text = if (checkInSubmitting == target) "正在签到…" else "立即签到",
+                                icon = LineIcons.CLOCK,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy,
+                                onClick = { onCheckIn(target) },
+                            )
                         }
                     }
+                }
+                attendanceNotice?.takeIf(String::isNotBlank)?.let { message ->
+                    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
                 }
             }
             if (receipt.kind != ReceiptKind.SUBMITTING) {

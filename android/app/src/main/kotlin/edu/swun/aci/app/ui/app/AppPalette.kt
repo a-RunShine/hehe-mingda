@@ -80,6 +80,7 @@ data class SurfacePalette(
     // 面与线
     /** 页面底色。 */
     val page: Color,
+    val seatWorkspace: Color,
     /** 卡片面。 */
     val card: Color,
     /** 抬升面（弹层、选中容器之上再抬一层）。 */
@@ -480,6 +481,7 @@ object Palettes {
     val Light = AppPalette(
         surface = SurfacePalette(
             page = Color(0xFFFFFFFF),
+            seatWorkspace = Color(0xFFF5F6F8),
             card = Color(0xFFFFFFFF),
             raised = Color(0xFFFFFFFF),
             line = Color(0xFFE8EBF0),
@@ -739,6 +741,7 @@ object Palettes {
     val Dark = AppPalette(
         surface = SurfacePalette(
             page = Color(0xFF171314),
+            seatWorkspace = Color(0xFF171314),
             card = Color(0xFF221D1D),
             raised = Color(0xFF2A2323),
             line = Color(0xFF332B2B),

@@ -26,4 +26,17 @@ class SeatLinkedSlotsTest {
         assertNull(SeatLinkedSlots.select(630, 750, slots))
         assertEquals(MinuteRange(720, 780), SeatLinkedSlots.select(750, 720, slots))
     }
+    @Test fun publishedEmptyAgendaWindowDoesNotReopenTheWholeDay() {
+        assertTrue(SeatLinkedSlots.starts(0, emptyList()).isEmpty())
+        assertTrue(SeatLinkedSlots.starts(1350, null).isEmpty())
+        val remaining = SeatLinkedSlots.starts(1319, null)
+        assertEquals(listOf(1320), remaining)
+        assertNull(SeatLinkedSlots.select(1320, 1350, remaining))
+    }
+
+    @Test fun nonTileEndpointCannotSneakIntoAnOtherwiseValidRange() {
+        val allowed = SeatLinkedSlots.starts(0, null)
+        assertNull(SeatLinkedSlots.select(630, 650, allowed))
+        assertNull(SeatLinkedSlots.select(650, 630, allowed))
+    }
 }

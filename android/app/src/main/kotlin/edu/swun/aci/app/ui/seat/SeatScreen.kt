@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -160,7 +165,8 @@ internal fun SeatFinderContent(
 ) {
     val popups = LocalPopupController.current
     val scope = rememberCoroutineScope()
-    val nav = LocalSeatFinderNavigation.current ?: remember(initialReservations) { SeatFinderNavigation(initialReservations) }
+    val hostedNavigation = LocalSeatFinderNavigation.current
+    val nav = hostedNavigation ?: remember(initialReservations) { SeatFinderNavigation(initialReservations) }
     var panel by nav::panel
     val mapExpanded = nav.mapExpanded
 
@@ -753,11 +759,14 @@ internal fun SeatFinderContent(
     }
     val recordsVisible = panel == FinderPanel.RECEIPT
     val closeRecords by rememberUpdatedState(::closePanel)
-    SideEffect { nav.onRecordsBack = { closeRecords() } }
-    DisposableEffect(nav) { onDispose { nav.onRecordsBack = null } }
+    SideEffect {
+        nav.onRecordsBack = { closeRecords() }
+        nav.settingsAvailable = !submitting && !mapExpanded && panel == null
+    }
+    DisposableEffect(nav) { onDispose { nav.onRecordsBack = null; nav.settingsAvailable = false } }
     val finderPrimary = when (state) {
         FinderState.CONNECT -> "用校园账号连接图书馆"
-        FinderState.CHOSEN -> "预约此座"
+        FinderState.CHOSEN -> "预约 ${presented?.key?.seatNum.orEmpty()} 号座"
         FinderState.CLOSED -> "去明天选座"
         FinderState.BEFORE_OPEN -> "先选时段"
         FinderState.CHANGE -> "调整时段"
@@ -780,20 +789,28 @@ internal fun SeatFinderContent(
             else -> runTodayQuery()
         }
     }
+    fun updateAreas(next: Set<String>) {
+        if (next != todayAreaIds && manualReadReady()) {
+            manualQuery.clear()
+            todayAreaIds = next
+            notice = null
+        }
+    }
     val scroll = rememberScrollState()
     val planState = rememberSaveableStateHolder()
     // Initial reads and direct user scroll do not animate. Receipt changes retain their scroll anchor.
     val reflow = !scroll.isScrollInProgress
-    Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 14.dp)) {
-        if (!mapExpanded) SeatModeTabs(mode, onMode = { next ->
+    val pageInset = if (LocalConfiguration.current.screenWidthDp <= 365) 14.dp else 18.dp
+    Box(Modifier.fillMaxSize().background(AppColors.SeatWorkspace).navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().then(if (mapExpanded) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(Modifier.fillMaxWidth().background(AppColors.Card).padding(horizontal = 8.dp)) { SeatModeTabs(mode, onMode = { next ->
             if (recordsVisible) closePanel()
             goMode(next)
         }, onRecords = { if (!recordsVisible) openRecords() }, enabled = !submitting,
-            recordsSelected = recordsVisible)
-        if (!mapExpanded && recordsVisible) {
+            recordsSelected = recordsVisible) }
+        if (recordsVisible) {
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-                .padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("预约记录", color = AppColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                .padding(horizontal = pageInset, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (mode.isManual && recordsDate == finderDate && currentReceipt != null && currentReceipt.date == finderDate &&
                     (inactiveHistory != null || hasAgenda && currentReceipt.kind in setOf(ReceiptKind.CONFIRMED, ReceiptKind.PARTIAL))) {
                     var showLocal by remember { mutableStateOf(false) }
@@ -821,7 +838,9 @@ internal fun SeatFinderContent(
                 else -> null
             }
             val sameDay = recordsMode == mode && recordsDate == finderDate
-            SeatAdaptivePair(equalWidth = true,
+            Column(Modifier.fillMaxWidth().background(AppColors.Card)) {
+                Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+                Box(Modifier.fillMaxWidth().padding(horizontal = pageInset, vertical = 8.dp)) { SeatAdaptivePair(equalWidth = true,
                 leading = { m -> SeatAgendaAction("学习通办理", LineIcons.DOOR, m,
                     onClick = { schoolAppUnavailable = !onOpenSchoolApp() }) },
                 trailing = { m -> SeatAgendaAction(if (sameDay) access.add.label else "去订座", LineIcons.CAL, m,
@@ -829,19 +848,25 @@ internal fun SeatFinderContent(
                     onClick = {
                         closePanel()
                         if (sameDay) addSlot() else recordsMode?.let(::goMode)
-                    }) })
-        } else if (!mapExpanded && mode.isManual) {
-            // Persistent date indicator; it must not be recreated under the date-keyed result slot.
-            SeatDateTabs(mode, ::goMode, !submitting)
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
+                    }) }) } }
+        } else if (mode.isManual) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(horizontal = pageInset, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SeatManualFields(mode, ::goMode,
+                    from = SeatRules.formatMinute(if (useNow) alignStart(liveMinute) else todayStartMinute),
+                    until = SeatRules.formatMinute(todayEndMinute), selectedAreas = todayAreaIds,
+                    enabled = !submitting, onTime = { panel = FinderPanel.TIME },
+                    onAreas = ::updateAreas, showFilters = surface.primary == SeatPrimaryRegion.FINDER &&
+                        state in setOf(FinderState.READY, FinderState.LOOKING, FinderState.CHOSEN))
                 // A date owns a single card region. Never animate a new mode from the zero height
                 // of an unrelated slot: the heading and current action must exist on its first frame.
                 key(mode, finderDate) {
                     ReflowSlot(modifier = Modifier.fillMaxWidth(), enabled = reflow) {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (surface.summary != SeatSummaryRegion.NONE) {
-                                Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            ReflowSlot(visible = surface.summary != SeatSummaryRegion.NONE,
+                                modifier = Modifier.fillMaxWidth(), enabled = reflow) {
+                                Column(Modifier.fillMaxWidth().padding(bottom =
+                                    if (surface.primary != SeatPrimaryRegion.NONE) 12.dp else 0.dp)) {
                                     if (surface.summary == SeatSummaryRegion.AGENDA) {
                                         SeatDayAgenda(agenda, quota, access.add, isTomorrow = mode == SeatMode.MANUAL_TOMORROW,
                                             newReceipt = finalReceipt && agendaEvidence.ready &&
@@ -902,21 +927,7 @@ internal fun SeatFinderContent(
                                         SeatAgendaGateCard(agendaEvidence.phase, mode == SeatMode.MANUAL_TOMORROW,
                                             onRetry = ::retryAgenda, onConnect = ::openLogin)
                                     } else if (surface.primary == SeatPrimaryRegion.FINDER) {
-                                        @Composable fun FilterCard() {
-                                            SeatFilterCard(
-                                                from = SeatRules.formatMinute(if (useNow) alignStart(liveMinute) else todayStartMinute),
-                                                until = SeatRules.formatMinute(todayEndMinute), selectedAreas = todayAreaIds,
-                                                enabled = !submitting, onTime = { panel = FinderPanel.TIME },
-                                                onAreas = { next ->
-                                                    if (next != todayAreaIds && manualReadReady()) {
-                                                        manualQuery.clear()
-                                                        todayAreaIds = next
-                                                        notice = null
-                                                    }
-                                                })
-                                        }
                                         val showStatusFirst = state !in setOf(FinderState.READY, FinderState.LOOKING, FinderState.CHOSEN)
-                                        if (!showStatusFirst) FilterCard()
                                         TodayFinderTicket(
                                             state = state, candidate = presented,
                                             headline = when (state) {
@@ -941,11 +952,15 @@ internal fun SeatFinderContent(
                                             },
                                             choices = result?.let { it.full + it.partial }.orEmpty().filter { it.segments.isNotEmpty() },
                                             onSelect = { candidate -> manualQuery.choose(queryScope(clock()), candidate) },
-                                            onLocate = { presented?.let(::locate) },
+                                            onLocate = { if (presented != null) locate(presented) else { nav.openMap(); notice = null } },
                                             onOthers = if (todayOutcome != null && state !in setOf(FinderState.CONNECT, FinderState.LATER))
                                                 ({ panel = FinderPanel.RESULTS }) else null,
                                         )
-                                        if (showStatusFirst) FilterCard()
+                                        if (showStatusFirst) SeatFilterCard(
+                                            from = SeatRules.formatMinute(if (useNow) alignStart(liveMinute) else todayStartMinute),
+                                            until = SeatRules.formatMinute(todayEndMinute), selectedAreas = todayAreaIds,
+                                            enabled = !submitting, onTime = { panel = FinderPanel.TIME },
+                                            onAreas = ::updateAreas)
                                     }
                                 }
                             }
@@ -960,13 +975,13 @@ internal fun SeatFinderContent(
                         }
                         val mapArea = if (hasAgenda && !addingSlot) agenda.firstOrNull()?.roomId?.let(SeatAreas::byRoomIdOrNull)
                             ?: activeArea else activeArea
-                        MapPortal(mapArea) {
+                        if (surface.primary != SeatPrimaryRegion.FINDER) MapPortal(mapArea) {
                             activeAreaId = mapArea.id
                             nav.openMap(); notice = null
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            FinderLink("账户与设置") { panel = FinderPanel.SETTINGS }
+                            if (hostedNavigation == null) FinderLink("账户与设置") { panel = FinderPanel.SETTINGS }
                             if (surface.primary != SeatPrimaryRegion.FINDER && access.mayQuery && (!hasAgenda || addingSlot) &&
                                 (homeReceipt == null || receiptHidden || inactiveHistory != null) && state != FinderState.READY)
                                 FinderLink("改时段") { panel = FinderPanel.TIME }
@@ -976,10 +991,15 @@ internal fun SeatFinderContent(
                 Spacer(Modifier.height(8.dp))
             }
             if (surface.primary == SeatPrimaryRegion.FINDER) {
-                SeatFinderBottomAction(state, scopeLabel, finderPrimary,
-                    loaded && todayResult != null && !todayLoading, ::finderPrimaryAction)
+                Column(Modifier.fillMaxWidth().background(AppColors.Card)) {
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+                    Box(Modifier.fillMaxWidth().padding(horizontal = pageInset, vertical = 8.dp)) {
+                        SeatFinderBottomAction(state, scopeLabel, finderPrimary,
+                            loaded && todayResult != null && !todayLoading, ::finderPrimaryAction)
+                    }
+                }
             }
-        } else if (!mapExpanded) {
+        } else {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 planState.SaveableStateProvider("plan") {
                     TomorrowPlanExperience(now = liveNow, period = period, candidates = candidates,
@@ -990,19 +1010,41 @@ internal fun SeatFinderContent(
                         onRemove = { key -> updateCandidateList(candidates - key) }, onPreview = ::runReservationPreview,
                         onSetEnabled = { value -> persist(nextEnabled = value, syncSchedule = true) },
                         onConnect = ::openLogin, onRecheck = { sessionTick++ }, onSettings = { panel = FinderPanel.SETTINGS },
-                        notice = notice, onSearch = { panel = FinderPanel.SEARCH }, pendingChange = savePending > 0)
+                        notice = notice, onSearch = { panel = FinderPanel.SEARCH }, pendingChange = savePending > 0, pageInset = pageInset, showSettings = hostedNavigation == null)
                 }
             }
-        } else {
+        }
+    }
+    if (mapExpanded) {
+        Box(Modifier.matchParentSize().background(AppColors.Scrim)
+            .clickable { nav.backFromMap() }.clearAndSetSemantics {})
+        val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .fillMaxHeight(if (LocalConfiguration.current.screenHeightDp <= 650) .95f else .90f)
+            .clip(sheetShape).background(AppColors.Card)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .padding(horizontal = pageInset, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { panel = FinderPanel.AREA }
-                    .padding(vertical = 6.dp, horizontal = 4.dp)) {
-                    Text("当前地图 · ${activeArea.floor}", fontSize = 10.sp, color = AppColors.Ink3)
-                    Text("${activeArea.shortName}  ▾", color = AppColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("座位地图", Modifier.weight(1f), color = AppColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                    .semantics { contentDescription = "收起地图" }
+                    .clickable { nav.backFromMap() }, contentAlignment = Alignment.Center) {
+                    Text("×", fontSize = 26.sp, color = AppColors.Ink)
                 }
-                FinderLink("找座号") { panel = FinderPanel.SEARCH }
-                FinderLink("收起地图") { nav.backFromMap() }
             }
+            SeatMapToolbar(activeArea, searchText,
+                onNumberChange = { searchText = it.filter(Char::isDigit).take(3) },
+                onArea = { panel = FinderPanel.AREA },
+                onLocate = {
+                    val n = SeatNumbers.normalizeForOrNull(activeArea, searchText)
+                    if (n == null) notice = "该区没有这个座号，请重新输入"
+                    else {
+                        val k = SeatKey(activeArea.roomId, n); selectCandidate(k)
+                        manualQuery.choose(queryScope(clock()), result?.all?.firstOrNull { it.key == k })
+                        notice = "已定位 ${k.display}"
+                    }
+                })
+            Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp))
                 .background(AppColors.Card).border(1.dp, AppColors.Line, RoundedCornerShape(18.dp))) {
                 SeatMapView(
@@ -1038,7 +1080,9 @@ internal fun SeatFinderContent(
                     else if (agendaEvidence.phase != SeatAgendaPhase.CHECKING) FinderButton("重新核对") { retryAgenda() }
                 } else if (!unsafeToConfirm && candidate != null && candidate.segments.isNotEmpty() && result != null && result.remainingQuota > 0 && result.accountCheckIssue == null && validWindow && manualOpen) {
                     Text(candidate.key.display + " · " + candidate.timeRangeText, color = AppColors.Ink, fontSize = 13.sp)
-                    FinderButton("预约此座") { openReview(candidate) }
+                    SeatAdaptivePair(equalWidth = true,
+                        leading = { m -> SeatAgendaAction("在列表中查看", LineIcons.CHEVRON_LEFT, m) { nav.backFromMap() } },
+                        trailing = { m -> FinderButton("预约 ${candidate.key.seatNum} 号座", m) { openReview(candidate) } })
                 } else {
                     Text(notice ?: "点地图放大选座，或按座号查找。",
                         color = AppColors.Ink2, fontSize = 12.sp)
@@ -1051,7 +1095,7 @@ internal fun SeatFinderContent(
                 FinderButton("回到计划（${candidates.size} 席）") { nav.resetMap() }
             }
         }
-        Spacer(Modifier.height(8.dp))
+    }
     }
 
     fun submitCandidate(candidate: TodaySeatCandidate) {
@@ -1164,8 +1208,8 @@ internal fun SeatFinderContent(
         actions = when (sheet) {
             FinderPanel.TIME -> ({
                 val draft = timeDraft
-                FinderButton("应用时段", enabled = draft != null &&
-                    (!mode.isManual || draft.valid(finderMinute) && !draftConflicts)) { applyTime() }
+                SeatTimeFooter(draft, if (mode.isManual) finderMinute else 0, enabled = draft != null &&
+                    (!mode.isManual || draft.valid(finderMinute) && !draftConflicts), onApply = ::applyTime)
             })
             FinderPanel.REVIEW -> ({
                 val interactive = reviewActive()

@@ -646,11 +646,11 @@ READINESS_STAGES = {
 
 READINESS_ANCHORS = {
     "cold-existing":"今天的安排", "midnight-existing":"今天的安排",
-    "empty-incomplete":"预约记录尚未核实", "empty-ready":"优先推荐能连续学习的座位",
+    "empty-incomplete":"预约记录尚未核实", "empty-ready":"找五区推荐座位",
     "refresh-pending":"上次记录 · 待核对", "refresh-failed":"预约状态待核实，请核对后再添加。",
-    "session-expired":"先连接学校图书馆", "date-tomorrow-ready":"优先推荐能连续学习的座位",
+    "session-expired":"先连接学校图书馆", "date-tomorrow-ready":"找五区推荐座位",
     "history-exit-pending":"上次记录 · 待核对",
-    "history-exit-ready":"优先推荐能连续学习的座位",
+    "history-exit-ready":"找五区推荐座位",
 }
 
 

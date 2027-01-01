@@ -461,7 +461,7 @@ def _official_records_projection(sample: dict) -> list[str]:
     records = strip_comments(sample["ui_seat"].get(RECORDS_REL, ""))
     desk = strip_comments(sample["core"].get(DESK_REL, ""))
     receipt_page = re.search(
-        r"if \(!mapExpanded && recordsVisible\)\s*\{(?P<body>.*?)(?=\n\s*\} else if \(!mapExpanded && mode\.isManual\))",
+        r"if \(recordsVisible\)\s*\{(?P<body>.*?)(?=\n\s*\} else if \(mode\.isManual\))",
         screen, re.S,
     )
     if ("val recordsVisible = panel == FinderPanel.RECEIPT" not in screen or

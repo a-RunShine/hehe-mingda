@@ -3,6 +3,7 @@ package edu.swun.aci.app.ui.seat
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +25,7 @@ class TomorrowPlanExperienceTest {
     private val period = StudyPeriod(480, 960)
     private val toggles = mutableListOf<Boolean>()
     private var previewReads = 0
+    private var timeEdits = 0
     private var maps = 0
     private var logins = 0
     private var records = 0
@@ -38,7 +40,7 @@ class TomorrowPlanExperienceTest {
             ParityAppFrame { Box(Modifier.fillMaxSize().systemBarsPadding()) {
                 TomorrowPlanExperience(now=at, period=period, candidates=list, enabled=enabled, ready=true,
                     session=login, exactAlarmGranted=exact, preview=result, previewLoading=false,
-                    onEditTime={}, onPickSeats={maps++}, onLocate={located=it},
+                    onEditTime={timeEdits++}, onPickSeats={maps++}, onLocate={located=it},
                     onMove={from,to -> list=list.toMutableList().apply { add(to,removeAt(from)) }; result=null},
                     onRemove={list=list-it; result=null}, onSetEnabled={toggles += it; enabled=it}, onConnect={logins++},
                     onRecheck={}, onSettings={records++}, onPreview={
@@ -55,36 +57,37 @@ class TomorrowPlanExperienceTest {
     }
 
     private fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+    private fun tapFooter(text: String) = compose.onNodeWithText(text).assertIsDisplayed().performClick()
 
     @Test fun armRequiresExplicitConfirmationAndPauseDoesNotClaimCancellationOfExistingSeats() {
         show(exact = false)
         compose.onNodeWithText("未开启精确闹钟权限", substring=true).assertExists()
-        tap("每天 18:00 自动预约")
+        tap("每天 18:00")
         compose.onNodeWithText("开启每日自动预约？").assertIsDisplayed()
         compose.runOnIdle { assertTrue(toggles.isEmpty()) }
         compose.onNodeWithText("暂不开启").performClick()
         compose.waitForIdle()
-        tap("每天 18:00 自动预约")
+        tap("每天 18:00")
         compose.onNodeWithText("确认开启").performClick()
         compose.onNodeWithText("已开启 · 今天 18:00 尝试预约").assertExists()
         compose.runOnIdle { assertEquals(listOf(true),toggles) }
-        tap("每天 18:00 自动预约")
+        tap("每天 18:00")
         compose.runOnIdle { assertEquals(listOf(true,false),toggles); assertEquals(0,previewReads) }
     }
 
     @Test fun emptyDoesNotArmAndLateEveningExplainsTargetDate() {
         show(keys=emptyList(), at=clock.withHour(19))
         compose.onNodeWithText("后天 · 1月9日 周六").assertIsDisplayed()
-        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
-        tap("去地图选座")
+        compose.onNodeWithText("每天 18:00").assertIsNotEnabled()
+        tapFooter("去地图选座")
         compose.runOnIdle { assertEquals(1,maps); assertTrue(toggles.isEmpty()) }
     }
 
     @Test fun expiredSessionBlocksStartingButNotPausing() {
         show(login=SeatSessionState.EXPIRED, armed=true)
-        tap("连接校园账号")
-        tap("每天 18:00 自动预约")
-        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
+        tapFooter("连接校园账号")
+        tap("每天 18:00")
+        compose.onNodeWithText("每天 18:00").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(1,logins); assertEquals(listOf(false),toggles) }
     }
 
@@ -92,33 +95,46 @@ class TomorrowPlanExperienceTest {
         show(login=SeatSessionState.EXPIRED)
         compose.onNodeWithText("连接校园账号").assertExists()
         compose.onNodeWithText("预览可用时段").assertDoesNotExist()
-        compose.onNodeWithText("每天 18:00 自动预约").assertIsNotEnabled()
-        tap("连接校园账号")
+        compose.onNodeWithText("每天 18:00").assertIsNotEnabled()
+        tapFooter("连接校园账号")
         compose.runOnIdle { assertEquals(1,logins); assertEquals(0,previewReads); assertTrue(toggles.isEmpty()) }
     }
 
-    @Test fun managingVisibleBackupsDoesNotSubmitOrChangeThePlan() {
+    @Test fun rankActionsAndMapAddAreAvailableWithoutAnEditMode() {
         val third = SeatKey(SeatAreas.ALL.first().roomId, "002")
         show(keys=listOf(primary,backup,third))
-        compose.onNodeWithText(third.display).assertExists()
-        compose.onNodeWithText("去地图加座").assertDoesNotExist()
-        compose.onNodeWithText("备用 2").assertExists()
-        tap("管理座位")
-        compose.onNodeWithText(third.display).assertExists()
-        compose.onNodeWithText("去地图加座").assertExists()
-        tap("完成编辑")
-        compose.onNodeWithText(third.display).assertExists()
-        compose.runOnIdle { assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
+        compose.onNodeWithText("备用 2 · ${third.area.shortName}").assertExists()
+        compose.onNodeWithContentDescription("上移 ${primary.display}").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("下移 ${third.display}").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("移除 ${third.display}").performScrollTo().performClick()
+        compose.onNodeWithText("${third.seatNum} 号").assertDoesNotExist()
+        tap("添加座位")
+        compose.runOnIdle { assertEquals(1,maps); assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
+    }
+
+    @Test fun armedPlanCannotLoseItsLastSeat() {
+        show(keys=listOf(primary), armed=true)
+        compose.onNodeWithContentDescription("移除 ${primary.display}").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("上移 ${primary.display}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("下移 ${primary.display}").assertDoesNotExist()
+        tap("${primary.seatNum} 号")
+        compose.runOnIdle { assertEquals(primary,located); assertTrue(toggles.isEmpty()) }
+    }
+
+    @Test fun timeRangeOpensEditorWithoutArmingOrReadingAvailability() {
+        show()
+        compose.onNodeWithText("开始时间").assertExists()
+        compose.onNodeWithText("结束时间").assertExists()
+        tap("08:00")
+        compose.runOnIdle { assertEquals(1,timeEdits); assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
     }
 
     @Test fun mixedAreaRankingAndPreviewDoNotArmOrBook() {
         show()
-        tap("管理座位")
         compose.onNodeWithContentDescription("上移 ${backup.display}").performScrollTo().performClick()
-        tap("完成编辑")
-        tap(backup.display)
+        tap("${backup.seatNum} 号")
         compose.runOnIdle { assertEquals(backup,located) }
-        tap("预览可用时段")
+        tapFooter("预览可用时段")
         compose.onNodeWithText("只能覆盖部分时段").assertExists()
         compose.onNodeWithText("${backup.display} · 08:00–14:00 · 1 段").assertExists()
         compose.onNodeWithText("未覆盖 14:00–16:00",substring=true).assertExists()

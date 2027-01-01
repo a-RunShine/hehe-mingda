@@ -25,6 +25,7 @@ object AppColors {
 
     /** 页面底色。 */
     val Page: Color get() = p.surface.page
+    val SeatWorkspace: Color get() = p.surface.seatWorkspace
 
     /** 卡片面（白卡 / 深色抬升面）。 */
     val Card: Color get() = p.surface.card

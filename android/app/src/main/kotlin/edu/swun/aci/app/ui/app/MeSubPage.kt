@@ -51,6 +51,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.AppIdentity
 import edu.swun.aci.app.ui.seat.LocalSeatFinderNavigation
 import edu.swun.aci.app.ui.seat.SeatFinderNavigation
+import edu.swun.aci.app.ui.seat.FinderPanel
 import edu.swun.aci.app.ui.app.hehe.HeheAboutMascot
 import edu.swun.aci.app.ui.app.hehe.HeheWordmark
 import edu.swun.aci.app.ui.app.hehe.HeheWordmarkSlot
@@ -111,9 +115,21 @@ fun MeSubPage(
             val nav = LocalSeatFinderNavigation.current
                 ?: remember(sub) { SeatFinderNavigation(initialReservations = sub == MeSub.SEAT_RECEIPTS) }
             SecondaryTopBar(
-                title = if (nav.mapExpanded) "座位地图" else sub.title,
-                backLabel = if (nav.mapExpanded) nav.mapBackLabel else if (nav.handlesNestedBack) "订座" else backLabel,
+                title = sub.title,
+                backLabel = if (nav.mapExpanded) "返回" else if (nav.handlesNestedBack) "订座" else backLabel,
                 onBack = { if (!nav.backFromNested() && nav.panel == null) onBack() },
+                trailing = {
+                    if (!nav.mapExpanded && nav.panel != FinderPanel.RECEIPT) {
+                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                            .semantics { contentDescription = "账户与设置" }
+                            .clickable(enabled = nav.settingsAvailable, role = Role.Button) {
+                                if (nav.settingsAvailable && nav.panel == null) nav.panel = FinderPanel.SETTINGS
+                            },
+                            contentAlignment = Alignment.Center) {
+                            Text("⋮", color = AppColors.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
             )
             CompositionLocalProvider(LocalSeatFinderNavigation provides nav) {
                 Column(Modifier.fillMaxSize(), content = content)

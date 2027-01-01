@@ -22,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -33,8 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import edu.swun.aci.seat.SeatAreas
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -43,8 +43,8 @@ import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.app.ui.app.LineSvgIcon
 import edu.swun.aci.seat.SeatArea
+import edu.swun.aci.seat.SeatRules
 import edu.swun.aci.seat.TodaySeatCandidate
-import java.time.LocalDate
 import edu.swun.aci.app.ui.app.motion.rememberSystemReducedMotion
 import edu.swun.aci.app.ui.app.motion.reflowSpec
 
@@ -53,7 +53,7 @@ internal fun SeatModeTabs(mode: SeatMode, onMode: (SeatMode) -> Unit, onRecords:
     enabled: Boolean = true, recordsSelected: Boolean = false) {
     val choices = listOf("订座", "我的预约", "自动预约")
     val selected = if (recordsSelected) 1 else if (mode.isManual) 0 else 2
-    SeatUnderlineTabs(choices, selected, enabled, shortLine = false) { index ->
+    SeatUnderlineTabs(choices, selected, enabled, shortLine = false, tagPrefix = "seat-tab") { index ->
         when (index) {
             0 -> onMode(if (mode.isManual) mode else SeatMode.TODAY)
             1 -> onRecords()
@@ -64,32 +64,37 @@ internal fun SeatModeTabs(mode: SeatMode, onMode: (SeatMode) -> Unit, onRecords:
 
 @Composable
 internal fun SeatDateTabs(mode: SeatMode, onMode: (SeatMode) -> Unit, enabled: Boolean = true) {
-    SeatUnderlineTabs(listOf(SeatMode.TODAY.label, SeatMode.MANUAL_TOMORROW.label),
-        if (mode == SeatMode.MANUAL_TOMORROW) 1 else 0, enabled, shortLine = true) {
+    SeatUnderlineTabs(listOf("今天", "明天"),
+        if (mode == SeatMode.MANUAL_TOMORROW) 1 else 0, enabled, shortLine = true, tagPrefix = "seat-find-date") {
         onMode(if (it == 0) SeatMode.TODAY else SeatMode.MANUAL_TOMORROW)
     }
 }
 
 /** Immediate accessibility selection; only the underline travels using the shared motion policy. */
 @Composable
-private fun SeatUnderlineTabs(labels: List<String>, selected: Int, enabled: Boolean,
-    shortLine: Boolean, onSelect: (Int) -> Unit) {
+internal fun SeatUnderlineTabs(labels: List<String>, selected: Int, enabled: Boolean,
+    shortLine: Boolean, tagPrefix: String? = null, onSelect: (Int) -> Unit) {
+    require(labels.isNotEmpty())
     val reduced = rememberSystemReducedMotion()
-    val position = if (reduced) null else animateFloatAsState(selected.toFloat(),
+    val position = if (reduced || selected !in labels.indices) null else animateFloatAsState(selected.toFloat(),
         animationSpec = reflowSpec<Float>(0.001f), label = "seatTabUnderline")
     val ink = if (shortLine) AppColors.PrimaryInk else AppColors.Ink
-    BoxWithConstraints(Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(12.dp))) {
+    val underline = if (shortLine) AppColors.Primary else AppColors.Ink
+    BoxWithConstraints(Modifier.fillMaxWidth().background(AppColors.Card)) {
         val measurer = rememberTextMeasurer()
-        val textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        val textStyle = LocalTextStyle.current.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
         val density = LocalDensity.current
         val required = with(density) {
             maxOf(48.dp, labels.maxOf { measurer.measure(it, textStyle, softWrap = false).size.width }.toDp() + 8.dp)
         }
         @Composable fun Choice(index: Int, modifier: Modifier) {
-            Box(modifier.selectable(selected = index == selected, enabled = enabled, role = Role.Tab) {
+            val suffix = if (shortLine) listOf("today", "tomorrow").getOrNull(index)
+                else listOf("find", "records", "auto").getOrNull(index)
+            val tag = if (tagPrefix != null) Modifier.testTag("$tagPrefix-${suffix ?: index}") else Modifier
+            Box(modifier.then(tag).selectable(selected = index == selected, enabled = enabled, role = Role.Tab) {
                 onSelect(index)
             }.heightIn(min = 48.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                Text(labels[index], fontSize = 14.sp, color = if (!enabled) AppColors.Ink3 else
+                Text(labels[index], fontSize = 16.sp, color = if (!enabled) AppColors.Ink3 else
                     if (index == selected) ink else AppColors.Ink2,
                     fontWeight = if (index == selected) FontWeight.Bold else FontWeight.Medium)
             }
@@ -98,19 +103,20 @@ private fun SeatUnderlineTabs(labels: List<String>, selected: Int, enabled: Bool
             Column(Modifier.fillMaxWidth().selectableGroup()) {
                 labels.indices.forEach { index ->
                     Choice(index, Modifier.fillMaxWidth().drawBehind {
-                        if (index == selected) drawRect(ink, Offset(0f, size.height - 3.dp.toPx()),
+                        if (index == selected) drawRect(underline, Offset(0f, size.height - 3.dp.toPx()),
                             Size(size.width, 3.dp.toPx()))
                     })
                 }
             }
         } else Box(Modifier.fillMaxWidth()) {
             Spacer(Modifier.matchParentSize().drawBehind {
+                if (selected !in labels.indices) return@drawBehind
                 val cell = size.width / labels.size
                 val leading = cell * (position?.value ?: selected.toFloat()).coerceIn(0f, labels.lastIndex.toFloat())
                 val left = if (layoutDirection == LayoutDirection.Rtl) size.width - cell - leading else leading
                 val lineWidth = if (shortLine) minOf(28.dp.toPx(), cell) else cell
-                drawRoundRect(ink, Offset(left + (cell - lineWidth) / 2f, size.height - 3.dp.toPx()),
-                    Size(lineWidth, 3.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+                drawRoundRect(underline, Offset(left + (cell - lineWidth) / 2f, size.height - 3.dp.toPx()),
+                    Size(lineWidth, 3.dp.toPx()), CornerRadius(if (shortLine) 1.5.dp.toPx() else 0f))
             })
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 labels.indices.forEach { Choice(it, Modifier.weight(1f)) }
@@ -120,65 +126,137 @@ private fun SeatUnderlineTabs(labels: List<String>, selected: Int, enabled: Bool
 }
 
 @Composable
+internal fun SeatManualFields(
+    mode: SeatMode, onMode: (SeatMode) -> Unit, from: String, until: String,
+    selectedAreas: Set<String>, enabled: Boolean, onTime: () -> Unit, onAreas: (Set<String>) -> Unit,
+    showFilters: Boolean = true,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)) {
+        SeatDateTabs(mode, onMode, enabled)
+        if (showFilters) {
+            FieldRule()
+            SeatFilterCard(from, until, selectedAreas, enabled, onTime, onAreas)
+        }
+    }
+}
+
+@Composable
+private fun FieldRule() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+
+private val areaLabels = mapOf(
+    "north-1f-zhulao" to "北馆 1F\n铸牢",
+    "south-2f-b" to "南馆\n2F-B",
+    "south-2f-a" to "南馆\n2F-A",
+    "north-2f-arc" to "北馆 2F\n圆弧",
+    "corridor-2f" to "2F\n连廊区",
+)
+private val allAreas = SeatAreas.ALL.map { it.id }.toSet()
+private val displayedAreas = areaLabels.keys.map(SeatAreas::require)
+
+@Composable
 internal fun SeatFilterCard(from: String, until: String, selectedAreas: Set<String>,
     enabled: Boolean, onTime: () -> Unit, onAreas: (Set<String>) -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    val all = SeatAreas.ALL.map { it.id }.toSet()
-    Column(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
-        .padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppColors.Raised)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTime).heightIn(min = 66.dp)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("开始时间", fontSize = 12.sp, color = AppColors.Ink2)
-                Text(from, fontSize = if (LocalDensity.current.fontScale > 1.3f) 20.sp else 26.sp, color = AppColors.Ink, fontWeight = FontWeight.Bold)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 18.dp)
-                Text("改时段", fontSize = 11.sp, color = AppColors.PrimaryInk)
-            }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("结束时间", fontSize = 12.sp, color = AppColors.Ink2)
-                Text(until, fontSize = if (LocalDensity.current.fontScale > 1.3f) 20.sp else 26.sp, color = AppColors.Ink, fontWeight = FontWeight.Bold)
+    val compact = LocalConfiguration.current.screenWidthDp <= 365
+    Column(Modifier.fillMaxWidth().background(AppColors.Card).padding(horizontal = if (compact) 12.dp else 16.dp)) {
+        Spacer(Modifier.height(12.dp))
+        SeatTimeField(from, until, enabled, onTime)
+        Spacer(Modifier.height(12.dp))
+        FieldRule()
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            LineSvgIcon(LineIcons.PIN, AppColors.Ink2, size = 15.dp)
+            Text("区域", Modifier.weight(1f).padding(start = 8.dp), color = AppColors.Ink2, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold)
+            Box(Modifier.clickable(enabled, role = Role.Button) { onAreas(allAreas) }
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                Text("全选", color = if (selectedAreas.containsAll(allAreas)) AppColors.PrimaryInk else AppColors.Ink2,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LineSvgIcon(LineIcons.PIN, AppColors.Ink2, size = 16.dp)
-            Text("区域", Modifier.weight(1f).padding(start = 6.dp), color = AppColors.Ink2, fontSize = 13.sp)
-            FinderLink("全选", enabled = enabled) { onAreas(all) }
+        AreaChoices(selectedAreas, enabled, compact, onAreas)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun SeatTimeField(from: String, until: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    val valueSize = if (LocalConfiguration.current.screenWidthDp <= 365) 24.sp else 26.sp
+    val valueStyle = LocalTextStyle.current.copy(fontSize = valueSize, lineHeight = valueSize * 1.15f,
+        fontWeight = FontWeight.SemiBold, color = AppColors.Ink)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val valueWidth = with(density) {
+        maxOf(measurer.measure(from, valueStyle, softWrap = false).size.width,
+            measurer.measure(until, valueStyle, softWrap = false).size.width).toDp()
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(shape).background(AppColors.Cell).border(1.dp, AppColors.Line, shape)
+        .testTag("seat-manual-time-field").semantics { contentDescription = "选择时段，$from 到 $until" }
+        .clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 70.dp)
+        .padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        @Composable fun Label(text: String, modifier: Modifier) {
+            Text(text, modifier, textAlign = TextAlign.Center, fontSize = 14.sp, color = AppColors.Ink2)
         }
-        val displayOrder = listOf("north-1f-zhulao", "south-2f-b", "south-2f-a", "north-2f-arc", "corridor-2f")
-        val areas = SeatAreas.ALL.sortedBy { displayOrder.indexOf(it.id).let { rank -> if (rank < 0) Int.MAX_VALUE else rank } }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = if (maxWidth >= 250.dp && LocalDensity.current.fontScale <= 1.15f) 5 else 2
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                areas.chunked(columns).forEach { group ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        group.forEach { area ->
-                            val selected = area.id in selectedAreas
-                            val tile = RoundedCornerShape(9.dp)
-                            Box(Modifier.weight(1f).clip(tile).background(if (selected) AppColors.PrimarySoft else AppColors.Card)
-                                .border(1.dp, if (selected) AppColors.PrimaryInk else AppColors.Line, tile)
-                                .semantics { contentDescription = area.shortName }
-                                .selectable(selected = selected, enabled = enabled, role = Role.Checkbox) {
-                                    val next = if (selected) selectedAreas - area.id else selectedAreas + area.id
-                                    if (next.isNotEmpty()) onAreas(next)
-                                }.heightIn(min = 48.dp).padding(3.dp), contentAlignment = Alignment.Center) {
-                                val label = when (area.id) {
-                                    "north-1f-zhulao" -> "北馆1F\n铸牢"
-                                    "south-2f-b" -> "南馆\n2F-B"
-                                    "south-2f-a" -> "南馆\n2F-A"
-                                    "north-2f-arc" -> "北馆2F\n圆弧"
-                                    "corridor-2f" -> "2F\n连廊区"
-                                    else -> area.shortName
-                                }
-                                Text(label, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
-                                    color = if (selected) AppColors.PrimaryInk else AppColors.Ink2)
-                            }
-                        }
-                        repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+        @Composable fun Value(text: String, modifier: Modifier) {
+            Text(text, modifier, textAlign = TextAlign.Center, style = valueStyle)
+        }
+        if (maxWidth < valueWidth * 2 + 44.dp) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("开始时间" to from, "结束时间" to until).forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Label(label, Modifier.weight(1f))
+                        Value(value, Modifier.width(valueWidth + 1.dp))
                     }
+                }
+            }
+        } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("开始时间", Modifier.weight(1f))
+                Spacer(Modifier.width(44.dp))
+                Label("结束时间", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Value(from, Modifier.weight(1f))
+                Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
+                    LineSvgIcon(FinderGlyph.ARROW, AppColors.Ink2, size = 18.dp)
+                }
+                Value(until, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AreaChoices(selectedAreas: Set<String>, enabled: Boolean, compact: Boolean, onAreas: (Set<String>) -> Unit) {
+    val font = if (compact) 12.sp else 13.sp
+    val gap = if (compact) 4.dp else 6.dp
+    val textStyle = LocalTextStyle.current.copy(fontSize = font, fontWeight = FontWeight.SemiBold)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val minimum = with(density) { maxOf(48.dp, measurer.measure("北馆 2F", textStyle, softWrap = false).size.width.toDp() + 4.dp) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = ((maxWidth + gap) / (minimum + gap)).toInt().coerceIn(1, displayedAreas.size)
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            displayedAreas.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    group.forEach { area ->
+                        val picked = area.id in selectedAreas
+                        val tile = RoundedCornerShape(9.dp)
+                        Box(Modifier.weight(1f).clip(tile).background(if (picked) AppColors.PrimarySoft else AppColors.Cell)
+                            .border(1.dp, if (picked) AppColors.Primary else AppColors.Line, tile)
+                            .semantics { contentDescription = area.shortName }
+                            .selectable(selected = picked, enabled = enabled, role = Role.Checkbox) {
+                                val next = if (picked) selectedAreas - area.id else selectedAreas + area.id
+                                if (next.isNotEmpty()) onAreas(next)
+                            }.heightIn(min = 48.dp).padding(horizontal = 1.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(areaLabels.getValue(area.id), fontSize = font, lineHeight = font * 1.24f,
+                                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                                color = if (picked) AppColors.PrimaryInk else AppColors.Ink)
+                        }
+                    }
+                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -237,63 +315,131 @@ internal fun TodayFinderTicket(
     onOthers: (() -> Unit)?,
 ) {
     val selected = candidate?.takeIf { state == FinderState.CHOSEN }
-    if (selected != null) {
-        val rows = choices.distinctBy { it.key }.ifEmpty { listOf(selected) }
-        var page by remember(rows) { mutableIntStateOf(0) }
-        val pages = rows.chunked(3)
-        val batch = pages[page.coerceIn(pages.indices)].let {
-            if (selected in it) it else if (selected in rows) pages[rows.indexOf(selected) / 3] else it
+    val rows = remember(choices, selected) {
+        if (selected == null) emptyList() else
+            (if (choices.any { it.key == selected.key }) choices else listOf(selected) + choices).distinctBy { it.key }
+    }
+    val firstIndex = (rows.indexOfFirst { it.key == selected?.key }.coerceAtLeast(0) / 3) * 3
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val statusTag = when (state) {
+            FinderState.READY -> "seat-finder-ready"
+            FinderState.LOOKING -> "seat-finder-looking"
+            else -> "seat-finder-results"
         }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("推荐座位", Modifier.weight(1f).semantics { heading() }, color = AppColors.Ink, fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold)
-                if (pages.size > 1) FinderLink("换一批") {
-                    val current = rows.indexOf(selected).coerceAtLeast(0) / 3
-                    page = (current + 1) % pages.size
-                    onSelect(pages[page].first())
-                }
-                FinderLink("在图上看 ›", onLocate)
-            }
-            batch.forEach { item ->
-                androidx.compose.runtime.key(item.key) {
-                    val picked = selected.key == item.key
-                    val shape = RoundedCornerShape(14.dp)
-                    val fill = animateColorAsState(if (picked) AppColors.PrimarySoft else AppColors.Card,
-                        animationSpec = reflowSpec(), label = "seatRecommendation")
-                    Row(Modifier.fillMaxWidth().clip(shape).background(fill.value)
-                        .border(1.dp, if (picked) AppColors.PrimaryInk else AppColors.Line, shape)
-                        .selectable(selected = picked, role = Role.RadioButton) { onSelect(item) }
-                        .heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LineSvgIcon(LineIcons.PIN, if (picked) AppColors.PrimaryInk else AppColors.Ink3, size = 20.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("${item.key.seatNum} 号 · ${item.key.area.shortName}", color = AppColors.Ink,
-                                fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text("${item.timeRangeText} · 连续 ${finderDuration(item.durationMinutes)}", color = AppColors.Ink2, fontSize = 12.sp)
-                            Text(item.kind.label, color = AppColors.Ink3, fontSize = 11.sp)
-                        }
-                        Box(Modifier.size(20.dp).border(1.dp, if (picked) AppColors.PrimaryInk else AppColors.Line,
-                            RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                            if (picked) Box(Modifier.size(10.dp).background(AppColors.PrimaryInk, RoundedCornerShape(8.dp)))
-                        }
+        FinderHeading(if (selected == null) "座位" else "推荐座位", statusTag,
+            if (rows.size > 3) ({ onSelect(rows[if (firstIndex + 3 < rows.size) firstIndex + 3 else 0]) }) else null,
+            onLocate)
+        if (selected != null) {
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.subList(firstIndex, minOf(firstIndex + 3, rows.size)).forEach { seat ->
+                    androidx.compose.runtime.key(seat.key) {
+                        SeatRecommendation(seat, selected.key == seat.key) { onSelect(seat) }
                     }
                 }
             }
-            detail?.let { Text(it, color = AppColors.Ink2, fontSize = 12.sp) }
-            onOthers?.let { FinderLink("其他座位", it) }
-        }
-    } else if (state == FinderState.READY || state == FinderState.LOOKING) {
-        Text("优先推荐能连续学习的座位", color = AppColors.Ink2, fontSize = 13.sp)
-    } else {
-        val shape = RoundedCornerShape(18.dp)
-        Column(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card)
-            .border(1.dp, AppColors.Line, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state in setOf(FinderState.RETRY, FinderState.REPAIR)) LineSvgIcon(LineIcons.CLOSE, AppColors.BadInk, size = 19.dp)
-            Text(headline.orEmpty(), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                color = AppColors.Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             detail?.let { Text(it, color = AppColors.Ink2, fontSize = 13.sp) }
-            onOthers?.let { FinderLink(if (state == FinderState.LATER) "其他座位" else "查询详情", it) }
+            onOthers?.let { action -> Box(Modifier.align(Alignment.End)) { FinderLink("其他座位", action) } }
+        } else if (state != FinderState.READY && state != FinderState.LOOKING) {
+            val shape = RoundedCornerShape(14.dp)
+            Row(Modifier.fillMaxWidth().clip(shape).background(AppColors.WarnBg).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                LineSvgIcon(FinderGlyph.ALERT, AppColors.WarnInk, size = 19.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(headline.orEmpty(), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                        color = AppColors.WarnInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    detail?.let { Text(it, color = AppColors.Ink2, fontSize = 14.sp) }
+                    onOthers?.let { FinderLink(if (state == FinderState.LATER) "其他座位" else "查询详情", it) }
+                }
+            }
+        }
+    }
+}
+
+private object FinderGlyph {
+    const val CHAIR = "M5 11V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6M5 11a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2ZM6 17v4M18 17v4"
+    const val MAP = "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"
+    const val CHECK = "M5 12L10 17 19 7"
+    const val ARROW = "M4 12h16m-6-6 6 6-6 6"
+    const val ALERT = "M12 8v5m0 3v.2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z"
+}
+
+@Composable
+private fun FinderHeading(title: String, statusTag: String, onNext: (() -> Unit)?, onMap: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag(statusTag)) {
+        @Composable fun Title(modifier: Modifier) {
+            Text(title, modifier.semantics { heading() }, color = AppColors.Ink,
+                fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        @Composable fun Actions() {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onNext != null) FinderLink("换一批", onNext)
+                val shape = RoundedCornerShape(12.dp)
+                Row(Modifier.clip(shape).background(AppColors.Card).border(1.dp, AppColors.PrimarySoft, shape)
+                    .clickable(role = Role.Button, onClick = onMap).heightIn(min = 48.dp)
+                    .padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    LineSvgIcon(FinderGlyph.MAP, AppColors.PrimaryInk, size = 18.dp)
+                    Text("座位地图", color = AppColors.PrimaryInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (maxWidth < (if (onNext == null) 190.dp else 265.dp) * LocalDensity.current.fontScale) {
+            Column(Modifier.fillMaxWidth()) { Title(Modifier.fillMaxWidth()); Actions() }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Title(Modifier.weight(1f)); Actions()
+        }
+    }
+}
+
+@Composable
+private fun SeatRecommendation(item: TodaySeatCandidate, picked: Boolean, onSelect: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val border by animateColorAsState(if (picked) AppColors.Primary else AppColors.Line,
+        animationSpec = reflowSpec(), label = "seatRecommendationStroke")
+    val tile by animateColorAsState(if (picked) AppColors.PrimarySoft else AppColors.Cell,
+        animationSpec = reflowSpec(), label = "seatRecommendationChair")
+    val compact = LocalConfiguration.current.screenWidthDp <= 365
+    val short = LocalConfiguration.current.screenHeightDp <= 730
+    // Occupancy can cover the full window even when a school quota trims the actual segments.
+    val offered = remember(item.segments) {
+        item.segments.sortedBy { it.startMinute }.fold(mutableListOf<Pair<Int, Int>>()) { ranges, segment ->
+            val last = ranges.lastOrNull()
+            if (last != null && segment.startMinute <= last.second)
+                ranges[ranges.lastIndex] = last.first to maxOf(last.second, segment.endMinute)
+            else ranges.add(segment.startMinute to segment.endMinute)
+            ranges
+        }.joinToString("、") { (from, until) -> "${SeatRules.formatMinute(from)}–${SeatRules.formatMinute(until)}" }
+    }
+    Row(Modifier.fillMaxWidth().clip(shape).background(AppColors.Card)
+        .border(if (picked) 1.5.dp else 1.dp, border, shape)
+        .testTag("seat-candidate-${item.key.areaId}-${item.key.seatNum}")
+        .semantics { contentDescription = "${item.key.area.shortName} ${item.key.seatNum} 号，$offered" }
+        .selectable(selected = picked, role = Role.RadioButton, onClick = onSelect)
+        .heightIn(min = if (short) 68.dp else 76.dp)
+        .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = if (short) 9.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 13.dp)) {
+        Box(Modifier.size(44.dp).background(tile, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            LineSvgIcon(FinderGlyph.CHAIR, if (picked) AppColors.PrimaryInk else AppColors.Ink2, size = 25.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${item.key.seatNum} 号", Modifier.alignByBaseline(), color = AppColors.Ink, fontSize = 20.sp,
+                    lineHeight = 25.sp, fontWeight = FontWeight.Bold)
+                Text(areaLabels[item.key.areaId]?.replace('\n', ' ') ?: item.key.area.shortName,
+                    Modifier.alignByBaseline(), color = AppColors.Ink, fontSize = 16.sp,
+                    lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+            }
+            if (item.uncovered.isNotEmpty() && offered.isNotEmpty())
+                Text("仅可约 $offered", color = AppColors.WarnInk, fontSize = 14.sp, lineHeight = 19.sp)
+        }
+        val circle = RoundedCornerShape(percent = 50)
+        Box(Modifier.size(21.dp).clip(circle)
+            .background(if (picked) AppColors.Primary else AppColors.Card)
+            .border(2.dp, if (picked) AppColors.Primary else AppColors.Ink4, circle),
+            contentAlignment = Alignment.Center) {
+            if (picked) LineSvgIcon(FinderGlyph.CHECK, AppColors.OnPrimary, size = 15.dp, strokeWidth = 2.dp)
         }
     }
 }
@@ -309,7 +455,7 @@ internal fun SeatFinderBottomAction(state: FinderState, scopeLabel: String, prim
             Spacer(Modifier.width(8.dp))
             Text("正在查${scopeLabel}余座…", color = AppColors.Ink2, fontSize = 14.sp)
         }
-    } else FinderButton(primary, enabled = available, onClick = onPrimary)
+    } else FinderButton(primary, modifier = Modifier.fillMaxWidth().testTag("seat-finder-primary"), enabled = available, onClick = onPrimary)
 }
 
 @Composable

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -115,9 +116,9 @@ class SeatFinderReadinessTest {
     }
     private fun await(label: String) = ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
 
-    private fun defaultCount() = ui.onAllNodesWithText("优先推荐能连续学习的座位").fetchSemanticsNodes().size
+    private fun defaultCount() = ui.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().size
     private fun wrongActions(state: String): Int {
-        val confirmation = hasText("预约此座") or hasText("确认预约")
+        val confirmation = (hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true))) or hasText("确认预约")
         val find = hasText("找五区推荐座位") or hasText("查询余座") or hasText("重新查座")
         val add = hasText("添加时段")
         val forbidden = when (state) {
@@ -135,11 +136,11 @@ class SeatFinderReadinessTest {
         val anchor = when (stem) {
             "cold-existing", "midnight-existing" -> "今天的安排"
             "empty-incomplete" -> "预约记录尚未核实"
-            "empty-ready", "history-exit-ready" -> "优先推荐能连续学习的座位"
+            "empty-ready", "history-exit-ready" -> "找五区推荐座位"
             "refresh-pending", "history-exit-pending" -> "上次记录 · 待核对"
             "refresh-failed" -> "预约状态待核实，请核对后再添加。"
             "session-expired" -> "先连接学校图书馆"
-            "date-tomorrow-ready" -> "优先推荐能连续学习的座位"
+            "date-tomorrow-ready" -> "找五区推荐座位"
             else -> "正在核对预约"
         }
         val anchorCount = ui.onAllNodesWithText(anchor).fetchSemanticsNodes().size
@@ -207,7 +208,7 @@ class SeatFinderReadinessTest {
         awaitRead(f, day, before)
         ui.onNodeWithText("正在核对预约").assertExists()
         complete(retry, book(day))
-        await("优先推荐能连续学习的座位")
+        await("找五区推荐座位")
         capture("empty-ready", "empty", f)
         ui.onNodeWithText("找五区推荐座位").assertIsEnabled().performClick()
         ui.waitUntil(5_000) { f.queries.get() == 1 }
@@ -237,7 +238,7 @@ class SeatFinderReadinessTest {
             ui.mainClock.advanceTimeByFrame()
         } finally { ui.mainClock.autoAdvance = previous }
         awaitRead(f, day, count)
-        ui.onNodeWithText("学习时段").assertDoesNotExist()
+        ui.onNodeWithText("选择时段").assertDoesNotExist()
         ui.onNodeWithText("018 号", substring = true).assertExists()
         ui.onNodeWithText("上次记录 · 待核对").assertExists()
         ui.onNodeWithText("核对后可添加时段").assertIsNotEnabled()
@@ -296,7 +297,7 @@ class SeatFinderReadinessTest {
         awaitRead(f, day, beforeExit)
         ui.onNodeWithText("022 号", substring = true).assertExists()
         complete(reconcile, cancellation)
-        await("优先推荐能连续学习的座位")
+        await("找五区推荐座位")
         ui.onNodeWithText("022 号", substring = true).assertDoesNotExist()
         capture("history-exit-ready", "empty", f)
 
@@ -332,7 +333,7 @@ class SeatFinderReadinessTest {
         ui.mainClock.autoAdvance = false
         try {
             repeat(3) {
-                ui.onNodeWithText("明天手选").performClick()
+                ui.onNodeWithText("明天").performClick()
                 // Real IO completion may arrive between animation frames; keep the animation
                 // clock stopped so its first content frame cannot be silently skipped.
                 for (frame in 1..10) {
@@ -345,7 +346,7 @@ class SeatFinderReadinessTest {
                     ui.onNodeWithText("今天的安排").assertDoesNotExist()
                 }
                 ui.mainClock.advanceTimeBy(600)
-                ui.onNodeWithText("今天找座").performClick()
+                ui.onNodeWithText("今天").performClick()
                 for (frame in 1..10) {
                     ui.mainClock.advanceTimeByFrame()
                     ui.waitForIdle()
@@ -368,20 +369,20 @@ class SeatFinderReadinessTest {
         val next = f.gate(tomorrow)
         show(f) { time.get() }
         awaitRead(f, day)
-        ui.onNodeWithText("明天手选").performClick()
+        ui.onNodeWithText("明天").performClick()
         awaitRead(f, tomorrow)
         complete(old, book(day, row(tomorrow, "020")))
         advance(650)
         ui.onNodeWithText("020 号", substring = true).assertDoesNotExist()
         capture("date-tomorrow-pending", "loading", f)
         complete(next, book(tomorrow))
-        await("优先推荐能连续学习的座位")
-        ui.onNodeWithText("明天手选").assertIsSelected()
+        await("找五区推荐座位")
+        ui.onNodeWithText("明天").assertIsSelected()
         capture("date-tomorrow-ready", "empty", f)
 
-        ui.onNodeWithText("今天找座").performClick()
-        await("优先推荐能连续学习的座位")
-        ui.onNodeWithText("今天找座").assertIsSelected()
+        ui.onNodeWithText("今天").performClick()
+        await("找五区推荐座位")
+        ui.onNodeWithText("今天").assertIsSelected()
         val midnight = f.replace(tomorrow)
         val priorReads = f.reads.count { it == tomorrow }
         time.set(tomorrow.atTime(0, 1))

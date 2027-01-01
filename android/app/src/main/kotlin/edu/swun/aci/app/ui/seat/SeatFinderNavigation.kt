@@ -25,6 +25,8 @@ internal class SeatFinderNavigation(initialReservations: Boolean = false) {
     val handlesNestedBack get() = nestedBackTarget != null
     // The current workspace owns reconciliation; the root owns the system/header back dispatch.
     var onRecordsBack: (() -> Unit)? = null
+    var settingsAvailable by mutableStateOf(false)
+        internal set
 
     fun backFromNested(): Boolean = when (nestedBackTarget) {
         SeatNestedBack.MAP -> backFromMap()

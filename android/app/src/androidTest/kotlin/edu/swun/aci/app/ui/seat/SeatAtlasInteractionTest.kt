@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -42,16 +43,16 @@ class SeatAtlasInteractionTest {
                 onSeatTap = { selections.add(it) }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
                 todayAreaEvaluated = true, todayMapCaption = "模拟时段")
         }
-        ui.onNodeWithText("不可约").assertIsDisplayed()
-        ui.onNodeWithText("100%").assertIsDisplayed()
+        ui.onNodeWithText("不可用").assertIsDisplayed()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertIsDisplayed()
         capture("atlas-overview")
         ui.onNodeWithContentDescription("放大地图").performClick()
-        ui.onNodeWithText("180%").assertExists()
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 180%")).assertExists()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.runOnIdle { focus.value = key }
         val map = ui.onNodeWithContentDescription("已定位 399 号。",substring = true)
-        ui.onNodeWithText("100%").assertDoesNotExist()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertDoesNotExist()
         capture("atlas-located")
         val point = area.pointsBySeat.getValue("399")
         val density = ui.density.density
@@ -66,8 +67,8 @@ class SeatAtlasInteractionTest {
         // TalkBack invokes this action; performClick() would touch the *canvas center* instead.
         map.performSemanticsAction(SemanticsActions.OnClick)
         ui.runOnIdle { assertEquals(listOf(key,key),selections) }
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         map.assertIsDisplayed()
     }
 
@@ -110,14 +111,30 @@ class SeatAtlasInteractionTest {
             SeatMapView(area, SeatMapMode.TODAY, emptyMap(), emptyMap(), null, 0, { taps.add(it) },
                 modifier = Modifier.fillMaxWidth().height(if (compact.value) 240.dp else 315.dp))
         }
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.onNodeWithContentDescription("放大地图").performClick()
-        ui.onNodeWithText("180%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 180%")).assertExists()
         ui.runOnIdle { compact.value = true }
-        ui.onNodeWithText("100%").assertDoesNotExist()
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertDoesNotExist()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.runOnIdle { assertTrue(taps.isEmpty()) }
+    }
+
+    @Test fun toolbarLooksUpThroughItsOwnerWithoutSelectingOrBooking() {
+        val number = mutableStateOf("")
+        var changes = 0
+        val lookups = mutableListOf<String>()
+        ui.setContent {
+            SeatMapToolbar(area, number.value, { number.value = it }, { changes++ }, { lookups.add(number.value) })
+        }
+        val input = ui.onNode(hasSetTextAction())
+        input.performTextInput("23")
+        ui.onNodeWithContentDescription("定位座位").performClick()
+        input.performTextReplacement("1")
+        input.performImeAction()
+        ui.onNodeWithContentDescription("地图区域，${area.shortName}").performClick()
+        ui.runOnIdle { assertEquals(1, changes); assertEquals(listOf("23", "1"), lookups) }
     }
 
     @Test fun alternativesAcrossAreasKeepTheExactSeatKey() {

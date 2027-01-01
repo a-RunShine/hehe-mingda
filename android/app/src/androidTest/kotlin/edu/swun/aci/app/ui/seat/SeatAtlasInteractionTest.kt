@@ -59,7 +59,7 @@ class SeatAtlasInteractionTest {
         map.performTouchInput {
             val g = SeatAtlasGeometry(area, width.toFloat(), height.toFloat(), density)
             val c = g.centerOn(point.x,point.y,g.detailScale)
-            click(Offset(g.screenX(c,point.x),g.screenY(c,point.y)))
+            click(Offset(g.project(c, point).x,g.project(c, point).y))
         }
         // A single tap is disambiguated from a double tap before onSeatTap fires.
         ui.waitUntil(3_000) { selections.size == 1 }
@@ -119,6 +119,62 @@ class SeatAtlasInteractionTest {
         ui.onNodeWithContentDescription("重置视图").performClick()
         ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.runOnIdle { assertTrue(taps.isEmpty()) }
+    }
+
+    @Test fun corridorDetailsStayPickableAndUnknownMapDoesNotAdvertiseStaleAvailability() {
+        val active = mutableStateOf(SeatAreas.BRIDGE_AREA)
+        val focus = mutableStateOf<SeatKey?>(null)
+        val tick = mutableStateOf(0)
+        val bridgeSeat = active.value.points.first()
+        val bridgeKey = SeatKey(active.value.roomId, bridgeSeat.seatNum)
+        val picked = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(active.value, SeatMapMode.TODAY, emptyMap(), mapOf(bridgeKey to TodayCandidateKind.FULL),
+                focus.value, tick.value, { picked.add(it) }, modifier = Modifier.fillMaxWidth().height(350.dp),
+                todayAreaEvaluated = false)
+        }
+        ui.onNodeWithText("未核实").assertIsDisplayed()
+        ui.onNodeWithText("全程").assertDoesNotExist()
+        ui.runOnIdle { focus.value = bridgeKey; tick.value++ }
+        val map = ui.onNodeWithContentDescription("已定位 ${bridgeKey.seatNum} 号。未核实。", substring = true)
+        map.assertIsDisplayed()
+        val density = ui.density.density
+        map.performTouchInput {
+            val g = SeatAtlasGeometry(SeatAreas.BRIDGE_AREA, width.toFloat(), height.toFloat(), density)
+            val c = g.centerOn(bridgeSeat.x, bridgeSeat.y, g.detailScale)
+            val point = g.project(c, bridgeSeat)
+            click(Offset(point.x, point.y))
+        }
+        ui.waitUntil(3_000) { picked.size == 1 }
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
+        ui.runOnIdle { active.value = SeatAreas.SOUTHB_AREA }
+        map.assertDoesNotExist()
+        ui.onNodeWithContentDescription("${SeatAreas.SOUTHB_AREA.shortName}座位图", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("未核实").assertIsDisplayed()
+        for (name in listOf("重置视图", "放大地图", "缩小地图")) {
+            val bounds = ui.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
+            assertTrue("$name touch area: $bounds", bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
+        }
+        ui.runOnIdle { assertEquals(listOf(bridgeKey), picked) }
+    }
+
+    @Test fun tomorrowMapAccessibilityInspectsRatherThanPromisingAnAutomaticSaveOrRemoval() {
+        val key = SeatKey(area.roomId, area.points.first().seatNum)
+        val focused = mutableStateOf(key)
+        val ranks = mutableStateOf(emptyMap<SeatKey, Int>())
+        val inspected = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(area, SeatMapMode.TOMORROW, ranks.value, emptyMap(), focused.value, 1,
+                onSeatTap = { inspected.add(it) }, modifier = Modifier.fillMaxWidth().height(350.dp))
+        }
+        val map = ui.onNodeWithContentDescription("已定位 ${key.seatNum} 号。", substring = true)
+        assertEquals("查看定位座位", map.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { ranks.value = mapOf(key to 1) }
+        assertEquals("查看定位座位", map.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { assertEquals(listOf(key, key), inspected) }
     }
 
     @Test fun toolbarLooksUpThroughItsOwnerWithoutSelectingOrBooking() {

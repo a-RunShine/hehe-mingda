@@ -3,23 +3,27 @@ package edu.swun.aci.app.ui.seat
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -125,11 +129,7 @@ internal fun TomorrowPlanExperience(
                             else -> "预约次日座位"
                         }, color = AppColors.Ink3, fontSize = 14.sp, lineHeight = 19.sp)
                     }
-                    Switch(checked = enabled, onCheckedChange = null, enabled = canToggle, colors = SwitchDefaults.colors(
-                        checkedThumbColor = AppColors.OnPrimary, checkedTrackColor = AppColors.Primary,
-                        uncheckedThumbColor = AppColors.SwitchThumb, uncheckedTrackColor = AppColors.SwitchTrackOff,
-                        uncheckedBorderColor = Color.Transparent, disabledUncheckedTrackColor = AppColors.SwitchTrackOff,
-                        disabledUncheckedThumbColor = AppColors.SwitchThumb, disabledUncheckedBorderColor = Color.Transparent))
+                    PlanSwitchGlyph(checked = enabled, available = canToggle)
                 }
                 SeatTimeField(period.startText, period.endText, canEdit, onEditTime)
             }
@@ -156,7 +156,7 @@ internal fun TomorrowPlanExperience(
             ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (gate == PlanGate.ADD_SEATS) {
-                        onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally)) }
+                        onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally), enabled = canEdit) }
                     } else if (gate == PlanGate.READY && !previewLoading) {
                         readout?.let { PreviewResult(it) }
                     } else if (ready && gate == PlanGate.WAIT) {
@@ -179,12 +179,34 @@ internal fun TomorrowPlanExperience(
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
             Box(Modifier.fillMaxWidth().padding(horizontal = pageInset, vertical = 8.dp)) {
                 FinderButton(action.label, enabled = action.actionable && !pendingChange, onClick = when (action) {
-            PlanNextAction.PICK_SEAT -> onPickSeats
-            PlanNextAction.CONNECT -> onConnect
-            PlanNextAction.RECHECK -> onRecheck
-            PlanNextAction.READ_PREVIEW, PlanNextAction.REFRESH_PREVIEW -> onPreview
-            PlanNextAction.LOADING_PREVIEW -> ({})
-        }) } }
+                    PlanNextAction.PICK_SEAT -> onPickSeats
+                    PlanNextAction.CONNECT -> onConnect
+                    PlanNextAction.RECHECK -> onRecheck
+                    PlanNextAction.READ_PREVIEW, PlanNextAction.REFRESH_PREVIEW -> onPreview
+                    PlanNextAction.LOADING_PREVIEW -> ({})
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanSwitchGlyph(checked: Boolean, available: Boolean) {
+    val track by animateColorAsState(
+        targetValue = if (checked) AppColors.Primary else AppColors.SwitchTrackOff,
+        animationSpec = reflowSpec(), label = "planSwitchTrack")
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 21.dp else 3.dp,
+        animationSpec = reflowSpec(), label = "planSwitchThumb")
+    Box(Modifier.size(54.dp, 48.dp).alpha(if (available) 1f else .48f),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp, 26.dp).clip(CircleShape).background(track)
+            .testTag("seat-plan-switch-track")) {
+            Box(Modifier.offset(x = thumbOffset, y = 3.dp).size(20.dp)
+                .shadow(1.dp, CircleShape).background(
+                    if (checked) AppColors.OnPrimary else AppColors.SwitchThumb, CircleShape)
+                .testTag("seat-plan-switch-thumb"))
+        }
     }
 }
 
@@ -247,7 +269,7 @@ private fun RankedSeatStack(displayed: List<SeatKey>, canEdit: Boolean, armed: B
                             val rank = if (index == 0) "首选" else "备用 $index"
                             Text("$rank · ${seat.area.shortName}", color = AppColors.Ink3, fontSize = 14.sp, lineHeight = 19.sp)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             if (displayed.size > 1) {
                                 PlanIconAction("上移 ${seat.display}", "M6 15l6-6 6 6", canEdit && index > 0) { onMove(index, index - 1) }
                                 PlanIconAction("下移 ${seat.display}", LineIcons.CHEVRON_DOWN, canEdit && index < displayed.lastIndex) { onMove(index, index + 1) }
@@ -265,7 +287,7 @@ private fun RankedSeatStack(displayed: List<SeatKey>, canEdit: Boolean, armed: B
 private fun PlanIconAction(label: String, path: String, enabled: Boolean, onClick: () -> Unit) {
     Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, enabled = enabled, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        LineSvgIcon(path, if (enabled) AppColors.Ink3 else AppColors.Ink3.copy(alpha = .34f), size = 18.dp)
+        LineSvgIcon(path, if (enabled) AppColors.Ink3 else AppColors.Ink3.copy(alpha = .24f), size = 18.dp)
     }
 }
 

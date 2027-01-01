@@ -264,14 +264,14 @@ class LibraryReflowBehaviorTest {
         }
         compose.waitUntil(8_000) {
             compose.onAllNodesWithText("预约已取消").fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("查询余座").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         val baseline = mapY()
         capture("library-reflow-before")
         capture("library-frame-00")
-        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("查询余座").performClick()
         compose.mainClock.advanceTimeByFrame()
         val positions = mutableListOf(0L to mapY())
         repeat(10) { i ->

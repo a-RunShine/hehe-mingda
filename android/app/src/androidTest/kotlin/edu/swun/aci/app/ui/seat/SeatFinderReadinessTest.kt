@@ -116,10 +116,10 @@ class SeatFinderReadinessTest {
     }
     private fun await(label: String) = ui.waitUntil(8_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
 
-    private fun defaultCount() = ui.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().size
+    private fun defaultCount() = ui.onAllNodesWithText("查询余座").fetchSemanticsNodes().size
     private fun wrongActions(state: String): Int {
         val confirmation = (hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true))) or hasText("确认预约")
-        val find = hasText("找五区推荐座位") or hasText("查询余座") or hasText("重新查座")
+        val find = hasText("查询余座") or hasText("重新查座")
         val add = hasText("添加时段")
         val forbidden = when (state) {
             "empty" -> confirmation or add
@@ -136,11 +136,11 @@ class SeatFinderReadinessTest {
         val anchor = when (stem) {
             "cold-existing", "midnight-existing" -> "今天的安排"
             "empty-incomplete" -> "预约记录尚未核实"
-            "empty-ready", "history-exit-ready" -> "找五区推荐座位"
+            "empty-ready", "history-exit-ready" -> "查询余座"
             "refresh-pending", "history-exit-pending" -> "上次记录 · 待核对"
             "refresh-failed" -> "预约状态待核实，请核对后再添加。"
             "session-expired" -> "先连接学校图书馆"
-            "date-tomorrow-ready" -> "找五区推荐座位"
+            "date-tomorrow-ready" -> "查询余座"
             else -> "正在核对预约"
         }
         val anchorCount = ui.onAllNodesWithText(anchor).fetchSemanticsNodes().size
@@ -208,9 +208,9 @@ class SeatFinderReadinessTest {
         awaitRead(f, day, before)
         ui.onNodeWithText("正在核对预约").assertExists()
         complete(retry, book(day))
-        await("找五区推荐座位")
+        await("查询余座")
         capture("empty-ready", "empty", f)
-        ui.onNodeWithText("找五区推荐座位").assertIsEnabled().performClick()
+        ui.onNodeWithText("查询余座").assertIsEnabled().performClick()
         ui.waitUntil(5_000) { f.queries.get() == 1 }
         assertEquals(0, f.writes.get())
     }
@@ -297,7 +297,7 @@ class SeatFinderReadinessTest {
         awaitRead(f, day, beforeExit)
         ui.onNodeWithText("022 号", substring = true).assertExists()
         complete(reconcile, cancellation)
-        await("找五区推荐座位")
+        await("查询余座")
         ui.onNodeWithText("022 号", substring = true).assertDoesNotExist()
         capture("history-exit-ready", "empty", f)
 
@@ -313,7 +313,7 @@ class SeatFinderReadinessTest {
         ui.waitForIdle()
         advance(650)
         assertEquals("identical history doesn't trigger another request", afterHistory, f.reads.size)
-        ui.onNodeWithText("找五区推荐座位").assertIsEnabled()
+        ui.onNodeWithText("查询余座").assertIsEnabled()
         assertEquals(0, f.queries.get())
         assertEquals(0, f.writes.get())
     }
@@ -361,6 +361,130 @@ class SeatFinderReadinessTest {
         assertEquals(0, f.writes.get())
     }
 
+    @Test fun dateSwitchAndReadCompletionKeepMapMovingContinuously() {
+        val f = desk()
+        val tomorrow = day.plusDays(1)
+        val tomorrowRow = row(tomorrow, "081").copy(startMinute = 630, endMinute = 1080)
+        complete(f.gate(day), book(day, complete = false))
+        complete(f.gate(tomorrow), book(tomorrow, tomorrowRow))
+        show(f)
+        await("预约记录尚未核实")
+        // Warm tomorrow's independent cached record, as in the phone video.
+        ui.onNodeWithTag("seat-find-date-tomorrow").performClick()
+        await("明天的安排")
+        ui.onNodeWithTag("seat-find-date-today").performClick()
+        await("预约记录尚未核实")
+        ui.waitForIdle()
+
+        val out = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "date-motion-qa")
+            .apply { mkdirs() }
+        val csv = StringBuilder("phase,frame,clock_ms,map_top_dp,map_visible_height_px,anchor_visible_height_px\n")
+        val errors = mutableListOf<String>()
+        val settledPositions = mutableListOf<Float>()
+        val mapLabel = "展开地图"
+        val i = InstrumentationRegistry.getInstrumentation()
+        val key = "date-motion"
+        fun captureFrame(phase: String, index: Int): Float {
+            ui.waitForIdle()
+            val map = ui.onNodeWithText(mapLabel)
+            val top = map.getUnclippedBoundsInRoot().top.value
+            val anchor = ui.onAllNodes(hasText("今天的安排") or hasText("明天的安排") or
+                hasText("正在核对预约") or hasText("预约记录尚未核实")).fetchSemanticsNodes()
+            val visible = anchor.maxOfOrNull { it.boundsInRoot.height } ?: 0f
+            val mapHeight = map.fetchSemanticsNode().boundsInRoot.height
+            csv.append("$phase,$index,${ui.mainClock.currentTime},$top,$mapHeight,$visible\n")
+            if (visible <= 0f || mapHeight <= 0f) errors += "$phase frame $index: clipped or absent anchor/map"
+            if (index in setOf(0, 1, 3, 6, 12, 20)) {
+                val bitmap = checkNotNull(i.uiAutomation.takeScreenshot())
+                try {
+                    File(out, "$key-$phase-${index.toString().padStart(2, '0')}.png").outputStream().use {
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                } finally { bitmap.recycle() }
+            }
+            return top
+        }
+        fun transition(name: String, change: () -> Unit) {
+            val points = mutableListOf(captureFrame(name, 0))
+            change()
+            repeat(20) { j ->
+                ui.mainClock.advanceTimeByFrame()
+                // Permit the fake read to resume on its separate IO dispatcher without
+                // advancing animation time or bypassing intermediate Compose frames.
+                android.os.SystemClock.sleep(6)
+                points += captureFrame(name, j + 1)
+            }
+            settledPositions += points.first()
+            settledPositions += points.last()
+            val span = (points.maxOrNull()!! - points.minOrNull()!!)
+            if (span > 8f) {
+                val peak = points.zipWithNext { before, after -> kotlin.math.abs(after - before) }.maxOrNull()!!
+                if (peak > maxOf(span * .34f, 3f)) errors += "$name: adjacent jump $peak dp across $span dp; $points"
+                val low = points.minOrNull()!!
+                val high = points.maxOrNull()!!
+                if (points.none { it > low + 1f && it < high - 1f }) errors += "$name: no intermediate position"
+            }
+        }
+        fun clickDate(tag: String) { ui.onNodeWithTag("seat-find-date-$tag").performClick() }
+        val oldClock = ui.mainClock.autoAdvance
+        ui.mainClock.autoAdvance = false
+        try {
+            val tomorrowRefresh = f.replace(tomorrow)
+            transition("today-to-tomorrow-pending") { clickDate("tomorrow") }
+            ui.onNodeWithText("明天的安排").assertExists()
+            ui.onNodeWithText("核对后可添加时段").assertIsNotEnabled()
+            transition("tomorrow-pending-to-ready") { complete(tomorrowRefresh, book(tomorrow, tomorrowRow)) }
+            ui.onNodeWithText("添加时段").assertIsEnabled()
+            ui.onNodeWithText("081 号", substring = true).assertExists()
+            val todayRefresh = f.replace(day)
+            transition("tomorrow-to-today-pending") { clickDate("today") }
+            ui.onNodeWithText("正在核对预约").assertExists()
+            ui.onNodeWithText("081 号", substring = true).assertDoesNotExist()
+            transition("today-pending-to-incomplete") { complete(todayRefresh, book(day, complete = false)) }
+            ui.onNodeWithText("预约记录尚未核实").assertIsDisplayed()
+
+            val fastT = f.replace(tomorrow)
+            val fastD = f.replace(day)
+            val fast = mutableListOf(captureFrame("rapid-reversal", 0))
+            clickDate("tomorrow")
+            repeat(4) {
+                ui.mainClock.advanceTimeByFrame()
+                fast += captureFrame("rapid-reversal", it + 1)
+            }
+            clickDate("today")
+            repeat(4) {
+                ui.mainClock.advanceTimeByFrame()
+                fast += captureFrame("rapid-reversal", it + 5)
+            }
+            complete(fastT, book(tomorrow, tomorrowRow))
+            complete(fastD, book(day, complete = false))
+            repeat(20) {
+                ui.mainClock.advanceTimeByFrame()
+                android.os.SystemClock.sleep(6)
+                fast += captureFrame("rapid-reversal", it + 9)
+            }
+            // A reversal after four frames intentionally does not reach its target.
+            // Use measured settled-state separation instead of this truncated path's span
+            // (which would penalize successful early interruption).
+            val referenceSpan = settledPositions.maxOrNull()!! - settledPositions.minOrNull()!!
+            val maxStep = fast.zipWithNext { a, b -> kotlin.math.abs(a - b) }.maxOrNull()!!
+            if (maxStep > maxOf(3f, referenceSpan * .30f))
+                errors += "rapid-reversal: jump $maxStep dp across settled-state range $referenceSpan dp"
+            if (kotlin.math.abs(fast.last() - fast.first()) > 2f)
+                errors += "rapid-reversal: failed to settle at original position: ${fast.first()} → ${fast.last()}"
+            ui.onNodeWithText("预约记录尚未核实").assertIsDisplayed()
+            ui.onNodeWithText("081 号", substring = true).assertDoesNotExist()
+        } finally {
+            File(out, "motion.csv").writeText(csv.toString())
+            File(out, "summary.txt").writeText("queries=${f.queries.get()}\nreservation_writes=${f.writes.get()}\n" +
+                errors.joinToString("\n"))
+            ui.mainClock.autoAdvance = oldClock
+        }
+        assertEquals(0, f.queries.get())
+        assertEquals(0, f.writes.get())
+        assertTrue(errors.joinToString("\n"), errors.isEmpty())
+    }
+
     @Test fun switchingDatesCannotPublishThePreviousDelayedRead() {
         val f = desk()
         val time = AtomicReference(fixed)
@@ -376,12 +500,12 @@ class SeatFinderReadinessTest {
         ui.onNodeWithText("020 号", substring = true).assertDoesNotExist()
         capture("date-tomorrow-pending", "loading", f)
         complete(next, book(tomorrow))
-        await("找五区推荐座位")
+        await("查询余座")
         ui.onNodeWithText("明天").assertIsSelected()
         capture("date-tomorrow-ready", "empty", f)
 
         ui.onNodeWithText("今天").performClick()
-        await("找五区推荐座位")
+        await("查询余座")
         ui.onNodeWithText("今天").assertIsSelected()
         val midnight = f.replace(tomorrow)
         val priorReads = f.reads.count { it == tomorrow }

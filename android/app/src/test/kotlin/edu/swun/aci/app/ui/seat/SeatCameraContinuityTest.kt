@@ -14,7 +14,7 @@ class SeatCameraContinuityTest {
         val restored = after.restore(before.bookmark(close))
         assertEquals(close.scale, restored.scale, 0.001f)
         assertTrue(after.canPick(restored))
-        assertEquals(p, after.nearest(restored, after.screenX(restored, p.x), after.screenY(restored, p.y)))
+        assertEquals(p, after.nearest(restored, after.project(restored, p).x, after.project(restored, p).y))
         assertEquals(after.overview, after.restore(before.bookmark(before.overview)))
     }
 
@@ -40,8 +40,8 @@ class SeatCameraContinuityTest {
                 for (seat in area.points) {
                     val camera = original.centerOn(seat.x, seat.y, original.detailScale)
                     val restored = next.restore(original.bookmark(camera), keepVisible = seat)
-                    val x = next.screenX(restored, seat.x)
-                    val y = next.screenY(restored, seat.y)
+                    val x = next.project(restored, seat).x
+                    val y = next.project(restored, seat).y
                     assertTrue("in frame: ${area.id} #${seat.seatNum}", x in 0f..width && y in 0f..height)
                     assertEquals("key: ${area.id} #${seat.seatNum}", seat, next.nearest(restored, x, y))
                     checked++

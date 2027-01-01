@@ -83,7 +83,7 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun coldStartWithinTwentyFourHoursDoesNotFetch() = runTest {
+    fun coldStartWithinCheckIntervalDoesNotFetch() = runTest {
         var now = 10_000_000_000L
         val port = FakePort(result = ok(manifestV7))
         val store = FakeStore(lastCheckAtMillis = now - 60_000L)
@@ -96,7 +96,7 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun coldStartAfterTwentyFourHoursFetches() = runTest {
+    fun coldStartAfterCheckIntervalFetches() = runTest {
         var now = 10_000_000_000L
         val port = FakePort(result = ok(manifestV7))
         val store = FakeStore(lastCheckAtMillis = now - UpdateCheckPolicy.CHECK_INTERVAL_MILLIS)
@@ -105,6 +105,37 @@ class UpdateCheckerTest {
         checker.checkOnColdStart()
 
         assertEquals(1, port.calls)
+    }
+
+    @Test fun sameDayNewReleaseIsDiscoveredAfterForegroundInterval() = runTest {
+        var now = 10_000_000_000L
+        val port = FakePort(result = ok(manifestV7))
+        val store = FakeStore()
+        val checker = checker(port, store, { now }, currentVersionCode = 7)
+        checker.checkOnColdStart()
+        assertNull(checker.state.available)
+        now += 20 * 60 * 1000L
+        port.result = ok(manifestV7.copy(versionCode = 8))
+        checker.checkOnColdStart()
+        assertEquals(2, port.calls)
+        assertEquals(8, checker.state.prompt?.versionCode)
+    }
+
+    @Test fun foregroundDoesNotRepeatConsumedPromptButNewVersionStillPrompts() = runTest {
+        var now = 10_000_000_000L
+        val port = FakePort(result = ok(manifestV7))
+        val checker = checker(port, FakeStore(), { now })
+        checker.checkOnColdStart()
+        checker.consumePrompt()
+        checker.checkOnColdStart()
+        assertNull(checker.state.prompt)
+        now += UpdateCheckPolicy.CHECK_INTERVAL_MILLIS
+        checker.checkOnColdStart()
+        assertNull(checker.state.prompt)
+        now += UpdateCheckPolicy.CHECK_INTERVAL_MILLIS
+        port.result = ok(manifestV7.copy(versionCode = 8))
+        checker.checkOnColdStart()
+        assertEquals(8, checker.state.prompt?.versionCode)
     }
 
     @Test

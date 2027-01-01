@@ -48,7 +48,7 @@ internal fun SeatMapToolbar(
             .border(1.dp, AppColors.Line, shape)
             .semantics { contentDescription = "地图区域，${area.shortName}" }
             .clickable(role = Role.DropdownList) { focus.clearFocus(); onArea() }
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(area.shortName, Modifier.weight(1f), color = AppColors.Ink, fontSize = 14.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -71,7 +71,7 @@ internal fun SeatMapToolbar(
                 }
             },
         )
-        Box(Modifier.size(48.dp).clip(shape).background(AppColors.Cell)
+        Box(Modifier.size(48.dp).clip(shape).background(AppColors.SeatWorkspace)
             .semantics { contentDescription = "定位座位" }.clickable(role = Role.Button, onClick = locate),
             contentAlignment = Alignment.Center) {
             LineSvgIcon(LineIcons.SEARCH, AppColors.Ink, size = 20.dp)

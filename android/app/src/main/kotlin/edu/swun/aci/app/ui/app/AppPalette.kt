@@ -81,6 +81,8 @@ data class SurfacePalette(
     /** 页面底色。 */
     val page: Color,
     val seatWorkspace: Color,
+    val seatTicketHead: Color,
+    val seatTicketSeparator: Color,
     /** 卡片面。 */
     val card: Color,
     /** 抬升面（弹层、选中容器之上再抬一层）。 */
@@ -482,6 +484,8 @@ object Palettes {
         surface = SurfacePalette(
             page = Color(0xFFFFFFFF),
             seatWorkspace = Color(0xFFF5F6F8),
+            seatTicketHead = Color(0xFFFBFAF9),
+            seatTicketSeparator = Color(0xFFE0D9D6),
             card = Color(0xFFFFFFFF),
             raised = Color(0xFFFFFFFF),
             line = Color(0xFFE8EBF0),
@@ -742,6 +746,8 @@ object Palettes {
         surface = SurfacePalette(
             page = Color(0xFF171314),
             seatWorkspace = Color(0xFF171314),
+            seatTicketHead = Color(0xFF2A2323),
+            seatTicketSeparator = Color(0xFF493A38),
             card = Color(0xFF221D1D),
             raised = Color(0xFF2A2323),
             line = Color(0xFF332B2B),

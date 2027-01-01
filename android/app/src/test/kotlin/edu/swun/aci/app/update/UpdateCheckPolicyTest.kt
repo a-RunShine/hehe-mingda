@@ -20,7 +20,7 @@ class UpdateCheckPolicyTest {
     }
 
     @Test
-    fun coldStartIsDueAfterTwentyFourHours() {
+    fun coldStartIsDueAfterCheckInterval() {
         val now = 10_000_000_000L
         val interval = UpdateCheckPolicy.CHECK_INTERVAL_MILLIS
         assertTrue(UpdateCheckPolicy.isColdStartDue(now, lastCheckAtMillis = null))

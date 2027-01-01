@@ -252,7 +252,7 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("16:00–16:30").performScrollTo().performClick()
         compose.onNodeWithText("19:30–20:00").performScrollTo().performClick()
         compose.onNodeWithText("确认时段").performClick()
-        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("查询余座").performClick()
         compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         compose.onNodeWithText("确认预约").assertIsDisplayed()
         assertEquals(1, f.writes.size)
@@ -341,7 +341,7 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("16:00–16:30").performScrollTo().performClick()
         compose.onNodeWithText("19:30–20:00").performScrollTo().performClick()
         compose.onNodeWithText("确认时段").performClick()
-        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("查询余座").performClick()
         compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         f.nextWriteFailure = SeatWriteResult.NeedsHuman(message = "fixture: result not confirmed")
         confirmWhileReviewCanStillBeRetiring()
@@ -393,14 +393,14 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("核对状态").performScrollTo().performClick()
         compose.waitUntil(8_000) {
             compose.onAllNodesWithText("重新找座").fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("查询余座").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("预约成功").assertDoesNotExist()
         if (compose.onAllNodesWithText("重新找座").fetchSemanticsNodes().isNotEmpty())
             compose.onNodeWithText("重新找座").performScrollTo().performClick()
         // The cancelled morning may remain explicitly cancelled history, but must
         // not monopolize the screen or be announced as a current success.
-        compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
+        compose.onNodeWithText("查询余座").assertIsDisplayed()
         if (compose.onAllNodesWithText("10:30–14:00", substring = true).fetchSemanticsNodes().isNotEmpty())
             compose.onNodeWithText("预约已取消").assertExists()
         capture("cancelled-refresh")
@@ -410,15 +410,15 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("确认时段").performClick()
         compose.onNodeWithText("17:00").assertExists()
         compose.onNodeWithText("21:00").assertExists()
-        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("查询余座").performClick()
         compose.onNodeWithText("座位地图").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performTextInput("077")
         compose.onNodeWithContentDescription("定位座位").performClick()
-        compose.onNode(hasText("077", substring = true) and hasText("17:00–21:00", substring = true)).assertExists()
+        compose.onNode(hasText("077", substring = true) and hasText("全程可约", substring = true)).assertExists()
         compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         compose.onNodeWithText("确认预约").assertIsDisplayed()
         compose.onNode(hasText("确认预约 ·", substring = true) and hasText("077", substring = true)).assertIsDisplayed()
-        compose.onNode(hasText("077", substring = true) and hasText("17:00–21:00", substring = true)).assertExists()
+        compose.onNodeWithText("17:00–21:00").assertExists()
         assertEquals(1, f.writes.size)
         capture("cancelled-new-review")
         return f

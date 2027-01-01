@@ -114,23 +114,35 @@ fun MeSubPage(
         if (sub == MeSub.SEAT || sub == MeSub.SEAT_RECEIPTS) {
             val nav = LocalSeatFinderNavigation.current
                 ?: remember(sub) { SeatFinderNavigation(initialReservations = sub == MeSub.SEAT_RECEIPTS) }
-            SecondaryTopBar(
-                title = sub.title,
-                backLabel = if (nav.mapExpanded) "返回" else if (nav.handlesNestedBack) "订座" else backLabel,
-                onBack = { if (!nav.backFromNested() && nav.panel == null) onBack() },
-                trailing = {
-                    if (!nav.mapExpanded && nav.panel != FinderPanel.RECEIPT) {
-                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                            .semantics { contentDescription = "账户与设置" }
-                            .clickable(enabled = nav.settingsAvailable, role = Role.Button) {
-                                if (nav.settingsAvailable && nav.panel == null) nav.panel = FinderPanel.SETTINGS
-                            },
-                            contentAlignment = Alignment.Center) {
-                            Text("⋮", color = AppColors.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        }
+            Row(
+                Modifier.fillMaxWidth().background(AppColors.Card).heightIn(min = 48.dp)
+                    .padding(start = 8.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                        if (!nav.backFromNested() && nav.panel == null) onBack()
+                    }.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LineSvgIcon(LineIcons.CHEVRON_LEFT, AppColors.PrimaryInk, size = 20.dp)
+                    Text(if (nav.mapExpanded) "返回" else if (nav.handlesNestedBack) "订座" else backLabel,
+                        color = AppColors.PrimaryInk, fontSize = 14.sp)
+                }
+                Text(sub.title, Modifier.weight(1f).padding(start = 7.dp), color = AppColors.Ink,
+                    fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
+                if (!nav.mapExpanded && nav.panel != FinderPanel.RECEIPT) {
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                        .semantics { contentDescription = "账户与设置" }
+                        .clickable(enabled = nav.settingsAvailable, role = Role.Button) {
+                            if (nav.settingsAvailable && nav.panel == null) nav.panel = FinderPanel.SETTINGS
+                        },
+                        contentAlignment = Alignment.Center) {
+                        Text("⋮", color = AppColors.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     }
-                },
-            )
+                } else Spacer(Modifier.width(48.dp))
+            }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
             CompositionLocalProvider(LocalSeatFinderNavigation provides nav) {
                 Column(Modifier.fillMaxSize(), content = content)
             }

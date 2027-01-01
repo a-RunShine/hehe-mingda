@@ -180,11 +180,17 @@ data class FloatingCardRequest(
     override val variant: PopupVariant get() = PopupVariant.FLOATING_CARD
 }
 
+enum class BottomSheetStyle {
+    STANDARD,
+    SEAT_PROTOTYPE,
+}
+
 /**
  * 底部弹层：内容多、要滚动、要浏览或选点。
  *
- * - 从底部滑入，顶部圆角 24dp 与拖拽把手由宿主画；
- * - 最高 90% 屏幕可用高度，只有 [content] 滚动，[header] 与 [actions] 固定；
+ * - 从底部滑入，圆角、标题和关闭按钮由宿主管理；默认显示独立拖拽把手。
+ * - 默认最高 90% 屏幕可用高度，只有 [content] 滚动，[header] 与 [actions] 固定；
+ * - [style] 只切换外观令牌；不另建弹窗、拖拽、动效或关闭流程。
  * - 点遮罩、返回键、右上角 ×、下滑都能关；下滑只在内容滚到顶部时响应（规则见
  *   [PopupSheetDragPolicy]）；
  * - [header] 是固定头部的自定义内容槽（课程档案用它保留原来的课程名 + 色条）。
@@ -210,6 +216,7 @@ data class BottomSheetRequest(
     override val priority: PopupPriority = PopupPriority.NORMAL,
     override val entry: PopupEntry = PopupEntry.PROGRAMMATIC,
     override val trigger: PopupTrigger? = null,
+    val style: BottomSheetStyle = BottomSheetStyle.STANDARD,
     val onDismiss: () -> Unit = {},
 ) : PopupRequest {
     override val variant: PopupVariant get() = PopupVariant.BOTTOM_SHEET

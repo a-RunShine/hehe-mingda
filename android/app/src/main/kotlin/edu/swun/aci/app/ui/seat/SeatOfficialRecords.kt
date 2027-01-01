@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -71,7 +72,7 @@ internal fun SeatOfficialRecords(desk: SeatDesk, today: LocalDate, sessionRevisi
     }
     SeatReceiptResumeRefresh { revision++ }
     ReflowSlot(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val index = book
             if (index == null) {
                 SubNote(if (failed) "预约记录未能读取。" else "正在读取学习通预约…")
@@ -114,7 +115,7 @@ private fun SeatRecordList(index: SeatRecordBook, today: LocalDate, date: LocalD
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                     RecordGlyph(LineIcons.CAL, tinted = false)
                     Text(if (unequivocallyEmpty) "当天暂无预约" else "学习通列表中未见当天记录",
-                        color = AppColors.Ink2, fontSize = 15.sp)
+                        color = AppColors.Ink2, fontSize = 15.sp, lineHeight = 21.sp)
                 }
             }
             if (archive.isNotEmpty()) {
@@ -138,7 +139,8 @@ private fun SeatRecordList(index: SeatRecordBook, today: LocalDate, date: LocalD
             SubCard {
                 if (record.segments.isEmpty()) SubRow(record.status?.label ?: "未确认", record.message)
                 else record.segments.forEachIndexed { i, segment ->
-                    SubRow("${segment.room.name} · ${segment.seat}号座", "${segment.timeRangeText} · ${segment.status.label}", divider = i != 0)
+                    val room = SeatAreas.byRoomIdOrNull(segment.room.id)?.let(::seatAreaLabel) ?: segment.room.name
+                    SubRow("$room · ${segment.seat}号座", "${segment.timeRangeText} · ${segment.status.label}", divider = i != 0)
                 }
             }
         }
@@ -193,12 +195,9 @@ private fun RecordDateCard(index: SeatRecordBook, today: LocalDate, date: LocalD
 
 @Composable
 private fun RecordHeading(label: String) {
-    Text(label, Modifier.padding(start = 2.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
-        color = AppColors.Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+    Text(label, Modifier.padding(start = 2.dp, top = 13.dp, bottom = 2.dp).semantics { heading() },
+        color = AppColors.Ink, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
 }
-
-private const val RECORD_CHAIR = "M5 11V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6M5 11a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2ZM6 17v4M18 17v4"
-private const val RECORD_CHECK = "M4 12l5 5L20 6"
 
 @Composable
 private fun RecordGlyph(path: String, tinted: Boolean) {
@@ -210,22 +209,22 @@ private fun RecordGlyph(path: String, tinted: Boolean) {
 
 private val SeatReservationRecord.displaySeat: String get() = seat?.takeIf(String::isNotBlank)?.let { "$it 号" } ?: "座号待核实"
 private val SeatReservationRecord.displayArea: String get() =
-    roomId?.let { SeatAreas.byRoomIdOrNull(it)?.shortName } ?: roomName?.takeIf(String::isNotBlank) ?: "区域待核实"
+    roomId?.let(SeatAreas::byRoomIdOrNull)?.let(::seatAreaLabel) ?: roomName?.takeIf(String::isNotBlank) ?: "区域待核实"
 
 @Composable
 private fun RecordState(item: SeatReservationRecord, pill: Boolean, modifier: Modifier) {
-    val (ink, fill) = when (item.status) {
-        SeatReservationRecord.STATUS_PENDING, SeatReservationRecord.STATUS_IN_USE, SeatReservationRecord.STATUS_FINISHED ->
-            AppColors.OkInk to AppColors.OkBg
-        SeatReservationRecord.STATUS_TEMP_LEAVE, SeatReservationRecord.STATUS_SUPERVISED, null ->
-            AppColors.WarnInk to AppColors.WarnBg
-        else -> AppColors.Ink2 to AppColors.Cell
+    val knownGood = item.status == SeatReservationRecord.STATUS_PENDING || item.isFinishedStatus ||
+        item.status == SeatReservationRecord.STATUS_IN_USE
+    val attention = !knownGood && !item.isCancelledStatus
+    val (ink, fill) = when {
+        knownGood -> AppColors.OkInk to AppColors.OkBg
+        attention -> AppColors.WarnInk to AppColors.WarnBg
+        else -> AppColors.Ink to AppColors.Cell
     }
     Row(modifier.then(if (pill) Modifier.background(fill, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp)
         else Modifier), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         // The check icon means the school returned this booking/status; only the text states attendance.
-        if (item.status == SeatReservationRecord.STATUS_PENDING || item.isFinishedStatus ||
-            item.status == SeatReservationRecord.STATUS_IN_USE) LineSvgIcon(RECORD_CHECK, ink, size = 15.dp)
+        if (knownGood || attention) LineSvgIcon(if (knownGood) FinderGlyph.CHECK else FinderGlyph.ALERT, ink, size = 16.dp)
         val status = item.statusLabel.takeUnless { it == "未知" }
             ?: item.statusName?.takeIf(String::isNotBlank)?.let { "待核实 · $it" } ?: "校方状态待核实"
         Text(status, color = ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -234,22 +233,24 @@ private fun RecordState(item: SeatReservationRecord, pill: Boolean, modifier: Mo
 
 @Composable
 private fun OfficialSeatCard(item: SeatReservationRecord) {
+    val timeSize = (LocalConfiguration.current.screenWidthDp * .059f).coerceIn(19f, 25f)
     Column(recordCard()) {
-        SeatAdaptivePair(Modifier.background(AppColors.Cell.copy(alpha = .45f)).padding(horizontal = 14.dp, vertical = 12.dp),
-            leading = { m -> Text(item.timeLabel(), m, color = AppColors.Ink, fontSize = 23.sp, lineHeight = 28.sp,
+        SeatAdaptivePair(Modifier.background(AppColors.SeatTicketHead).padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 12.dp),
+            minimumRowWidth = 232.dp,
+            leading = { m -> Text(item.timeLabel(), m, color = AppColors.Ink, fontSize = timeSize.sp, lineHeight = (timeSize * 1.45f).sp,
                 letterSpacing = (-.45).sp, fontWeight = FontWeight.Bold) },
             trailing = { m -> RecordState(item, pill = true, modifier = m) })
-        val divider = AppColors.Line
+        val divider = AppColors.SeatTicketSeparator
         Canvas(Modifier.fillMaxWidth().height(1.dp)) {
-            drawLine(divider, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
+            drawLine(divider, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 1.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
         }
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            RecordGlyph(RECORD_CHAIR, tinted = true)
+            RecordGlyph(FinderGlyph.CHAIR, tinted = true)
             Column {
                 Text(item.displaySeat, color = AppColors.Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
-                Text(item.displayArea, color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(item.displayArea, color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
             }
         }
     }
@@ -257,14 +258,15 @@ private fun OfficialSeatCard(item: SeatReservationRecord) {
 
 @Composable
 private fun ArchivedRecord(item: SeatReservationRecord) {
-    SeatAdaptivePair(Modifier.padding(vertical = 12.dp), leading = { m ->
+    SeatAdaptivePair(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.Top, minimumRowWidth = 224.dp,
+        leading = { m ->
         Column(m) {
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold)) { append(item.displaySeat) }
                 append("  ")
                 withStyle(SpanStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)) { append(item.displayArea) }
-            }, color = AppColors.Ink, lineHeight = 21.sp)
-            Text(item.timeLabel(), color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+            }, color = AppColors.Ink, lineHeight = 23.sp)
+            Text(item.timeLabel(), color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
         }
     }, trailing = { m -> RecordState(item, pill = false, modifier = m) })
 }

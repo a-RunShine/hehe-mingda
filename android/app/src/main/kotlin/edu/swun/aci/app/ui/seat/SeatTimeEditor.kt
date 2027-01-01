@@ -2,6 +2,7 @@ package edu.swun.aci.app.ui.seat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -66,6 +67,47 @@ internal object SeatLinkedSlots {
     }
 }
 
+/**
+ * The anchor belongs to a single open picker, not to the persisted booking criteria.
+ * The two-tap interaction never selects through an unavailable half-hour.
+ */
+internal class SeatTimeSelection {
+    private var allowed: List<Int>? = null
+    private var anchor by mutableStateOf<Int?>(null)
+    private var crossedGap by mutableStateOf(false)
+
+    fun syncAvailable(slots: List<Int>) {
+        if (allowed != slots) {
+            allowed = slots
+            reset()
+        }
+    }
+
+    fun reset() { anchor = null; crossedGap = false }
+
+    fun pick(slot: Int, slots: List<Int>): MinuteRange? {
+        syncAvailable(slots)
+        if (slot !in slots) return null
+        val previous = anchor
+        val range = SeatLinkedSlots.select(previous ?: slot, slot, slots)
+        if (range == null) {
+            crossedGap = true
+            anchor = slot
+            return SeatLinkedSlots.select(slot, slot, slots)
+        }
+        crossedGap = false
+        anchor = if (previous == null) slot else null
+        return range
+    }
+
+    fun hint(conflict: Boolean): Pair<String, Boolean> = when {
+        crossedGap -> "不能跨过已占用时段，已从这一格重新选择" to true
+        conflict -> "与已有预约重叠" to true
+        anchor != null -> "再点一格，或确认这半小时" to false
+        else -> "点两格选连续时段" to false
+    }
+}
+
 private fun SeatTimeDraft.withRange(range: MinuteRange) = copy(
     useNow = false, autoEnd = false, startMinute = range.startMinute, endMinute = range.endMinute,
 )
@@ -73,42 +115,20 @@ private fun SeatTimeDraft.withRange(range: MinuteRange) = copy(
 @Composable
 internal fun SeatTimeEditor(
     draft: SeatTimeDraft, now: Int, allowNow: Boolean = true, multiMode: Boolean = false,
-    freeWindows: List<MinuteRange>? = null, conflict: Boolean = false, onChange: (SeatTimeDraft) -> Unit,
+    freeWindows: List<MinuteRange>? = null, selection: SeatTimeSelection, onChange: (SeatTimeDraft) -> Unit,
 ) {
     val allowed = SeatLinkedSlots.starts(now, freeWindows)
-    var anchor by remember(allowed) { mutableStateOf<Int?>(null) }
-    var blocked by remember(allowed) { mutableStateOf(false) }
-    fun reset() { anchor = null; blocked = false }
+    SideEffect { selection.syncAvailable(allowed) }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         LinkedTimeGrid(draft.start(now), draft.endMinute, allowed) { slot ->
-            val interval = SeatLinkedSlots.select(anchor ?: slot, slot, allowed)
-            if (interval == null) {
-                SeatLinkedSlots.select(slot, slot, allowed)?.let { next ->
-                    blocked = true
-                    anchor = slot
-                    onChange(draft.withRange(next))
-                }
-            } else {
-                blocked = false
-                anchor = if (anchor == null) slot else null
-                onChange(draft.withRange(interval))
+            selection.pick(slot, allowed)?.let { onChange(draft.withRange(it)) }
+        }
+        ReflowSlot(visible = allowNow && !multiMode && draft.areaIds.isNotEmpty() && !draft.useNow &&
+            FinderWindow.defaultEnd(now) != null, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(top = 6.dp)) {
+                FinderLink("从现在开始") { selection.reset(); onChange(draft.selectNow(now)) }
             }
-        }
-        val warning = blocked || conflict
-        val hint = when {
-            blocked -> "不能跨过已占用时段，已从这一格重新选择"
-            conflict -> "与已有预约重叠"
-            anchor != null -> "再点一格，或确认这半小时"
-            else -> "点两格选连续时段"
-        }
-        ReflowSlot(Modifier.fillMaxWidth()) {
-            Text(hint, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                color = if (warning) AppColors.WarnInk else AppColors.Ink2,
-                fontSize = 13.sp, textAlign = TextAlign.Center)
-        }
-        if (allowNow && !multiMode && draft.areaIds.isNotEmpty() && !draft.useNow && FinderWindow.defaultEnd(now) != null) {
-            FinderLink("从现在开始") { reset(); onChange(draft.selectNow(now)) }
         }
         if (multiMode && !freeWindows.isNullOrEmpty()) {
             val gaps = freeWindows.mapNotNull { gap ->
@@ -117,7 +137,7 @@ internal fun SeatTimeEditor(
             }
             if (gaps.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
                 gaps.forEach { gap -> FinderLink("选整段 ${gap.startText}–${gap.endText}") {
-                    reset(); onChange(draft.withRange(gap))
+                    selection.reset(); onChange(draft.withRange(gap))
                 } }
             }
         }
@@ -130,11 +150,11 @@ private val pillText = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 12
 @Composable
 private fun LinkedTimeGrid(start: Int, end: Int, allowed: List<Int>, onPick: (Int) -> Unit) {
     val narrow = LocalConfiguration.current.screenWidthDp <= 350
-    val columnGap = if (LocalConfiguration.current.screenWidthDp <= 380) 5.dp else 7.dp
+    val columnGap = if (LocalConfiguration.current.screenWidthDp <= 365) 5.dp else 7.dp
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val targetWidth = with(density) { measurer.measure("00:00–00:00", pillText).size.width.toDp() } + 4.dp
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp)) {
         val wanted = if (narrow) 3 else 4
         val columns = (wanted downTo 1).firstOrNull { (maxWidth - columnGap * (it - 1)) / it >= maxOf(48.dp, targetWidth) } ?: 1
         Column {
@@ -176,16 +196,41 @@ private fun HalfHourPill(slot: Int, end: Int, available: Boolean, picked: Boolea
 }
 
 @Composable
-internal fun SeatTimeFooter(draft: SeatTimeDraft?, now: Int, enabled: Boolean, onApply: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (draft != null) {
-            val start = draft.start(now)
-            Column(Modifier.weight(1f)) {
-                Text("${SeatRules.formatMinute(start)}–${SeatRules.formatMinute(draft.endMinute)}",
-                    color = AppColors.PrimaryInk, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(finderDuration((draft.endMinute - start).coerceAtLeast(0)), color = AppColors.Ink2, fontSize = 13.sp)
+internal fun SeatTimeFooter(draft: SeatTimeDraft?, now: Int, enabled: Boolean,
+    selection: SeatTimeSelection, conflict: Boolean, onApply: () -> Unit) {
+    val (hint, warning) = selection.hint(conflict)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ReflowSlot(Modifier.fillMaxWidth()) {
+            Text(hint, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (warning) AppColors.WarnInk else AppColors.Ink2,
+                fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val summaryMaxWidth = maxWidth * 0.55f
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (draft != null) {
+                    val start = draft.start(now)
+                    Column(Modifier.widthIn(max = summaryMaxWidth)) {
+                        Text("${SeatRules.formatMinute(start)}–${SeatRules.formatMinute(draft.endMinute)}",
+                            color = AppColors.PrimaryInk, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 23.sp)
+                        val minutes = (draft.endMinute - start).coerceAtLeast(0)
+                        val duration = listOfNotNull(
+                            (minutes / 60).takeIf { it > 0 }?.let { "$it 小时" },
+                            (minutes % 60).takeIf { it > 0 }?.let { "$it 分钟" },
+                        ).joinToString(" ")
+                        Text(duration, color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
+                    }
+                }
+                val buttonShape = RoundedCornerShape(15.dp)
+                Box(Modifier.weight(1f).clip(buttonShape)
+                    .background(if (enabled) AppColors.Primary else AppColors.Raised)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onApply)
+                    .heightIn(min = 50.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("确认时段", color = if (enabled) AppColors.OnPrimary else AppColors.Ink3,
+                        fontWeight = FontWeight(650), fontSize = if (LocalConfiguration.current.screenWidthDp <= 365) 15.sp else 16.sp,
+                        textAlign = TextAlign.Center)
+                }
             }
         }
-        FinderButton("确认时段", modifier = Modifier.weight(1.4f), enabled = enabled, onClick = onApply)
     }
 }

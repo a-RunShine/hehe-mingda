@@ -5,6 +5,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -43,7 +45,7 @@ data class UpdateManifest(
 
     /** 是否具备应用内下载并校验安装的完整字段。 */
     fun supportsInAppInstall(): Boolean =
-        downloadCandidates().isNotEmpty() && sha256 != null
+        downloadCandidates().isNotEmpty() && sha256?.matches(Regex("^[0-9a-fA-F]{64}$")) == true
 }
 
 /**
@@ -62,6 +64,17 @@ object UpdateManifestParser {
         ignoreUnknownKeys = true
         isLenient = false
     }
+
+    fun encode(manifest: UpdateManifest): String = buildJsonObject {
+        put("versionCode", manifest.versionCode)
+        put("versionName", manifest.versionName)
+        put("notes", manifest.notes)
+        put("pageUrl", manifest.pageUrl)
+        manifest.apkUrl?.let { put("apkUrl", it) }
+        put("mirrorApkUrls", JsonArray(manifest.mirrorApkUrls.map(::JsonPrimitive)))
+        manifest.sha256?.let { put("sha256", it) }
+        manifest.apkSize?.let { put("apkSize", it) }
+    }.toString()
 
     fun parse(raw: String?): UpdateManifest? {
         if (raw.isNullOrBlank()) return null

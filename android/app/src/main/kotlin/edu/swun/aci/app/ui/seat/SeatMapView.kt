@@ -101,7 +101,7 @@ fun SeatMapView(
             else -> listOf(AtlasMark.UNKNOWN)
         }
     }
-    val canvasBg = AppColors.Cell
+    val canvasBg = AppColors.SeatWorkspace
     val frame = RoundedCornerShape(15.dp)
     Column(modifier.clipToBounds().background(AppColors.Card)) {
         Column(Modifier.weight(1f).fillMaxWidth().then(if (showControls)
@@ -115,8 +115,7 @@ fun SeatMapView(
                         contentDescription = "${area.shortName}座位图，${area.capacity}席。" +
                             (if (mode == SeatMapMode.TODAY) todayMapCaption else "可通过找座号添加候选。") +
                             (focused?.let { " 已定位 ${it.key.seatNum} 号。${it.mark.title}。" } ?: "")
-                        focused?.let { s -> onClick(label = if (mode == SeatMapMode.TODAY) "查看定位座位"
-                            else if (s.rank == null) "加入定位座位" else "移除定位座位") { onTap(s.key); true } }
+                        focused?.let { s -> onClick(label = "查看定位座位") { onTap(s.key); true } }
                     }
                     .pointerInput(geometry) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
@@ -143,14 +142,14 @@ fun SeatMapView(
                     },
             ) {
                 val camera = lens.displayed(geometry)
-                fun project(p: SeatPoint) = Offset(geometry.screenX(camera, p.x), geometry.screenY(camera, p.y))
                 val pitch = area.seatSize * camera.scale
-                val side = max(1.4.dp.toPx(), pitch * .82f)
+                val side = max(1.4.dp.toPx(), pitch * .96f)
                 val numberSize = min(15.dp.toPx(), side * .44f)
                 numberPaint.textSize = numberSize
                 val baseline = -(numberPaint.ascent() + numberPaint.descent()) / 2f
                 for (s in markers) {
-                    val at = project(s.point)
+                    val screen = geometry.project(camera, s.point)
+                    val at = Offset(screen.x, screen.y)
                     if (at.x < -side || at.y < -side || at.x > size.width + side || at.y > size.height + side) continue
                     val active = s == focused || (mode == SeatMapMode.TOMORROW && s.rank != null)
                     drawAtlasMark(s.mark, at, side, focused = active)
@@ -167,8 +166,8 @@ fun SeatMapView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AtlasLegend(marks: List<AtlasMark>) {
-    FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    FlowRow(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         marks.forEach { mark ->
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(11.dp)) { drawAtlasMark(mark, center, size.minDimension * .85f) }
@@ -182,7 +181,7 @@ private fun AtlasLegend(marks: List<AtlasMark>) {
 private fun AtlasControls(lens: SeatMapLens, geometry: SeatAtlasGeometry, moveTo: (AtlasCamera) -> Unit) {
     val camera = lens.displayed(geometry)
     val scaleFraction = camera.scale / geometry.overview.scale
-    Row(Modifier.fillMaxWidth().padding(end = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.End) {
+    Row(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
         val shape = RoundedCornerShape(10.dp)
         Row(Modifier.clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
             .semantics { stateDescription = "地图缩放 ${(scaleFraction * 100).roundToInt()}%" },

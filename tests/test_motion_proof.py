@@ -351,7 +351,7 @@ class MotionProofContract(unittest.TestCase):
         history=M["readiness_specs_for_rows"](source,hist,"dark")
         self.assertEqual([item["stem"] for item in history],["entry-history-exit-pending","entry-history-exit-ready"])
         self.assertEqual(history[0]["fields"]["default_recommendation_count"],"0")
-        self.assertEqual(history[1]["fields"]["state_anchor"],"找五区推荐座位")
+        self.assertEqual(history[1]["fields"]["state_anchor"],"查询余座")
         selected, _=M["readiness_cases_for_theme"](rows,"light",0)
         specs=M["readiness_specs_for_rows"](source,selected,"light")
         self.assertEqual([x["stem"] for x in specs],

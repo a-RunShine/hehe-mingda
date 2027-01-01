@@ -3,7 +3,7 @@ package edu.swun.aci.app.ui.seat
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,7 +32,7 @@ class TomorrowPlanExperienceTest {
     private var located: SeatKey? = null
 
     private fun show(keys: List<SeatKey> = listOf(primary, backup), login: SeatSessionState = SeatSessionState.CONNECTED,
-        at: LocalDateTime = clock, exact: Boolean = true, armed: Boolean = false) {
+        at: LocalDateTime = clock, exact: Boolean = true, armed: Boolean = false, pending: Boolean = false) {
         compose.setContent {
             var list by remember { mutableStateOf(keys) }
             var enabled by remember { mutableStateOf(armed) }
@@ -51,13 +51,44 @@ class TomorrowPlanExperienceTest {
                             listOf(ReservationSegment(day,key.area.room,key.seatNum,480,840)),
                             listOf(UncoveredInterval(840,960,UncoveredReason.OVER_SEGMENT_LIMIT)))
                         result=SeatReservationQueryOutcome.Planned(plan,key,false,480,960,emptyList(),3,1)
-                    })
+                    }, pendingChange = pending)
             } }
         }
     }
 
     private fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
     private fun tapFooter(text: String) = compose.onNodeWithText(text).assertIsDisplayed().performClick()
+
+    @Test fun compactPrototypeSwitchRetainsAnAccessibleHitTargetAndMovesOnlyAfterConfirmedEnable() {
+        show()
+        val control = compose.onNodeWithText("每天 18:00")
+        val track = compose.onNodeWithTag("seat-plan-switch-track", useUnmergedTree = true)
+        val thumb = compose.onNodeWithTag("seat-plan-switch-thumb", useUnmergedTree = true)
+        fun assertGeometry(checked: Boolean) {
+            val surface = control.getUnclippedBoundsInRoot()
+            val rail = track.getUnclippedBoundsInRoot()
+            val dot = thumb.getUnclippedBoundsInRoot()
+            assertTrue(surface.bottom - surface.top >= 48.dp)
+            assertEquals(44f, (rail.right - rail.left).value, 1f)
+            assertEquals(26f, (rail.bottom - rail.top).value, 1f)
+            assertEquals(20f, (dot.right - dot.left).value, 1f)
+            assertEquals(20f, (dot.bottom - dot.top).value, 1f)
+            assertEquals(if (checked) 21f else 3f, (dot.left - rail.left).value, 1f)
+            assertEquals(3f, (dot.top - rail.top).value, 1f)
+        }
+        control.assertIsOff()
+        assertGeometry(false)
+        control.performClick()
+        compose.onNodeWithText("暂不开启").performClick()
+        control.assertIsOff()
+        assertGeometry(false)
+        control.performClick()
+        compose.onNodeWithText("确认开启").performClick()
+        compose.waitForIdle()
+        control.assertIsOn()
+        assertGeometry(true)
+        compose.runOnIdle { assertEquals(listOf(true),toggles); assertEquals(0,previewReads) }
+    }
 
     @Test fun armRequiresExplicitConfirmationAndPauseDoesNotClaimCancellationOfExistingSeats() {
         show(exact = false)
@@ -110,6 +141,22 @@ class TomorrowPlanExperienceTest {
         compose.onNodeWithText("${third.seatNum} 号").assertDoesNotExist()
         tap("添加座位")
         compose.runOnIdle { assertEquals(1,maps); assertTrue(toggles.isEmpty()); assertEquals(0,previewReads) }
+    }
+
+    @Test fun inFlightRuleSaveDoesNotAdvertiseSuccessOrPermitAnotherMutation() {
+        show(armed = true, pending = true)
+        compose.onNodeWithText("正在保存…").assertExists()
+        compose.onNodeWithText("每天 18:00").assertIsOn().assertIsNotEnabled()
+        compose.onNodeWithText("08:00").assertIsNotEnabled()
+        compose.onNodeWithText("添加座位").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("移除 ${primary.display}").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("上移 ${backup.display}").assertIsNotEnabled()
+        compose.onNodeWithText("预览可用时段").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertTrue(toggles.isEmpty())
+            assertEquals(0,timeEdits)
+            assertEquals(0,previewReads)
+        }
     }
 
     @Test fun armedPlanCannotLoseItsLastSeat() {

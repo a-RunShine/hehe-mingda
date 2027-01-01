@@ -19,11 +19,11 @@ internal enum class AtlasMark(val title: String) {
 internal fun atlasMark(mode: SeatMapMode, kind: TodayCandidateKind?, queried: Boolean, rank: Int?): AtlasMark =
     if (mode == SeatMapMode.TOMORROW) {
         if (rank != null) AtlasMark.SAVED else AtlasMark.POSITION
-    } else when (kind) {
+    } else if (!queried) AtlasMark.UNKNOWN else when (kind) {
         TodayCandidateKind.FULL -> AtlasMark.FULL
         TodayCandidateKind.PARTIAL -> AtlasMark.PARTIAL
         TodayCandidateKind.LATER -> AtlasMark.LATER
-        null -> if (queried) AtlasMark.BLOCKED else AtlasMark.UNKNOWN
+        null -> AtlasMark.BLOCKED
     }
 
 /** The face remains unchanged when focused: the red outline describes selection, not availability. */

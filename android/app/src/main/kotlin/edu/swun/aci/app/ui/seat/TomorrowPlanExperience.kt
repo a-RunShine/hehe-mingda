@@ -3,26 +3,28 @@ package edu.swun.aci.app.ui.seat
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
@@ -70,17 +72,13 @@ internal fun TomorrowPlanExperience(
     notice: String? = null,
     onSearch: (() -> Unit)? = null,
     pendingChange: Boolean = false,
+    pageInset: androidx.compose.ui.unit.Dp = 18.dp,
+    showSettings: Boolean = true,
 ) {
     val next = NextSeatPlan.at(now)
     val gate = planGate(ready, candidates.size, session)
     var confirm by remember(next.target, period, candidates, enabled, gate, exactAlarmGranted) { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf(false) }
     val update by rememberUpdatedState(onSetEnabled)
-    val scheduleLabel = when {
-        pendingChange -> "正在保存…"
-        enabled -> "已开启"
-        else -> "未开启"
-    }
 
     if (confirm && !enabled && gate == PlanGate.READY && !pendingChange) {
         val controller = LocalPopupController.current
@@ -105,107 +103,110 @@ internal fun TomorrowPlanExperience(
     val readout = preview?.let { previewReadout(it, next.target) }
     val scroll = rememberScrollState()
     val reflow = ready && !scroll.isScrollInProgress
-    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AppColors.Hero)) {
-            Column(Modifier.fillMaxWidth().clickable(enabled = ready, role = Role.Button, onClick = onEditTime)
-                .heightIn(min = 48.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
-                Text(next.studyDay, Modifier.semantics { heading() }, fontSize = 14.sp,
-                    color = AppColors.Ink2, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val big = if (LocalDensity.current.fontScale > 1.3f) 22.sp else 28.sp
-                    Text("${period.startText}–${period.endText}", Modifier.weight(1f), fontSize = big,
-                        color = AppColors.Ink, fontWeight = FontWeight.SemiBold, lineHeight = big * 1.2f)
-                    Text("改时段", color = AppColors.PrimaryInk, fontSize = 13.sp)
-                    LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.PrimaryInk, size = 14.dp)
-                }
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppColors.Line)
-            val canToggle = ready && !pendingChange && (enabled || gate == PlanGate.READY)
-            Row(Modifier.fillMaxWidth().toggleable(value = enabled, enabled = canToggle, role = Role.Switch,
-                onValueChange = { if (it) confirm = true else update(false) })
-                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("每天 18:00 自动预约", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Ink)
-                    Text(when {
-                        pendingChange -> scheduleLabel
-                        !ready -> "正在读取计划"
-                        enabled && (gate == PlanGate.CONNECT || gate == PlanGate.RECHECK) -> "已开启，但登录状态需要处理"
-                        enabled -> "已开启 · ${next.runDay} 18:00 尝试预约"
-                        else -> "未开启 · 不会自动订座"
-                    }, color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-                }
-                Switch(checked = enabled, onCheckedChange = null, enabled = canToggle, colors = SwitchDefaults.colors(
-                    checkedThumbColor = AppColors.OnPrimary, checkedTrackColor = AppColors.Primary,
-                    uncheckedThumbColor = AppColors.SwitchThumb, uncheckedTrackColor = AppColors.SwitchTrackOff,
-                    uncheckedBorderColor = Color.Transparent, disabledUncheckedTrackColor = AppColors.SwitchTrackOff,
-                    disabledUncheckedThumbColor = AppColors.SwitchThumb, disabledUncheckedBorderColor = Color.Transparent))
-            }
-        }
-
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("候选座位", Modifier.weight(1f).semantics { heading() }, color = AppColors.Ink,
-                fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            if (candidates.isNotEmpty()) PlanTextAction(if (editing) "完成编辑" else "管理座位",
-                { editing = !editing }, enabled = ready)
-        }
-        ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
-            if (candidates.isEmpty()) {
-                Text(if (ready) "还没选首选座位。可以再加备用座。" else "正在读取候选座位…",
-                    color = AppColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
-            } else {
-                Column {
-                    val displayed = if (editing) candidates else candidates.take(2)
-                    RankedSeatStack(displayed, candidates.size, editing, reflow, ready, enabled, onLocate, onMove, onRemove)
-                    if (editing) {
-                        Text(if (enabled && candidates.size == 1) "暂停自动预约后才能移除最后一个座位。" else
-                            "能坐全程的座位优先；时长相同时按这里的顺序选。", Modifier.padding(vertical = 4.dp),
-                            color = AppColors.Ink2, fontSize = 12.sp, lineHeight = 17.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PlanTextAction("去地图加座", onPickSeats, enabled = ready)
-                            onSearch?.let { PlanTextAction("输入座号", it, enabled = ready) }
-                        }
-                    } else if (candidates.size > 2) {
-                        Text("另有 ${candidates.size - 2} 个备用座", color = AppColors.Ink2, fontSize = 12.sp)
+    val canToggle = ready && !pendingChange && (enabled || gate == PlanGate.READY)
+    val canEdit = ready && !pendingChange
+    val action = gate.nextAction(previewLoading, readout != null)
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(horizontal = pageInset, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val scheduleShape = RoundedCornerShape(18.dp)
+            Column(Modifier.fillMaxWidth().clip(scheduleShape).background(AppColors.Card)
+                .border(1.dp, AppColors.Line, scheduleShape).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().toggleable(value = enabled, enabled = canToggle, role = Role.Switch,
+                    onValueChange = { if (it) confirm = true else update(false) }).heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).background(AppColors.IconChip, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center) { LineSvgIcon(LineIcons.CLOCK, AppColors.Ink3, size = 24.dp) }
+                    Column(Modifier.weight(1f)) {
+                        Text("每天 18:00", fontSize = 17.sp, lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold, color = AppColors.Ink)
+                        Text(when {
+                            pendingChange -> "正在保存…"
+                            !ready -> "正在读取计划"
+                            enabled && (gate == PlanGate.CONNECT || gate == PlanGate.RECHECK) -> "已开启，但登录状态需要处理"
+                            enabled -> "已开启 · ${next.runDay} 18:00 尝试预约"
+                            next.runDay == "明天" -> next.studyDay
+                            else -> "预约次日座位"
+                        }, color = AppColors.Ink3, fontSize = 14.sp, lineHeight = 19.sp)
                     }
+                    PlanSwitchGlyph(checked = enabled, available = canToggle)
+                }
+                SeatTimeField(period.startText, period.endText, canEdit, onEditTime)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("候选座位", Modifier.weight(1f).semantics { heading() }, color = AppColors.Ink,
+                    fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (candidates.isNotEmpty()) {
+                    val shape = RoundedCornerShape(12.dp)
+                    PlanTextAction("添加座位", onPickSeats,
+                        Modifier.background(AppColors.Card, shape).border(1.dp, AppColors.PrimarySoft, shape), enabled = canEdit)
                 }
             }
-        }
+            ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
+                if (candidates.isEmpty()) {
+                    val shape = RoundedCornerShape(18.dp)
+                    Text(if (ready) "选一个首选座位，可加备用。" else "正在读取候选座位…",
+                        Modifier.fillMaxWidth().background(AppColors.Card, shape).border(1.dp, AppColors.Line, shape).padding(16.dp),
+                        color = AppColors.Ink3, fontSize = 14.sp, lineHeight = 20.sp)
+                } else {
+                    RankedSeatStack(candidates, canEdit, enabled, onLocate, onMove, onRemove)
+                }
+            }
 
-        ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val action = gate.nextAction(previewLoading, readout != null)
-                if (action != null) FinderButton(action.label, enabled = action.actionable, onClick = when (action) {
+            ReflowSlot(Modifier.fillMaxWidth(), enabled = reflow) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (gate == PlanGate.ADD_SEATS) {
+                        onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally), enabled = canEdit) }
+                    } else if (gate == PlanGate.READY && !previewLoading) {
+                        readout?.let { PreviewResult(it) }
+                    } else if (ready && gate == PlanGate.WAIT) {
+                        Text("正在核验图书馆登录状态…", color = AppColors.Ink2, fontSize = 13.sp)
+                    }
+                    if ((enabled || gate == PlanGate.READY) && ready && !exactAlarmGranted) {
+                        PlanWarning("未开启精确闹钟权限，18:00 的任务可能延后。可在「我的 → 权限检查」查看。")
+                    }
+                    if (!notice.isNullOrBlank()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (candidates.isNotEmpty() && onSearch != null) PlanTextAction("输入座号", onSearch, enabled = canEdit)
+                if (showSettings) PlanTextAction("账户与设置", onSettings)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        if (action != null) Column(Modifier.fillMaxWidth().background(AppColors.Card)) {
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(AppColors.Line))
+            Box(Modifier.fillMaxWidth().padding(horizontal = pageInset, vertical = 8.dp)) {
+                FinderButton(action.label, enabled = action.actionable && !pendingChange, onClick = when (action) {
                     PlanNextAction.PICK_SEAT -> onPickSeats
                     PlanNextAction.CONNECT -> onConnect
                     PlanNextAction.RECHECK -> onRecheck
                     PlanNextAction.READ_PREVIEW, PlanNextAction.REFRESH_PREVIEW -> onPreview
                     PlanNextAction.LOADING_PREVIEW -> ({})
                 })
-                if (gate == PlanGate.ADD_SEATS) {
-                    onSearch?.let { PlanTextAction("输入座号添加", it, Modifier.align(Alignment.CenterHorizontally)) }
-                } else if (gate == PlanGate.READY && !previewLoading) {
-                    if (readout != null) PreviewResult(readout)
-                    else Text("只查余座，不会提交预约。", Modifier.align(Alignment.CenterHorizontally),
-                        color = AppColors.Ink2, fontSize = 12.sp)
-                } else if (ready && gate == PlanGate.WAIT) {
-                    Text("正在核验图书馆登录状态…", color = AppColors.Ink2, fontSize = 13.sp)
-                }
-                if ((enabled || gate == PlanGate.READY) && ready && !exactAlarmGranted) {
-                    PlanWarning("未开启精确闹钟权限，18:00 的任务可能延后。可在「我的 → 权限检查」查看。")
-                }
-                if (!notice.isNullOrBlank()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = AppColors.Ink2, fontSize = 13.sp, lineHeight = 18.sp)
             }
         }
-        HorizontalDivider(color = AppColors.Line)
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onSettings)
-            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("账户与设置", Modifier.weight(1f), fontSize = 14.sp, color = AppColors.Ink2)
-            LineSvgIcon(LineIcons.CHEVRON_RIGHT, AppColors.Ink3, size = 16.dp)
+    }
+}
+
+@Composable
+private fun PlanSwitchGlyph(checked: Boolean, available: Boolean) {
+    val track by animateColorAsState(
+        targetValue = if (checked) AppColors.Primary else AppColors.SwitchTrackOff,
+        animationSpec = reflowSpec(), label = "planSwitchTrack")
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 21.dp else 3.dp,
+        animationSpec = reflowSpec(), label = "planSwitchThumb")
+    Box(Modifier.size(54.dp, 48.dp).alpha(if (available) 1f else .48f),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp, 26.dp).clip(CircleShape).background(track)
+            .testTag("seat-plan-switch-track")) {
+            Box(Modifier.offset(x = thumbOffset, y = 3.dp).size(20.dp)
+                .shadow(1.dp, CircleShape).background(
+                    if (checked) AppColors.OnPrimary else AppColors.SwitchThumb, CircleShape)
+                .testTag("seat-plan-switch-thumb"))
         }
-        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -248,36 +249,33 @@ private fun PlanWarning(text: String, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun RankedSeatStack(displayed: List<SeatKey>, total: Int, editing: Boolean, reflow: Boolean,
-    ready: Boolean, enabled: Boolean, onLocate: (SeatKey) -> Unit, onMove: (Int, Int) -> Unit,
-    onRemove: (SeatKey) -> Unit) {
+private fun RankedSeatStack(displayed: List<SeatKey>, canEdit: Boolean, armed: Boolean,
+    onLocate: (SeatKey) -> Unit, onMove: (Int, Int) -> Unit, onRemove: (SeatKey) -> Unit) {
     val placement = reflowSpec<Rect>()
     val bounds = remember(placement) { BoundsTransform { _, _ -> placement } }
-    val moveRanks = editing && reflow && !rememberSystemReducedMotion()
-    // Scope coordinates to the ranked stack so scrolling never receives a second animation.
+    val moveRanks = !rememberSystemReducedMotion()
     LookaheadScope {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             displayed.forEachIndexed { index, seat ->
                 key(seat) {
                     val row = if (moveRanks) Modifier.animateBounds(this@LookaheadScope, boundsTransform = bounds) else Modifier
-                    Column(row.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    val shape = RoundedCornerShape(18.dp)
+                    Row(row.fillMaxWidth().clip(shape).background(AppColors.Card).border(1.dp, AppColors.Line, shape)
+                        .heightIn(min = 62.dp).padding(start = 13.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                             .clickable(role = Role.Button, onClickLabel = "在地图定位") { onLocate(seat) }
-                            .heightIn(min = 48.dp).padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (index == 0) "首选" else "备用 $index", Modifier.widthIn(min = 52.dp),
-                                fontSize = 12.sp, color = AppColors.Ink2)
-                            Text(seat.display, Modifier.weight(1f), color = AppColors.Ink,
-                                fontSize = 16.sp, fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal)
-                            LineSvgIcon(LineIcons.PIN, AppColors.Ink3, size = 16.dp)
+                            .heightIn(min = 48.dp).padding(vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+                            Text("${seat.seatNum} 号", color = AppColors.Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            val rank = if (index == 0) "首选" else "备用 $index"
+                            Text("$rank · ${seat.area.shortName}", color = AppColors.Ink3, fontSize = 14.sp, lineHeight = 19.sp)
                         }
-                        if (editing) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            PlanTextAction("上移", { onMove(index, index - 1) }, enabled = ready && index > 0, spoken = "上移 ${seat.display}")
-                            PlanTextAction("下移", { onMove(index, index + 1) }, enabled = ready && index < total - 1, spoken = "下移 ${seat.display}")
-                            PlanTextAction("移除", { onRemove(seat) }, enabled = ready && (!enabled || total > 1), spoken = "移除 ${seat.display}")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (displayed.size > 1) {
+                                PlanIconAction("上移 ${seat.display}", "M6 15l6-6 6 6", canEdit && index > 0) { onMove(index, index - 1) }
+                                PlanIconAction("下移 ${seat.display}", LineIcons.CHEVRON_DOWN, canEdit && index < displayed.lastIndex) { onMove(index, index + 1) }
+                            }
+                            PlanIconAction("移除 ${seat.display}", LineIcons.CLOSE, canEdit && (!armed || displayed.size > 1)) { onRemove(seat) }
                         }
-                        // Keep the row height fixed when its rank changes.
-                        HorizontalDivider(color = if (index != displayed.lastIndex) AppColors.Line else Color.Transparent)
                     }
                 }
             }
@@ -286,9 +284,16 @@ private fun RankedSeatStack(displayed: List<SeatKey>, total: Int, editing: Boole
 }
 
 @Composable
-private fun PlanTextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, spoken: String? = null) {
+private fun PlanIconAction(label: String, path: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, enabled = enabled, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        LineSvgIcon(path, if (enabled) AppColors.Ink3 else AppColors.Ink3.copy(alpha = .24f), size = 18.dp)
+    }
+}
+
+@Composable
+private fun PlanTextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Box(modifier.clip(RoundedCornerShape(9.dp)).clickable(role = Role.Button, enabled = enabled, onClick = onClick)
-        .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken })
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (enabled) AppColors.PrimaryInk else AppColors.Ink3, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }

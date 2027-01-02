@@ -43,7 +43,7 @@ class SeatMotionInterruptionTest {
             val camera = lens.displayed(resized)
             assertEquals(resized.detailScale, camera.scale, .001f)
             assertTrue(resized.isVisible(camera, p))
-            assertEquals(p, resized.nearest(camera, resized.screenX(camera, p.x), resized.screenY(camera, p.y)))
+            assertEquals(p, resized.nearest(camera, resized.project(camera, p).x, resized.project(camera, p).y))
             lens.fly(scope, resized, resized.overview, false, spec)
         }
         ui.mainClock.advanceTimeBy(48)

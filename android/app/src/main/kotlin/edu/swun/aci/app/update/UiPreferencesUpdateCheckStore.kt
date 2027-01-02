@@ -20,22 +20,32 @@ class UiPreferencesUpdateCheckStore(
 
     override var availableManifest: UpdateManifest?
         get() {
+            val cached = prefs.updateAvailableManifestJson
+            if (cached != null) {
+                val parsed = UpdateManifestParser.parse(cached)
+                if (cached.isNotBlank() && parsed == null) {
+                    prefs.updateAvailableManifestJson = ""
+                    prefs.updateLastCheckAtMillis = 0L
+                }
+                return parsed
+            }
+            // Previous builds stored display fields only. Keep that known version visible,
+            // but invalidate the check time so the next foreground read fetches install metadata.
             val code = prefs.updateAvailableVersionCode
-            if (code <= 0) return null
-            return UpdateManifest(
+            val legacy = if (code > 0) UpdateManifest(
                 versionCode = code,
                 versionName = prefs.updateAvailableVersionName.ifBlank { "v$code" },
                 notes = prefs.updateAvailableNotes,
                 pageUrl = prefs.updateAvailablePageUrl
-                    .takeIf { it.isNotBlank() }
+                    .takeIf { it.startsWith("https://") }
                     ?: UpdateCheckDefaults.RELEASE_PAGE_URL,
-            )
+            ) else null
+            prefs.updateAvailableManifestJson = legacy?.let(UpdateManifestParser::encode).orEmpty()
+            if (legacy != null) prefs.updateLastCheckAtMillis = 0L
+            return legacy
         }
         set(value) {
-            prefs.updateAvailableVersionCode = value?.versionCode ?: 0
-            prefs.updateAvailableVersionName = value?.versionName.orEmpty()
-            prefs.updateAvailableNotes = value?.notes.orEmpty()
-            prefs.updateAvailablePageUrl = value?.pageUrl.orEmpty()
+            prefs.updateAvailableManifestJson = value?.let(UpdateManifestParser::encode).orEmpty()
         }
 
     override var snoozedVersionCode: Int?

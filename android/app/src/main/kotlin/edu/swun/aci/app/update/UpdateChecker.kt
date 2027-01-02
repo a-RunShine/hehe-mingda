@@ -68,8 +68,8 @@ data class UpdateUiState(
 /**
  * 检查更新的唯一状态机（#361）。
  *
- * - 冷启动受 24 小时节流；手动检查绕过节流，但同一时刻只允许一个请求在跑；
- * - 只有拿到有效响应才记录 `lastCheckAtMillis`；失败保留旧值，避免一次网络抖动锁死 24 小时；
+ * - 冷启动受 15 分钟节流；手动检查绕过节流，但同一时刻只允许一个请求在跑；
+ * - 只有拿到有效响应才记录 `lastCheckAtMillis`；失败保留旧值，避免一次网络抖动锁死 15 分钟；
  * - 冷启动请求在跑时用户点手动检查：不重复发请求，而是把这次挂起的检查升级为手动语义，
  *   请求结束后照常弹框（包括已「以后再说」的版本）；
  * - 发现新版本按 `versionCode` 比较；自动弹窗受 7 天「以后再说」冷却，手动检查不受；
@@ -87,6 +87,7 @@ class UpdateChecker(
     private val lock = Any()
     private var inFlight = false
     private var manualRequested = false
+    private var promptedVersionCode: Int? = null
 
     var state: UpdateUiState by mutableStateOf(initialState())
         private set
@@ -95,7 +96,7 @@ class UpdateChecker(
     suspend fun checkOnColdStart() {
         val now = nowMillis()
         if (!UpdateCheckPolicy.isColdStartDue(now, store.lastCheckAtMillis)) {
-            restoreKnownState(now)
+            if (synchronized(lock) { !inFlight }) restoreKnownState(now)
             return
         }
         val start: Boolean
@@ -120,7 +121,9 @@ class UpdateChecker(
 
     /** 宿主展示对话框之前调用，保证同一个版本只弹一次。 */
     fun consumePrompt() {
-        if (state.prompt != null) state = state.copy(prompt = null)
+        val shown = state.prompt ?: return
+        promptedVersionCode = shown.versionCode
+        state = state.copy(prompt = null)
     }
 
     /** 「以后再说」/ 「去下载」之后记录该版本与时间，7 天内不再主动弹。 */
@@ -150,7 +153,7 @@ class UpdateChecker(
             UpdateCheckPolicy.isNewer(it.versionCode, currentVersionCode)
         }
         val prompt = available?.takeIf {
-            !UpdateCheckPolicy.isSnoozed(
+            promptedVersionCode != it.versionCode && !UpdateCheckPolicy.isSnoozed(
                 nowMillis,
                 it.versionCode,
                 store.snoozedVersionCode,
@@ -171,10 +174,11 @@ class UpdateChecker(
             val result = fetchSilently()
             val now = nowMillis()
             // 请求期间若用户点了手动检查，就地把这次结果升级为手动语义，不静默吞掉点击。
-            val treatAsManual = manual || drainManualRequest()
+            val pendingManual = drainManualRequest()
+            val treatAsManual = manual || pendingManual
             when (result) {
                 is UpdateFetchResult.Failure -> {
-                    // 失败不推进 lastCheckAtMillis：下次冷启动还会重试，不被一次抖动锁 24 小时。
+                    // 失败不推进 lastCheckAtMillis：下次冷启动还会重试，不被一次抖动锁 15 分钟。
                     state = state.copy(
                         phase = UpdateCheckPhase.FAILED,
                         failure = result.reason,
@@ -196,12 +200,12 @@ class UpdateChecker(
                             lastCheckAtMillis = now,
                         )
                     } else {
-                        val prompt = if (treatAsManual || !UpdateCheckPolicy.isSnoozed(
+                        val prompt = if (treatAsManual || (promptedVersionCode != available.versionCode && !UpdateCheckPolicy.isSnoozed(
                                 now,
                                 available.versionCode,
                                 store.snoozedVersionCode,
                                 store.snoozedAtMillis,
-                            )
+                            ))
                         ) {
                             available
                         } else {

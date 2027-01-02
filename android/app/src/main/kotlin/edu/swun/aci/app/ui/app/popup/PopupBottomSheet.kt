@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -70,6 +71,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -78,6 +80,36 @@ import androidx.compose.ui.window.DialogWindowProvider
 import edu.swun.aci.app.ui.app.AppColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+internal data class BottomSheetChrome(
+    val compact: Boolean,
+    val corner: Dp,
+    val horizontalPadding: Dp,
+    val bottomPadding: Dp,
+    val headerGap: Dp,
+    val actionsGap: Dp,
+    val maxHeightFraction: Float,
+    val maxHeight: Dp?,
+) {
+    companion object {
+        fun resolve(style: BottomSheetStyle, widthDp: Int, heightDp: Int, fillsHeight: Boolean): BottomSheetChrome =
+            if (style == BottomSheetStyle.SEAT_PROTOTYPE) {
+                BottomSheetChrome(
+                    compact = true, corner = 26.dp, horizontalPadding = if (widthDp <= 365 || heightDp <= 730) 14.dp else 18.dp,
+                    bottomPadding = 24.dp, headerGap = 10.dp, actionsGap = 10.dp,
+                    maxHeightFraction = if (fillsHeight) .94f else .9f,
+                    maxHeight = if (fillsHeight) 690.dp else 600.dp,
+                )
+            } else {
+                BottomSheetChrome(
+                    compact = false, corner = PopupTokens.BottomSheetCorner,
+                    horizontalPadding = PopupTokens.BottomSheetHorizontalPadding,
+                    bottomPadding = 20.dp, headerGap = 0.dp, actionsGap = 12.dp,
+                    maxHeightFraction = PopupTokens.BottomSheetMaxHeightFraction, maxHeight = null,
+                )
+            }
+    }
+}
 
 /**
  * 底部弹层的宿主绘制：遮罩、滑入滑出、顶部圆角、拖拽把手、固定头 / 滚动体 / 固定动作区。
@@ -211,7 +243,11 @@ internal fun PopupBottomSheet(
             } else {
                 maxHeight
             }
-            val maxSheet = (availableHeight * PopupTokens.BottomSheetMaxHeightFraction)
+            val configuration = LocalConfiguration.current
+            val chrome = BottomSheetChrome.resolve(request.style, configuration.screenWidthDp,
+                configuration.screenHeightDp, request.contentFillsHeight)
+            val maxSheet = (availableHeight * chrome.maxHeightFraction)
+                .coerceAtMost(chrome.maxHeight ?: availableHeight)
                 .coerceAtMost((availableHeight - statusBarTop - 8.dp).coerceAtLeast(0.dp))
 
             // 遮罩只负责承接点击，不参与读屏朗读。
@@ -254,11 +290,11 @@ internal fun PopupBottomSheet(
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                     .clip(
                         RoundedCornerShape(
-                            topStart = PopupTokens.BottomSheetCorner,
-                            topEnd = PopupTokens.BottomSheetCorner,
+                            topStart = chrome.corner,
+                            topEnd = chrome.corner,
                         ),
                     )
-                    .background(AppColors.Raised)
+                    .background(if (chrome.compact) AppColors.Card else AppColors.Raised)
                     .focusGroup()
                     // 标题作为这个弹层的可访问名称；读屏进入窗口时会先报它。
                     .semantics { paneTitle = request.title },
@@ -268,14 +304,23 @@ internal fun PopupBottomSheet(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(
-                            start = PopupTokens.BottomSheetHorizontalPadding,
-                            end = PopupTokens.BottomSheetHorizontalPadding,
+                            start = chrome.horizontalPadding,
+                            end = chrome.horizontalPadding,
                             top = 10.dp,
-                            bottom = 20.dp,
+                            bottom = chrome.bottomPadding,
                         ),
                 ) {
-                    SheetGrip(onDragState = handleDrag, onDragStopped = { latestSettle(it) })
-                    SheetHeader(request = request, titleFocus = titleFocus)
+                    val headerDrag = if (chrome.compact) Modifier
+                        .testTag("popup-sheet-grip")
+                        .draggable(orientation = Orientation.Vertical, state = handleDrag,
+                            onDragStopped = { latestSettle(it) })
+                    else Modifier
+                    if (!chrome.compact) {
+                        SheetGrip(onDragState = handleDrag, onDragStopped = { latestSettle(it) })
+                    }
+                    SheetHeader(request = request, titleFocus = titleFocus, compact = chrome.compact,
+                        dragModifier = headerDrag)
+                    if (chrome.headerGap > 0.dp) Spacer(Modifier.height(chrome.headerGap))
                     if (request.contentFillsHeight) {
                         // 铺满模式：内容自己量有界高度（地图视图框依赖它），不套滚动。
                         Column(
@@ -296,15 +341,16 @@ internal fun PopupBottomSheet(
                         }
                     }
                     request.actions?.let { actions ->
-                        Box(Modifier.fillMaxWidth().padding(top = 12.dp)) { actions() }
+                        Box(Modifier.fillMaxWidth().padding(top = chrome.actionsGap)) { actions() }
                     }
                 }
                 SheetCloseButton(
                     onClick = onDismiss,
-                    // 48dp 触控区 + 32dp 视觉圆；内边距让圆仍落在原型的 top 10 / right 12。
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 4.dp),
+                    compact = chrome.compact,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(
+                        top = if (chrome.compact) 10.dp else 2.dp,
+                        end = if (chrome.compact) chrome.horizontalPadding else 4.dp,
+                    ),
                 )
             }
         }
@@ -341,14 +387,25 @@ private fun SheetGrip(
 
 /** 固定头部：调用方给了 [BottomSheetRequest.header] 就画它，否则画标题 / 副标题。 */
 @Composable
-private fun SheetHeader(request: BottomSheetRequest, titleFocus: FocusRequester) {
-    val headerModifier = Modifier
+private fun SheetHeader(request: BottomSheetRequest, titleFocus: FocusRequester,
+    compact: Boolean, dragModifier: Modifier) {
+    val headerModifier = dragModifier
         .fillMaxWidth()
-        .padding(end = 44.dp)
+        .padding(end = if (compact) 48.dp else 44.dp)
         .focusRequester(titleFocus)
         .focusable()
         .semantics { heading() }
-    if (request.header != null) {
+    if (compact) {
+        Box(headerModifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+            if (request.header != null) request.header.invoke()
+            else Column {
+                Text(request.title, color = AppColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                request.subtitle?.let { subtitle ->
+                    Text(subtitle, color = AppColors.Ink3, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+            }
+        }
+    } else if (request.header != null) {
         Box(headerModifier.padding(top = 2.dp, bottom = 2.dp)) {
             request.header.invoke()
         }
@@ -375,7 +432,7 @@ private fun SheetHeader(request: BottomSheetRequest, titleFocus: FocusRequester)
 
 /** 右上角关闭（原型 .xbtn：32dp 圆、#f2f4f8、Ink3 的叉；触控区放大到 48dp）。 */
 @Composable
-private fun SheetCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SheetCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     Box(
         modifier = modifier
             .size(48.dp)
@@ -383,34 +440,33 @@ private fun SheetCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(AppColors.IconChip),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.size(15.dp)) {
-                drawCloseCross()
+        if (compact) {
+            Canvas(Modifier.size(16.dp)) { drawCloseCross(compact = true) }
+        } else {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(AppColors.IconChip),
+                contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(15.dp)) { drawCloseCross() }
             }
         }
     }
 }
 
-private fun DrawScope.drawCloseCross() {
+private fun DrawScope.drawCloseCross(compact: Boolean = false) {
     val s = size.width
+    val ink = if (compact) AppColors.Ink else AppColors.Ink3
+    val stroke = if (compact) 1.5.dp.toPx() else 2.2f
     drawLine(
-        AppColors.Ink3,
+        ink,
         Offset(s * 0.08f, s * 0.08f),
         Offset(s * 0.92f, s * 0.92f),
-        2.2f,
+        stroke,
         StrokeCap.Round,
     )
     drawLine(
-        AppColors.Ink3,
+        ink,
         Offset(s * 0.92f, s * 0.08f),
         Offset(s * 0.08f, s * 0.92f),
-        2.2f,
+        stroke,
         StrokeCap.Round,
     )
 }

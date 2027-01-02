@@ -171,6 +171,13 @@ class UiPreferences(context: Context) {
         get() = prefs.getString(KEY_UPDATE_AVAILABLE_PAGE_URL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_PAGE_URL, value).apply()
 
+    // null means a pre-migration cache; an empty string is an explicitly empty cache.
+    var updateAvailableManifestJson: String?
+        get() = prefs.getString(KEY_UPDATE_AVAILABLE_MANIFEST, null)
+        set(value) = prefs.edit().putString(KEY_UPDATE_AVAILABLE_MANIFEST, value)
+            .remove(KEY_UPDATE_AVAILABLE_CODE).remove(KEY_UPDATE_AVAILABLE_NAME)
+            .remove(KEY_UPDATE_AVAILABLE_NOTES).remove(KEY_UPDATE_AVAILABLE_PAGE_URL).apply()
+
     /**
      * 空闲教室的收藏与最近使用（设备偏好，退出登录 / 换号时保留）。
      *
@@ -213,6 +220,7 @@ class UiPreferences(context: Context) {
         private const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
         private const val KEY_UPDATE_SNOOZED_VERSION_CODE = "update_snoozed_version_code"
         private const val KEY_UPDATE_SNOOZED_AT = "update_snoozed_at"
+        private const val KEY_UPDATE_AVAILABLE_MANIFEST = "update_available_manifest_v2"
         private const val KEY_UPDATE_AVAILABLE_CODE = "update_available_code"
         private const val KEY_UPDATE_AVAILABLE_NAME = "update_available_name"
         private const val KEY_UPDATE_AVAILABLE_NOTES = "update_available_notes"

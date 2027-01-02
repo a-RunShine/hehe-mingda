@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.swun.aci.app.ui.app.AppColors
 import edu.swun.aci.app.ui.app.popup.BottomSheetRequest
+import edu.swun.aci.app.ui.app.popup.BottomSheetStyle
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.seat.SeatRules
 
@@ -36,7 +37,7 @@ internal fun finderDuration(minutes: Int): String = listOfNotNull(
 ).joinToString("")
 
 internal enum class FinderPanel(val title: String) {
-    AREA("切换地图"), SEARCH("找座号"), TIME("学习时段"), RESULTS("推荐与其他座位"),
+    AREA("切换地图"), SEARCH("找座号"), TIME("选择时段"), RESULTS("推荐与其他座位"),
     REVIEW("预约前确认"), RECEIPT("预约记录"), SETTINGS("预约与账户"),
 }
 
@@ -55,11 +56,14 @@ internal fun FinderSheet(
     val currentActions by rememberUpdatedState(actions)
     DisposableEffect(sheet, controller) {
         val id = finderSheetId(sheet)
+        val prototype = sheet == FinderPanel.TIME
         controller.show(BottomSheetRequest(objectId = id, title = sheet.title, content = {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = if (prototype) 0.dp else 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 currentContent()
             }
         }, actions = if (actions == null) null else ({ currentActions?.invoke() }),
+            style = if (prototype) BottomSheetStyle.SEAT_PROTOTYPE else BottomSheetStyle.STANDARD,
             onDismiss = { currentClose() }))
         onDispose { controller.dismiss(id) }
     }
@@ -81,10 +85,10 @@ internal fun FinderSheet(
 
 @Composable internal fun FinderButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), enabled: Boolean = true,
     interactive: Boolean = true, onClick: () -> Unit) {
-    Box(modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(13.dp))
+    Box(modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(15.dp))
         .background(if (enabled) AppColors.Primary else AppColors.Raised)
         .then(if (interactive) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            else Modifier.clearAndSetSemantics { }).heightIn(min = 48.dp)
+            else Modifier.clearAndSetSemantics { }).heightIn(min = 50.dp)
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (enabled) AppColors.OnPrimary else AppColors.Ink3, fontSize = 15.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
     }

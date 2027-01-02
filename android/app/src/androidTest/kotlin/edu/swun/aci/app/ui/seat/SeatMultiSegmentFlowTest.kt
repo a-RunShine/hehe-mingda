@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -246,13 +249,11 @@ class SeatMultiSegmentFlowTest {
         val add = compose.onNodeWithText("添加时段").assertIsDisplayed().assertHasClickAction()
         capture("one")
         add.performClick()
-        compose.onNodeWithContentDescription("选择结束时间").performClick()
-        compose.onNodeWithContentDescription("结束 20:00").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("选择开始时间").performClick()
-        compose.onNodeWithContentDescription("开始 16:00").performScrollTo().performClick()
-        compose.onNodeWithText("应用时段").performClick()
-        compose.onNodeWithText("找五区推荐座位").performScrollTo().performClick()
-        compose.onNodeWithText("预约此座").performScrollTo().performClick()
+        compose.onNodeWithText("16:00–16:30").performScrollTo().performClick()
+        compose.onNodeWithText("19:30–20:00").performScrollTo().performClick()
+        compose.onNodeWithText("确认时段").performClick()
+        compose.onNodeWithText("查询余座").performClick()
+        compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         compose.onNodeWithText("确认预约").assertIsDisplayed()
         assertEquals(1, f.writes.size)
         capture("review")
@@ -313,7 +314,8 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("先核对本次预约").assertIsNotEnabled()
         compose.onNodeWithText("2 段已确认", substring = true).assertDoesNotExist()
         listOf("22:00–22:30", "未覆盖", "预约成功", "打开学习通办理", "核对学校签到状态", "重新找座",
-            "预约此座", "确认预约").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+            "确认预约").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onAllNodes((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).assertCountEquals(0)
         capture("partial-official-agenda")
         compose.onNodeWithText("查看时段明细").performScrollTo().performClick()
         compose.onNodeWithText("收起时段明细").assertExists()
@@ -336,13 +338,11 @@ class SeatMultiSegmentFlowTest {
         show(f)
         awaitLabel("今天的安排")
         compose.onNodeWithText("添加时段").assertIsEnabled().performClick()
-        compose.onNodeWithContentDescription("选择结束时间").performClick()
-        compose.onNodeWithContentDescription("结束 20:00").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("选择开始时间").performClick()
-        compose.onNodeWithContentDescription("开始 16:00").performScrollTo().performClick()
-        compose.onNodeWithText("应用时段").performClick()
-        compose.onNodeWithText("找五区推荐座位").performScrollTo().performClick()
-        compose.onNodeWithText("预约此座").performScrollTo().performClick()
+        compose.onNodeWithText("16:00–16:30").performScrollTo().performClick()
+        compose.onNodeWithText("19:30–20:00").performScrollTo().performClick()
+        compose.onNodeWithText("确认时段").performClick()
+        compose.onNodeWithText("查询余座").performClick()
+        compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         f.nextWriteFailure = SeatWriteResult.NeedsHuman(message = "fixture: result not confirmed")
         confirmWhileReviewCanStillBeRetiring()
         awaitLabel("需要人工核对")
@@ -350,7 +350,7 @@ class SeatMultiSegmentFlowTest {
             compose.onAllNodesWithText("核对状态").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("10:30–14:00").assertExists()
-        val unsafeAction = (hasText("添加时段") or hasText("预约此座") or hasText("确认预约")) and hasClickAction() and isEnabled()
+        val unsafeAction = (hasText("添加时段") or (hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true))) or hasText("确认预约")) and hasClickAction() and isEnabled()
         assertEquals("a pending new attempt must not enable another attempt on an existing agenda",
             0, compose.onAllNodes(unsafeAction).fetchSemanticsNodes().size)
         assertEquals(1, f.reserveCalls.get())
@@ -369,7 +369,7 @@ class SeatMultiSegmentFlowTest {
         val add = compose.onNodeWithText("添加时段").performScrollTo()
         capture("three")
         add.performClick()
-        compose.onNodeWithText("应用时段").assertExists()
+        compose.onNodeWithText("确认时段").assertExists()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.onNodeWithText("添加时段").assertExists()
         assertTrue(f.writes.isEmpty())
@@ -393,41 +393,32 @@ class SeatMultiSegmentFlowTest {
         compose.onNodeWithText("核对状态").performScrollTo().performClick()
         compose.waitUntil(8_000) {
             compose.onAllNodesWithText("重新找座").fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("查询余座").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("预约成功").assertDoesNotExist()
         if (compose.onAllNodesWithText("重新找座").fetchSemanticsNodes().isNotEmpty())
             compose.onNodeWithText("重新找座").performScrollTo().performClick()
         // The cancelled morning may remain explicitly cancelled history, but must
         // not monopolize the screen or be announced as a current success.
-        compose.onNodeWithText("找五区推荐座位").assertIsDisplayed()
+        compose.onNodeWithText("查询余座").assertIsDisplayed()
         if (compose.onAllNodesWithText("10:30–14:00", substring = true).fetchSemanticsNodes().isNotEmpty())
             compose.onNodeWithText("预约已取消").assertExists()
         capture("cancelled-refresh")
-        compose.onNodeWithText("改时段").performScrollTo().performClick()
-        if (compose.onAllNodesWithContentDescription("选择开始时间").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithContentDescription("选择结束时间").performClick()
-            compose.onNodeWithContentDescription("结束 21:00").performScrollTo().performClick()
-            compose.onNodeWithContentDescription("选择开始时间").performClick()
-            compose.onNodeWithContentDescription("开始 17:00").performScrollTo().performClick()
-        } else {
-            compose.onNodeWithText("自定时段").performClick()
-            // Given the fixed 10:01 clock, initial custom interval is 10:30–14:30.
-            repeat(13) { compose.onNodeWithContentDescription("到推后半小时").performClick() }
-            repeat(13) { compose.onNodeWithContentDescription("从推后半小时").performClick() }
-        }
-        compose.onNodeWithText("应用时段").performClick()
-        compose.onNodeWithText("17:00–21:00").assertExists()
-        compose.onNodeWithText("找五区推荐座位").performScrollTo().performClick()
-        compose.onNodeWithText("在图上看 ›").performScrollTo().performClick()
-        compose.onNodeWithText("找座号").performClick()
+        compose.onNodeWithTag("seat-manual-time-field").performScrollTo().performClick()
+        compose.onNodeWithText("17:00–17:30").performScrollTo().performClick()
+        compose.onNodeWithText("20:30–21:00").performScrollTo().performClick()
+        compose.onNodeWithText("确认时段").performClick()
+        compose.onNodeWithText("17:00").assertExists()
+        compose.onNodeWithText("21:00").assertExists()
+        compose.onNodeWithText("查询余座").performClick()
+        compose.onNodeWithText("座位地图").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performTextInput("077")
-        compose.onNodeWithText("在地图上定位").performScrollTo().performClick()
-        compose.onNodeWithText("077", substring = true).assertExists()
-        compose.onNodeWithText("预约此座").performClick()
+        compose.onNodeWithContentDescription("定位座位").performClick()
+        compose.onNode(hasText("077", substring = true) and hasText("全程可约", substring = true)).assertExists()
+        compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).performClick()
         compose.onNodeWithText("确认预约").assertIsDisplayed()
         compose.onNode(hasText("确认预约 ·", substring = true) and hasText("077", substring = true)).assertIsDisplayed()
-        compose.onNode(hasText("077", substring = true) and hasText("17:00–21:00", substring = true)).assertExists()
+        compose.onNodeWithText("17:00–21:00").assertExists()
         assertEquals(1, f.writes.size)
         capture("cancelled-new-review")
         return f

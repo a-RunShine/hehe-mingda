@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -244,7 +245,7 @@ class LibraryReflowBehaviorTest {
         }
     }
 
-    private fun mapY() = compose.onNodeWithText("展开地图").getUnclippedBoundsInRoot().top.value
+    private fun mapY() = compose.onNodeWithText("座位地图").getUnclippedBoundsInRoot().top.value
     private val dir get() = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "motion-qa")
         .apply { mkdirs() }
     private fun capture(name: String) {
@@ -263,14 +264,14 @@ class LibraryReflowBehaviorTest {
         }
         compose.waitUntil(8_000) {
             compose.onAllNodesWithText("预约已取消").fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithText("找五区推荐座位").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("查询余座").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         val baseline = mapY()
         capture("library-reflow-before")
         capture("library-frame-00")
-        compose.onNodeWithText("找五区推荐座位").performClick()
+        compose.onNodeWithText("查询余座").performClick()
         compose.mainClock.advanceTimeByFrame()
         val positions = mutableListOf(0L to mapY())
         repeat(10) { i ->
@@ -287,10 +288,10 @@ class LibraryReflowBehaviorTest {
         val high = maxOf(settled, baseline)
         assertTrue("The following map must physically visit an intermediate position: baseline=$baseline samples=$positions",
             positions.any { (_, y) -> y > low + 2f && y < high - 2f })
-        compose.onNodeWithText("077").assertIsDisplayed()
+        compose.onNodeWithText("077 号").assertIsDisplayed()
         compose.onNodeWithText("预约已取消").assertDoesNotExist()
-        compose.onNodeWithText("预约此座").assertIsDisplayed().assertHasClickAction()
-        compose.onAllNodesWithText("展开地图").assertCountEquals(1)
+        compose.onNode((hasText("预约此座") or (hasText("预约 ", substring = true) and hasText("号座", substring = true)))).assertIsDisplayed().assertHasClickAction()
+        compose.onAllNodesWithText("座位地图").assertCountEquals(1)
         capture("library-reflow-after")
         File(dir, "library-reflow.csv").writeText("elapsed_ms,map_label_top_dp\nbaseline,$baseline\n" +
             positions.joinToString("\n") { (t, y) -> "$t,$y" } + "\n")

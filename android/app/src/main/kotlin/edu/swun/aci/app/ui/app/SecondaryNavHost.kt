@@ -29,6 +29,7 @@ import edu.swun.aci.app.ui.app.popup.rememberReducedMotion
 import edu.swun.aci.app.ui.app.popup.LocalPopupController
 import edu.swun.aci.app.ui.seat.LocalSeatFinderNavigation
 import edu.swun.aci.app.ui.seat.SeatFinderNavigation
+import edu.swun.aci.app.ui.seat.SeatNestedBack
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -123,7 +124,7 @@ class SecondaryNavigator internal constructor() {
         val lease = activeLease ?: return null
         activeBack?.let(::cancelBack)
         val seatNavigation = seatNavigationFor(lease.frame)
-        val nested = seatNavigation?.takeIf { it.handlesMapBack }
+        val nested = seatNavigation?.takeIf { it.handlesNestedBack }
         return SecondaryBackSession(lease, nested, animateProgress = !reducedMotion)
             .also { activeBack = it }
     }
@@ -132,8 +133,8 @@ class SecondaryNavigator internal constructor() {
         activeBack === session && owns(session.lease)
 
     private fun sameBackDestination(session: SecondaryBackSession): Boolean {
-        val currentNested = seatNavigationFor(session.lease.frame)?.takeIf { it.handlesMapBack }
-        return currentNested === session.nested
+        val currentNested = seatNavigationFor(session.lease.frame)?.takeIf { it.handlesNestedBack }
+        return currentNested === session.nested && currentNested?.nestedBackTarget == session.nestedTarget
     }
 
     internal fun progressBack(session: SecondaryBackSession, progress: Float) {
@@ -153,7 +154,7 @@ class SecondaryNavigator internal constructor() {
         }
         activeBack = null
         val nested = session.nested
-        if (nested != null) return nested.backFromMap()
+        if (nested != null) return nested.backFromNested()
         pop()
         return true
     }
@@ -269,6 +270,7 @@ internal class SecondaryBackSession(
     val lease: SecondaryRouteLease,
     val nested: SeatFinderNavigation?,
     var animateProgress: Boolean,
+    val nestedTarget: SeatNestedBack? = nested?.nestedBackTarget,
 )
 
 /** Callbacks composed for an outgoing page never navigate on behalf of the next visit. */

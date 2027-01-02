@@ -118,6 +118,29 @@ class SecondaryOwnershipTest {
         assertNull(nav.target)
     }
 
+    @Test fun recordsBackReconcilesThroughItsOwnerAndStaleMapGestureCannotCloseRecords() {
+        val nav = SecondaryNavigator()
+        nav.open(MeSub.SEAT)
+        settle(nav)
+        val frame = checkNotNull(nav.target)
+        val seat = checkNotNull(nav.seatNavigationFor(frame))
+        var reconciliations = 0
+        seat.onRecordsBack = { reconciliations++; seat.panel = null }
+        seat.openMap()
+        val old = checkNotNull(nav.beginBack())
+        seat.backFromMap()
+        seat.panel = edu.swun.aci.app.ui.seat.FinderPanel.RECEIPT
+        assertFalse(nav.commitBack(old))
+        assertEquals(0, reconciliations)
+        assertEquals(frame, nav.target)
+        val records = checkNotNull(nav.beginBack())
+        nav.progressBack(records, .7f)
+        assertTrue(nav.commitBack(records))
+        assertEquals(1, reconciliations)
+        assertFalse(nav.commitBack(records))
+        assertEquals(frame, nav.target)
+    }
+
     @Test fun reducedMotionDuringGestureDiscardsVisualTailAndCommitStillPopOnce() {
         val nav = SecondaryNavigator()
         nav.open(MeSub.ACCOUNT)

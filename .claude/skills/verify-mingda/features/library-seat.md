@@ -18,7 +18,7 @@ The Home seat shortcut and `我的 → 图书馆座位` lead to the current five
 
 ## How to get to it (user POV)
 
-Open 图书馆座位 from Home or Me, choose a day and study period, then 找五区推荐座位. Inspect a seat on the map or enter its number using 找座号. 预约此座 opens review; only confirming it requests a booking. After a successful response the new seat and period should appear. If the official result is unknown or rejected, do not show a successful receipt. Closing the editor must discard unconfirmed changes.
+Open 图书馆座位 from Home or Me, choose a day and study period, then 查询余座. Inspect a seat in 座位地图 or enter its number using the map search field. The initial three recommendation cards remain on return; the action label names the independently verified map choice. An unavailable or unknown focus cannot open review. 预约 <seat> 号座 opens review; only confirming it requests a booking. After a successful response the new seat and period should appear. If the official result is unknown or rejected, do not show a successful receipt. Closing the editor must discard unconfirmed changes.
 
 ## Driving it with control-mingda
 
@@ -37,3 +37,5 @@ Preconditions: fresh isolated debug emulator launched by `control-mingda`, passi
 - Automatic check-in is always on (no switch, independent of the auto-booking switch). A real check-in needs a logged-in Chaoxing session and an official 待履约 reservation; the fixture tests use fake ports only. The 2027-01-01 real-device acceptance is done by the owner inside a real check-in window.
 - “Unqueried” does not mean occupied or available. A pending, incomplete, wrong-date or wrong-account reservation read is never proof of an empty day; an animation must not keep old actionable content alive. Offline/unknown official state is not an empty reservation list. Today's manual, tomorrow's manual and the scheduled plan have different gates.
 - An APK build, parser test, or screenshot of the final state is not evidence that the map returns correctly or a transition is smooth. Retain the instrumentation receipt, actual frame progression, and honest not-run/failed labels.
+
+For date and account-read reflow, run SeatFinderReadinessTest#dateSwitchAndReadCompletionKeepMapMovingContinuously; compare actual intermediate map positions and final coordinates from files/date-motion-qa/motion.csv. The control test is not a physical-phone frame-rate benchmark.

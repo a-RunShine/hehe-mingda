@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -42,23 +43,23 @@ class SeatAtlasInteractionTest {
                 onSeatTap = { selections.add(it) }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
                 todayAreaEvaluated = true, todayMapCaption = "模拟时段")
         }
-        ui.onNodeWithText("不可约").assertIsDisplayed()
-        ui.onNodeWithText("100%").assertIsDisplayed()
+        ui.onNodeWithText("不可用").assertIsDisplayed()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertIsDisplayed()
         capture("atlas-overview")
         ui.onNodeWithContentDescription("放大地图").performClick()
-        ui.onNodeWithText("180%").assertExists()
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 180%")).assertExists()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.runOnIdle { focus.value = key }
         val map = ui.onNodeWithContentDescription("已定位 399 号。",substring = true)
-        ui.onNodeWithText("100%").assertDoesNotExist()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertDoesNotExist()
         capture("atlas-located")
         val point = area.pointsBySeat.getValue("399")
         val density = ui.density.density
         map.performTouchInput {
             val g = SeatAtlasGeometry(area, width.toFloat(), height.toFloat(), density)
             val c = g.centerOn(point.x,point.y,g.detailScale)
-            click(Offset(g.screenX(c,point.x),g.screenY(c,point.y)))
+            click(Offset(g.project(c, point).x,g.project(c, point).y))
         }
         // A single tap is disambiguated from a double tap before onSeatTap fires.
         ui.waitUntil(3_000) { selections.size == 1 }
@@ -66,8 +67,8 @@ class SeatAtlasInteractionTest {
         // TalkBack invokes this action; performClick() would touch the *canvas center* instead.
         map.performSemanticsAction(SemanticsActions.OnClick)
         ui.runOnIdle { assertEquals(listOf(key,key),selections) }
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         map.assertIsDisplayed()
     }
 
@@ -110,14 +111,86 @@ class SeatAtlasInteractionTest {
             SeatMapView(area, SeatMapMode.TODAY, emptyMap(), emptyMap(), null, 0, { taps.add(it) },
                 modifier = Modifier.fillMaxWidth().height(if (compact.value) 240.dp else 315.dp))
         }
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.onNodeWithContentDescription("放大地图").performClick()
-        ui.onNodeWithText("180%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 180%")).assertExists()
         ui.runOnIdle { compact.value = true }
-        ui.onNodeWithText("100%").assertDoesNotExist()
-        ui.onNodeWithText("全图").performClick()
-        ui.onNodeWithText("100%").assertExists()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertDoesNotExist()
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
         ui.runOnIdle { assertTrue(taps.isEmpty()) }
+    }
+
+    @Test fun corridorDetailsStayPickableAndUnknownMapDoesNotAdvertiseStaleAvailability() {
+        val active = mutableStateOf(SeatAreas.BRIDGE_AREA)
+        val focus = mutableStateOf<SeatKey?>(null)
+        val tick = mutableStateOf(0)
+        val bridgeSeat = active.value.points.first()
+        val bridgeKey = SeatKey(active.value.roomId, bridgeSeat.seatNum)
+        val picked = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(active.value, SeatMapMode.TODAY, emptyMap(), mapOf(bridgeKey to TodayCandidateKind.FULL),
+                focus.value, tick.value, { picked.add(it) }, modifier = Modifier.fillMaxWidth().height(350.dp),
+                todayAreaEvaluated = false)
+        }
+        ui.onNodeWithText("未核实").assertIsDisplayed()
+        ui.onNodeWithText("全程").assertDoesNotExist()
+        ui.runOnIdle { focus.value = bridgeKey; tick.value++ }
+        val map = ui.onNodeWithContentDescription("已定位 ${bridgeKey.seatNum} 号。未核实。", substring = true)
+        map.assertIsDisplayed()
+        val density = ui.density.density
+        map.performTouchInput {
+            val g = SeatAtlasGeometry(SeatAreas.BRIDGE_AREA, width.toFloat(), height.toFloat(), density)
+            val c = g.centerOn(bridgeSeat.x, bridgeSeat.y, g.detailScale)
+            val point = g.project(c, bridgeSeat)
+            click(Offset(point.x, point.y))
+        }
+        ui.waitUntil(3_000) { picked.size == 1 }
+        ui.onNodeWithContentDescription("重置视图").performClick()
+        ui.onNode(hasStateDescription("地图缩放 100%")).assertExists()
+        ui.runOnIdle { active.value = SeatAreas.SOUTHB_AREA }
+        map.assertDoesNotExist()
+        ui.onNodeWithContentDescription("${SeatAreas.SOUTHB_AREA.shortName}座位图", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("未核实").assertIsDisplayed()
+        for (name in listOf("重置视图", "放大地图", "缩小地图")) {
+            val bounds = ui.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
+            assertTrue("$name touch area: $bounds", bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
+        }
+        ui.runOnIdle { assertEquals(listOf(bridgeKey), picked) }
+    }
+
+    @Test fun tomorrowMapAccessibilityInspectsRatherThanPromisingAnAutomaticSaveOrRemoval() {
+        val key = SeatKey(area.roomId, area.points.first().seatNum)
+        val focused = mutableStateOf(key)
+        val ranks = mutableStateOf(emptyMap<SeatKey, Int>())
+        val inspected = mutableListOf<SeatKey>()
+        ui.setContent {
+            SeatMapView(area, SeatMapMode.TOMORROW, ranks.value, emptyMap(), focused.value, 1,
+                onSeatTap = { inspected.add(it) }, modifier = Modifier.fillMaxWidth().height(350.dp))
+        }
+        val map = ui.onNodeWithContentDescription("已定位 ${key.seatNum} 号。", substring = true)
+        assertEquals("查看定位座位", map.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { ranks.value = mapOf(key to 1) }
+        assertEquals("查看定位座位", map.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        map.performSemanticsAction(SemanticsActions.OnClick)
+        ui.runOnIdle { assertEquals(listOf(key, key), inspected) }
+    }
+
+    @Test fun toolbarLooksUpThroughItsOwnerWithoutSelectingOrBooking() {
+        val number = mutableStateOf("")
+        var changes = 0
+        val lookups = mutableListOf<String>()
+        ui.setContent {
+            SeatMapToolbar(area, number.value, { number.value = it }, { changes++ }, { lookups.add(number.value) })
+        }
+        val input = ui.onNode(hasSetTextAction())
+        input.performTextInput("23")
+        ui.onNodeWithContentDescription("定位座位").performClick()
+        input.performTextReplacement("1")
+        input.performImeAction()
+        ui.onNodeWithContentDescription("地图区域，${area.shortName}").performClick()
+        ui.runOnIdle { assertEquals(1, changes); assertEquals(listOf("23", "1"), lookups) }
     }
 
     @Test fun alternativesAcrossAreasKeepTheExactSeatKey() {

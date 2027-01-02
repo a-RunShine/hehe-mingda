@@ -14,7 +14,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import edu.swun.aci.app.parity.ParityAppFrame
+import edu.swun.aci.app.ui.app.LineIcons
 import edu.swun.aci.seat.SeatAgendaSegment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -79,7 +81,43 @@ class SeatReservationVisualContractTest {
         listOf(room, badge, first, next).forEach {
             assertTrue("row must remain within the 280dp viewport", it.left >= view.left && it.right <= view.right)
         }
-        assertTrue("48dp minimum tap targets", first.bottom - first.top >= 48.dp && next.bottom - next.top >= 48.dp)
+        assertTrue("50dp prototype tap targets", first.bottom - first.top >= 50.dp && next.bottom - next.top >= 50.dp)
         compose.onNodeWithText("已签到").assertDoesNotExist()
     }
+
+    @Test fun recordsFooterUsesEqualPrototypeButtonsAndHonorsDisabledAction() {
+        var schoolActions = 0
+        var addActions = 0
+        compose.setContent {
+            ParityAppFrame {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
+                    Column(Modifier.width(280.dp)) {
+                        SeatAdaptivePair(equalWidth = true,
+                            leading = { m ->
+                                SeatAgendaAction("学习通办理", LineIcons.DOOR, m, plain = true) { schoolActions++ }
+                            },
+                            trailing = { m ->
+                                SeatAgendaAction("添加时段", LineIcons.CAL, m, primary = true,
+                                    enabled = false, plain = true) { addActions++ }
+                            })
+                    }
+                }
+            }
+        }
+        val school = compose.onNode(hasText("学习通办理") and hasClickAction()).assertIsEnabled()
+        val add = compose.onNode(hasText("添加时段") and hasClickAction()).assertIsNotEnabled()
+        val first = school.getUnclippedBoundsInRoot()
+        val second = add.getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
+        assertEquals(first.bottom, second.bottom)
+        assertTrue(first.bottom - first.top >= 50.dp)
+        assertTrue(kotlin.math.abs((first.right - first.left).value - (second.right - second.left).value) <= 1f)
+        assertTrue(second.left >= first.right)
+        school.performClick()
+        compose.runOnIdle {
+            assertEquals(1, schoolActions)
+            assertEquals(0, addActions)
+        }
+    }
+
 }

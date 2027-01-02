@@ -12,13 +12,13 @@ object UpdateCheckPolicy {
     const val CHECK_INTERVAL_MILLIS: Long = 15L * 60L * 1000L
 
     /** 「以后再说」冷却期：同一版本 7 天内不再主动弹。 */
-    const val SNOOZE_INTERVAL_MILLIS: Long = 7L * 15L * 60L * 1000L
+    const val SNOOZE_INTERVAL_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L
 
     /** 以 `versionCode` 比较新旧；`versionName` 只用于展示。 */
     fun isNewer(remoteVersionCode: Int, currentVersionCode: Int): Boolean =
         remoteVersionCode > currentVersionCode
 
-    /** 冷启动是否需要发请求：从没检查过，或距上次检查已满 24 小时。 */
+    /** 冷启动是否需要发请求：从没检查过，或距上次检查已满 15 分钟。 */
     fun isColdStartDue(nowMillis: Long, lastCheckAtMillis: Long?): Boolean {
         if (lastCheckAtMillis == null) return true
         return nowMillis < lastCheckAtMillis || nowMillis - lastCheckAtMillis >= CHECK_INTERVAL_MILLIS

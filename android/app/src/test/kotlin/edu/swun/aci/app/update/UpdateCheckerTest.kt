@@ -157,7 +157,7 @@ class UpdateCheckerTest {
         val port = FakePort(result = ok(manifestV7))
         val store = FakeStore(
             snoozedVersionCode = manifestV7.versionCode,
-            snoozedAtMillis = now - 60_000L,
+            snoozedAtMillis = now - 2L * 60L * 60L * 1000L,
         )
         val checker = checker(port, store, { now })
 
@@ -173,7 +173,7 @@ class UpdateCheckerTest {
         val port = FakePort(result = ok(manifestV7))
         val store = FakeStore(
             snoozedVersionCode = manifestV7.versionCode,
-            snoozedAtMillis = now - UpdateCheckPolicy.SNOOZE_INTERVAL_MILLIS,
+            snoozedAtMillis = now - 7L * 24L * 60L * 60L * 1000L,
         )
         val checker = checker(port, store, { now })
 
@@ -239,7 +239,7 @@ class UpdateCheckerTest {
     @Test
     fun failedFetchKeepsPreviousLastCheckAtSoNextColdStartRetries() = runTest {
         val previous = 1_000L
-        // 距上次成功检查已过 24 小时：这次冷启动会请求，失败后不能把节流刷新成现在。
+        // 距上次成功检查已过节流间隔：这次冷启动会请求，失败后不能把节流刷新成现在。
         var now = previous + UpdateCheckPolicy.CHECK_INTERVAL_MILLIS + 1L
         val port = FakePort(result = fail(UpdateFetchFailure.NETWORK))
         val store = FakeStore(lastCheckAtMillis = previous)
@@ -250,7 +250,7 @@ class UpdateCheckerTest {
         assertEquals(UpdateCheckPhase.FAILED, checker.state.phase)
         assertEquals(UpdateFetchFailure.NETWORK, checker.state.failure)
         assertEquals("失败不应更新 lastCheckAtMillis", previous, store.lastCheckAtMillis)
-        // 24 小时节流没被失败锁死：下一次冷启动仍会尝试。
+        // 节流没被失败锁死：下一次冷启动仍会尝试。
         val port2 = FakePort(result = ok(manifestV7.copy(versionCode = 4)))
         val checker2 = checker(port2, store, { now })
         checker2.checkOnColdStart()
